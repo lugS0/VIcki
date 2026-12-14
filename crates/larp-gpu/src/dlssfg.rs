@@ -2159,6 +2159,7 @@ fn streamline_frame(
                 state: crate::framewarp::field::REST.0 as u32,
                 extent: extent(f.size[0], f.size[1]),
             }),
+            extent(window[0], window[1]),
         );
     });
     let has_hudless = hudless.is_some();

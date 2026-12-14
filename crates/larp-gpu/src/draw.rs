@@ -9823,6 +9823,9 @@ impl State {
         if self.masked_out() {
             return;
         }
+        if self.letterbox_strip(vertices, instances, first) {
+            return;
+        }
         #[cfg(feature = "diagnostics")]
         self.trace("draw", vertices, first);
         let ready = self.prepare_for(list, false);
@@ -9883,6 +9886,108 @@ impl State {
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
+    }
+
+    /// Whether this draw is one of the title's cinematic letterbox strips
+    /// over the interface stage on an output wider than 16:9, which is
+    /// then left out (`is_letterbox_strip`): the 3D picture already has its
+    /// letterbox across the whole width, and the strips would add a second,
+    /// deeper pair of bars in the middle 16:9.
+    fn letterbox_strip(&self, vertices: u32, instances: u32, first: u32) -> bool {
+        // Cheapest first: a quad, on a wide output, into one target.
+        if vertices != 4 || instances != 1 || self.targets.len() != 1 {
+            return false;
+        }
+        let Some(output) = crate::host::swapchain_size() else {
+            return false;
+        };
+        if !pillarboxed(output) {
+            return false;
+        }
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return false;
+        };
+        // The strips' program: a vertex stage reading the quad's corners
+        // and a pixel stage writing black, nothing bound.
+        if !p.stages.iter().any(|s| s.shader.hash == "ca5fa787aecf4e22")
+            || !p.stages.iter().any(|s| s.shader.hash == "1092022f53279ee7")
+        {
+            return false;
+        }
+        let [viewport] = self.viewports.as_slice() else {
+            return false;
+        };
+        if (
+            viewport.TopLeftX,
+            viewport.TopLeftY,
+            viewport.Width,
+            viewport.Height,
+        ) != (0.0, 0.0, 3840.0, 2160.0)
+        {
+            return false;
+        }
+        let Some(target) = crate::resource::host_copy_made(self.targets[0] as This) else {
+            return false;
+        };
+        // SAFETY: the shared host copy remains live for this query.
+        let desc = unsafe { target.texture.GetDesc() };
+        if (desc.Width, desc.Height, desc.Format.0) != (3840, 2160, 28) {
+            return false;
+        }
+        let corners = self.quad_corners(p, first);
+        let strip = corners.as_deref().is_some_and(is_letterbox_strip);
+        static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if SAID.fetch_add(1, Ordering::Relaxed) < 6 {
+            let inputs: Vec<(u32, u32, u32)> = p
+                .inputs
+                .iter()
+                .filter(|e| !e.per_instance)
+                .map(|e| (e.slot, e.offset, e.format))
+                .collect();
+            tracing::info!(
+                ?corners,
+                ?inputs,
+                first,
+                left_out = strip,
+                "interface letterbox strip on a wide output (larpcity/larp#1266)"
+            );
+        }
+        strip
+    }
+
+    /// The (x, y) of the first input element of vertices `first..first + 4`,
+    /// read from title memory; `None` if the layout or a buffer does not
+    /// give them as floats.
+    fn quad_corners(&self, p: &crate::pipeline::host::HostPipeline, first: u32) -> Option<Vec<(f32, f32)>> {
+        let input = p
+            .inputs
+            .iter()
+            .filter(|e| !e.per_instance)
+            .min_by_key(|e| (e.slot, e.offset))?;
+        // R32G32B32A32, R32G32B32, R32G32 float.
+        if ![2, 6, 16].contains(&input.format) {
+            return None;
+        }
+        let view = self.vertex.get(input.slot as usize)?;
+        if view.address == 0 || view.stride == 0 {
+            return None;
+        }
+        (0..4u64)
+            .map(|i| {
+                let at = (u64::from(first) + i) * u64::from(view.stride) + u64::from(input.offset);
+                if at + 8 > u64::from(view.size) {
+                    return None;
+                }
+                let mut bytes = [0u8; 8];
+                if !crate::host::read_into((view.address + at) as *const u8, &mut bytes) {
+                    return None;
+                }
+                Some((
+                    f32::from_le_bytes(bytes[..4].try_into().ok()?),
+                    f32::from_le_bytes(bytes[4..].try_into().ok()?),
+                ))
+            })
+            .collect()
     }
 
     /// A title draw on `list`, recorded on the host if `ran`: the title's
@@ -11274,6 +11379,48 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
         // SAFETY: an open list on a device that supports depth bounds.
         unsafe { list.list7.OMSetDepthBounds(min, max) };
     }
+}
+
+/// Whether `output` is wider than 16:9 (where the 16:9 HUD stage is pillarboxed).
+fn pillarboxed(output: (u32, u32)) -> bool {
+    let (width, height) = output;
+    height != 0 && u64::from(width) * 9 > u64::from(height) * 16
+}
+
+/// Whether a quad, given by its corners in the interface stage, is one of
+/// the cinematic letterbox strips: as wide as the stage, touching its top
+/// or bottom edge, and at most a fifth of its height. The corners may be
+/// in the stage's 0..1 space, in its pixels or in clip space.
+fn is_letterbox_strip(corners: &[(f32, f32)]) -> bool {
+    if corners.len() != 4 || corners.iter().any(|&(x, y)| !x.is_finite() || !y.is_finite()) {
+        return false;
+    }
+    let fold = |f: fn(f32, f32) -> f32, start: f32, pick: fn(&(f32, f32)) -> f32| {
+        corners.iter().map(pick).fold(start, f)
+    };
+    let (mut left, mut right) = (
+        fold(f32::min, f32::MAX, |c| c.0),
+        fold(f32::max, f32::MIN, |c| c.0),
+    );
+    let (mut top, mut bottom) = (
+        fold(f32::min, f32::MAX, |c| c.1),
+        fold(f32::max, f32::MIN, |c| c.1),
+    );
+    if left < -0.5 {
+        // Clip space: -1..1, y up.
+        (left, right) = ((left + 1.0) / 2.0, (right + 1.0) / 2.0);
+        (top, bottom) = ((1.0 - bottom) / 2.0, (1.0 - top) / 2.0);
+    } else if right > 1.5 {
+        // Stage pixels.
+        (left, right) = (left / 3840.0, right / 3840.0);
+        (top, bottom) = (top / 2160.0, bottom / 2160.0);
+    }
+    const EDGE: f32 = 0.002;
+    let wide = left <= EDGE && right >= 1.0 - EDGE;
+    let height = bottom - top;
+    let thin = height > EDGE && height <= 0.2;
+    let at_edge = top <= EDGE || bottom >= 1.0 - EDGE;
+    wide && thin && at_edge
 }
 
 #[cfg(test)]
@@ -12818,5 +12965,41 @@ mod lasts_tests {
         built.lasts_mask = mask;
         assert_matches_owe(&built);
         assert!(built.owes(5));
+    }
+
+    #[test]
+    fn only_outputs_wider_than_16_9_pillarbox_the_stage() {
+        assert!(super::pillarboxed((5120, 1440)));
+        assert!(super::pillarboxed((3440, 1440)));
+        assert!(super::pillarboxed((2560, 1080)));
+        assert!(!super::pillarboxed((2560, 1440)));
+        assert!(!super::pillarboxed((3840, 2160)));
+        assert!(!super::pillarboxed((1920, 1200)));
+        assert!(!super::pillarboxed((5120, 0)));
+    }
+
+    #[test]
+    fn the_cutscene_strips_are_letterbox_strips_in_any_space() {
+        let quad = |l: f32, t: f32, r: f32, b: f32| [(l, t), (r, t), (l, b), (r, b)];
+        let h = 120.0 / 2160.0;
+        assert!(super::is_letterbox_strip(&quad(0.0, 0.0, 1.0, h)));
+        assert!(super::is_letterbox_strip(&quad(0.0, 1.0 - h, 1.0, 1.0)));
+        assert!(super::is_letterbox_strip(&quad(0.0, 0.0, 3840.0, 120.0)));
+        assert!(super::is_letterbox_strip(&quad(0.0, 2040.0, 3840.0, 2160.0)));
+        // Clip space, y up: the top strip.
+        assert!(super::is_letterbox_strip(&quad(-1.0, 1.0, 1.0, 1.0 - 2.0 * h)));
+    }
+
+    #[test]
+    fn other_quads_of_the_program_are_drawn() {
+        let quad = |l: f32, t: f32, r: f32, b: f32| [(l, t), (r, t), (l, b), (r, b)];
+        assert!(!super::is_letterbox_strip(&quad(0.0, 0.0, 1.0, 1.0)));
+        assert!(!super::is_letterbox_strip(&quad(0.0, 0.0, 3840.0, 2160.0)));
+        assert!(!super::is_letterbox_strip(&quad(0.1, 0.1, 0.4, 0.9)));
+        assert!(!super::is_letterbox_strip(&quad(0.0, 0.45, 1.0, 0.55)));
+        assert!(!super::is_letterbox_strip(&quad(0.0, 0.0, 0.5, 0.05)));
+        assert!(!super::is_letterbox_strip(&quad(0.0, 0.0, 1.0, 0.0)));
+        assert!(!super::is_letterbox_strip(&[(0.0, 0.0), (1.0, 0.0), (0.0, 0.05)]));
+        assert!(!super::is_letterbox_strip(&quad(0.0, 0.0, f32::NAN, 0.05)));
     }
 }

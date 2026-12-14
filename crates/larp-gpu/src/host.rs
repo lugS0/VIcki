@@ -17758,6 +17758,12 @@ unsafe impl Send for Windowed {}
 static WINDOWED: Mutex<Option<Windowed>> = Mutex::new(None);
 /// Packed swapchain dimensions `(width << 32) | height` for borderless aspect fitting.
 static SWAPCHAIN_SIZE: AtomicU64 = AtomicU64::new(0);
+
+/// Returns the current swapchain `(width, height)` when created.
+pub(crate) fn swapchain_size() -> Option<(u32, u32)> {
+    let packed = SWAPCHAIN_SIZE.load(Ordering::Acquire);
+    (packed != 0).then_some(((packed >> 32) as u32, packed as u32))
+}
 /// Full-monitor black backdrop window behind a letterboxed borderless game window.
 static BACKDROP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 

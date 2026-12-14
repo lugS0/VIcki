@@ -165,84 +165,74 @@ pub fn run(
         }
         SleepInhibitGuard
     };
-    // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
-    //   LARP_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
-    //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
+    if std::env::var_os("LARP_NATIVE_KBM").is_none()
+        && larp_hle::settings::native_kbm_setting(&larp_hle::runtime::title().settings_file()) == Some(false)
+    {
+        // SAFETY: single-threaded startup before title or input worker threads spawn.
+        unsafe { std::env::set_var("LARP_NATIVE_KBM", "0") };
+    }
     {
         use larp_game::prompts::Style;
-        use larp_hle::modules::gameinput::mnk::{self, PromptMode};
-        let env_style = std::env::var("LARP_PROMPTS")
-            .ok()
-            .map(|s| s.trim().to_ascii_lowercase());
-        enum SelectedPrompts {
-            Auto,
-            Fixed(Style),
-            Off,
-        }
-        let selected = match env_style.as_deref() {
-            Some("0" | "off" | "xbox" | "none") => SelectedPrompts::Off,
-            Some("playstation" | "ps" | "dualsense") => SelectedPrompts::Fixed(Style::PlayStation),
-            Some("keys" | "keycaps" | "keyboard" | "kb") => SelectedPrompts::Fixed(Style::KeyCaps),
-            Some("auto") => SelectedPrompts::Auto,
-            _ => match mnk::prompt_mode() {
-                PromptMode::Auto => SelectedPrompts::Auto,
-                PromptMode::Keys => SelectedPrompts::Fixed(Style::KeyCaps),
-                PromptMode::PlayStation => SelectedPrompts::Fixed(Style::PlayStation),
-                PromptMode::Xbox => SelectedPrompts::Off,
-            },
+        let native_gates = larp_hle::input_gates::gates();
+        larp_game::prompts::set_native_default(native_gates.kbm);
+        let asked = prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref());
+        let at_start = match asked {
+            PromptsAsked::Auto => auto_prompt_style(),
+            PromptsAsked::Xbox => None,
+            PromptsAsked::Forced(style) => Some(style),
         };
-        if mnk::enabled() {
-            larp_game::prompts::use_bound_keys(mnk::bound_keys());
-        }
-        if let Some(b) = larp_game::identify(&hash) {
-            match selected {
-                SelectedPrompts::Auto => {
-                    let at_start = if larp_hle::modules::gameinput::playstation::connected() {
-                        Some(Style::PlayStation)
-                    } else if larp_hle::modules::gameinput::xinput_connected() {
-                        None
-                    } else if mnk::enabled() {
-                        Some(Style::KeyCaps)
-                    } else {
-                        None
-                    };
-                    let pick: larp_game::prompts::hook::Pick = Box::new(move || {
-                        use larp_hle::modules::gameinput::LastInput;
-                        match larp_hle::modules::gameinput::last_input() {
-                            None => at_start,
-                            Some(LastInput::KeyboardMouse) => Some(Style::KeyCaps),
-                            Some(LastInput::PlayStationPad) => Some(Style::PlayStation),
-                            Some(LastInput::Pad) => None,
-                        }
-                    });
-                    // SAFETY: image is mapped and no title threads run yet.
-                    match unsafe {
-                        larp_game::prompts::hook::install(
-                            &image,
-                            b.key_prompts,
-                            vec![Style::KeyCaps, Style::PlayStation],
-                            pick,
-                        )
-                    } {
-                        Ok(()) => println!("prompts        live auto (KBM / PlayStation / Xbox): hook placed"),
-                        Err(refused) => println!("prompts        live auto: {refused}"),
-                    }
+        let native_icons = larp_game::prompts::native_requested();
+        let native_keymap = native_icons && native_gates.keymap;
+        let live = asked == PromptsAsked::Auto
+            && larp_hle::modules::gameinput::mouse::controls_mode()
+                == larp_hle::modules::gameinput::mouse::ControlsMode::Auto;
+        let plan: Option<(Vec<Style>, larp_game::prompts::hook::Pick, &str)> = if live {
+            Some((
+                vec![Style::KeyCaps, Style::PlayStation],
+                Box::new(move || {
+                    live_prompt_pick(
+                        larp_hle::modules::gameinput::last_input(),
+                        at_start,
+                        native_keymap && larp_hle::keymap::pad_keys_off(),
+                    )
+                }),
+                if native_icons {
+                    "Following the last device used + native key icons"
+                } else {
+                    "Following the last device used"
+                },
+            ))
+        } else {
+            let style = match at_start {
+                Some(Style::PlayStation) => Some(Style::PlayStation),
+                _ if native_icons => Some(Style::Stock),
+                other => other,
+            };
+            style.map(|style| {
+                let label = match style {
+                    Style::PlayStation => "PlayStation symbols",
+                    Style::KeyCaps => "Keyboard key caps",
+                    Style::Stock => "pad pictures + native key icons",
+                };
+                let pick: larp_game::prompts::hook::Pick = Box::new(move || Some(style));
+                (vec![style], pick, label)
+            })
+        };
+        if let Some((styles, pick, label)) = plan {
+            if (styles.contains(&Style::KeyCaps) || native_icons)
+                && larp_hle::modules::gameinput::mouse::mnk_enabled()
+            {
+                larp_game::prompts::use_bound_keys(
+                    larp_hle::modules::gameinput::mouse::bound_keys(),
+                );
+            }
+
+            if let Some(b) = larp_game::identify(&hash) {
+                // SAFETY: image is mapped and no title threads run yet.
+                match unsafe { larp_game::prompts::hook::install(&image, b.key_prompts, styles, pick) } {
+                    Ok(()) => println!("prompts        {label}: hook placed"),
+                    Err(refused) => println!("prompts        {label}: {refused}"),
                 }
-                SelectedPrompts::Fixed(style) => {
-                    let label = match style {
-                        Style::PlayStation => "PlayStation symbols",
-                        Style::KeyCaps => "Keyboard key caps",
-                    };
-                    let pick: larp_game::prompts::hook::Pick = Box::new(move || Some(style));
-                    // SAFETY: image is mapped and no title threads run yet.
-                    match unsafe {
-                        larp_game::prompts::hook::install(&image, b.key_prompts, vec![style], pick)
-                    } {
-                        Ok(()) => println!("prompts        {label}: hook placed"),
-                        Err(refused) => println!("prompts        {label}: {refused}"),
-                    }
-                }
-                SelectedPrompts::Off => {}
             }
         }
     }
@@ -292,9 +282,6 @@ pub fn run(
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
-    larp_hle::mouselook::install_for(&hash, image.base());
-    larp_hle::vehicle::install_for(&hash, image.base());
-    larp_hle::native_actions::install_for(&hash, image.base());
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::exitgame::install(image.base()) };
     crate::hooks::render_phases(&hash, image.base());
@@ -318,6 +305,23 @@ pub fn run(
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     crate::weather::install(&hash, image.base());
+    // SAFETY: mapped title image before any title thread runs.
+    unsafe {
+        larp_hle::mapmouse::install(image.base());
+        larp_hle::menucursor::install(image.base());
+        larp_hle::contextprobe::install(image.base());
+        larp_hle::mouselook::install(image.base());
+        larp_hle::menumappings::install(image.base());
+        larp_hle::nativekbm::install(image.base());
+        larp_hle::promptroute::install(image.base());
+        larp_hle::prompticons::install(image.base());
+        larp_hle::lastinput::install(image.base());
+        larp_hle::uicursorprobe::install(image.base());
+        larp_hle::menupointer::install(image.base());
+        larp_hle::mousehook::install(image.base());
+        larp_hle::vehicle::install(&hash, image.base());
+        larp_hle::playerstate::install(&hash, image.base());
+    }
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::mip_counts(&hash, image.base());
     #[cfg(feature = "diagnostics")]
@@ -626,5 +630,81 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptsAsked {
+    Auto,
+    Xbox,
+    Forced(larp_game::prompts::Style),
+}
+
+fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
+    use larp_game::prompts::Style;
+    let raw = value
+        .map(|v| v.to_string_lossy().trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    match raw.as_str() {
+        "0" | "off" | "xbox" | "none" => PromptsAsked::Xbox,
+        "playstation" | "ps" | "dualsense" => PromptsAsked::Forced(Style::PlayStation),
+        "keys" | "keycaps" | "keyboard" | "kb" => PromptsAsked::Forced(Style::KeyCaps),
+        _ => PromptsAsked::Auto,
+    }
+}
+
+fn auto_prompt_style() -> Option<larp_game::prompts::Style> {
+    use larp_hle::modules::gameinput;
+    let mode = gameinput::mouse::controls_mode();
+    pick_prompt_style(
+        mode,
+        gameinput::playstation_pad_present,
+        gameinput::xinput_pad_present,
+    )
+}
+
+fn follow_last_input(
+    last: Option<larp_hle::modules::gameinput::LastInput>,
+    at_start: Option<larp_game::prompts::Style>,
+) -> Option<larp_game::prompts::Style> {
+    use larp_game::prompts::Style;
+    use larp_hle::modules::gameinput::LastInput;
+    match last {
+        None => at_start,
+        Some(LastInput::KeyboardMouse) => Some(Style::KeyCaps),
+        Some(LastInput::PlayStationPad) => Some(Style::PlayStation),
+        Some(LastInput::Pad) => (at_start == Some(Style::PlayStation)).then_some(Style::PlayStation),
+    }
+}
+
+fn live_prompt_pick(
+    last: Option<larp_hle::modules::gameinput::LastInput>,
+    at_start: Option<larp_game::prompts::Style>,
+    native_keymap_live: bool,
+) -> Option<larp_game::prompts::Style> {
+    use larp_game::prompts::Style;
+    let picked = follow_last_input(last, at_start);
+    if native_keymap_live && picked == Some(Style::KeyCaps) {
+        None
+    } else {
+        picked
+    }
+}
+
+fn pick_prompt_style(
+    mode: larp_hle::modules::gameinput::mouse::ControlsMode,
+    playstation_pad: impl FnOnce() -> bool,
+    xinput_pad: impl FnOnce() -> bool,
+) -> Option<larp_game::prompts::Style> {
+    use larp_game::prompts::Style;
+    use larp_hle::modules::gameinput::mouse::ControlsMode;
+    if mode == ControlsMode::Mnk {
+        Some(Style::KeyCaps)
+    } else if playstation_pad() {
+        Some(Style::PlayStation)
+    } else if mode == ControlsMode::Pad || xinput_pad() {
+        None
+    } else {
+        Some(Style::KeyCaps)
     }
 }

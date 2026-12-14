@@ -1,2046 +1,1308 @@
-//! Native 1:1 mouse aiming for retail b99f876b, ported from Darner's
-//! `mousehook.rs` (v2026.12.04.01; RVAs from the preferred base
-//! `0x140000000`).
+//! The mouse branch of the camera's look input, put back where the console
+//! build lost it
+//! (build 1.0.2.1, RVAs from the preferred base
+//! `0x140000000`). Off by default: `LARP_NATIVE_MOUSE_LOOK=1`, with
+//! `LARP_MENU_MAPPINGS=1`, `LARP_NATIVE_KBM=1` and `LARP_NATIVE_KBM_MOUSE=1`.
 //!
-//! `look_pull` (`0x140e4e3d0`) fills the `LookInputBlock` both cameras read
-//! (`camOrbitAimRigNode::Update`, `camFirstPersonOrFreeCam::Update`) with
-//! their heading and pitch deltas in radians. Its entry is hooked
-//! (`larp_loader::callhook`) to take its return; when it returns, the raw
-//! mouse counts gathered since (`WM_INPUT`) are scaled by the sensitivity
-//! and the camera's own zoom scale (`+0x30`, `+0x34`) and added to its
-//! heading (`+0x00`) and pitch (`+0x04`).
+//! Read from the 1.0.2.1 binary:
+//! - The camera's look block (`look_pull` `0xe4e3d0`, both look cameras)
+//!   turns its look vector into `(heading, pitch)` radians in one node,
+//!   `0xa050a0(node)` (only caller `0xe4e680`): input vector `[node + 0x38]`
+//!   (the block's `+0x10`, the look channels), output `[node + 0x40]` (the
+//!   block's `+0x00`), state `+0x50..+0x5f` (last input), `+0x80` (its
+//!   length), `+0x84/+0x88` (acceleration), `+0x8c`, all zero when made
+//!   (`0x585cb70`). It damps direction changes (`0xa055f0`), runs the stick
+//!   curve or acceleration with the frame time (`0xa05220`) and multiplies
+//!   by `0.0174533` and the camera's per-axis setting: the stick's path.
+//!   Nothing in it (nor in the whole title) asks where the input came from.
+//! - The action `INPUT_LOOK_LR`/`_UD` (handles `0xab7a338`/`0xab7a33c`, `{u16
+//!   index, u8 user}`; actions `[0xab77bd8]`, 0x160 bytes each, user
+//!   `[0xab7a315]`; state `action + 0xd0` when `[action + 0x158] & 2`) keeps
+//!   per frame `{param << 8 | device, value}` of the source that won: the
+//!   first pair of entry 0 (`[state + 8]`, count `[state + 4]`). The title's
+//!   reader is `0x4db8640(state, 0, [0xa9b3f50])` (the context's disabling
+//!   and the action's scale applied), which `0x501bc80` cuts to [-1, 1].
 //!
-//! The mouse is captured (hidden, held in the client area, its counts
-//! taken) while the window has the focus, F10 is closed and the title is
-//! in the world and not on a pause, frontend, shop or modal screen (its
-//! globals, as Darner reads them). The weapon wheel gives the mouse back to
-//! the right stick (`gameinput::mnk`).
+//! What this module puts back:
+//! - `crate::menumappings` adds `INPUT_LOOK_LR` <- `MOUSE_X` and
+//!   `INPUT_LOOK_UD` <- `MOUSE_Y` with the flags of the active stick mapping
+//!   (full axis, inverted or not: the title's own invert setting).
+//! - `crate::nativekbm` sends `MOUSE_X/Y` once per mapper update with the
+//!   sum of the raw counts since the last one ([`UNIT`] each), by the
+//!   keyboard+mouse device's own sender (`0xa75a50`, sent when it changes:
+//!   one 0 at the first update without motion).
+//! - A detour on `0xa050a0`: when the winning source of `INPUT_LOOK_LR` or
+//!   `INPUT_LOOK_UD` is of the keyboard, mouse or cursor class (the PC reference's
+//!   `0x4162b0`: `key & 0x0ff00000` in {0, 0x100000, 0x200000}), the node's
+//!   output is the PC reference's mouse branch `0x395e18` ([`angles`]) of the uncut
+//!   values (no dead zone, curve, acceleration, damping or frame time) and
+//!   the node's stick state is zeroed; each node takes one mapper update's
+//!   value once. Otherwise the title's code runs. The title's multipliers after the node (`[block + 0x20]`, the
+//!   zoom `[block + 0x30]`) and the context's disabling stay.
+//!   The node's input length `+0x80` gets `sqrt(LR² + UD²)`, as the PC reference's
+//!   `0x3f87a4` writes `this+0x60` around its mouse branch: `look_pull`
+//!   turns that length into the block's "last look input" time `[+0x90]`
+//!   and "looked now" flag `[+0x94]`, which the follow camera's auto-center
+//!   reads (a zero there made the camera recenter behind a walking player).
+//! - The follow camera's auto-center (`0xb69900` -> `0xb69a10`, on foot and
+//!   in vehicles) asks `0xb69ce0(block, cfg)` whether the player is looking
+//!   (`[block + 0x94]`, `[block + 0x8c]` or the ped's look actions, by
+//!   `cfg + 0x40/+0x41`); while it says yes the title pushes its own
+//!   "recenter after" time forward. The PC reference's follow camera has a mouse
+//!   branch there that the console build lost: `0x3fbda0` stamps
+//!   `cam+0x384` each update the look source is keyboard/mouse
+//!   (`0x4162b0`), and `0x3b6aac` keeps the auto-heading off while
+//!   `now - cam+0x384 < meta+0x1d4` (1500 ms; `0x416268` when 0). A detour
+//!   on `0xb69ce0` puts that back: the title's answer first; if no, "yes"
+//!   for [`HOLD_MS`] after the last REAL mouse motion (non-zero counts sent,
+//!   `note_sent`). Not by the source's class as the PC reference: with value 0 the look
+//!   source is only the last device used, so a key held to walk, drive or
+//!   fly kept the camera held for ever. With the flight mouse no hold at all.
+//! - The sensitivity `t` is the title's own setting (`crate::mousesens`):
+//!   `mouse{Horizontal,Vertical}LookSensitivity`, or
+//!   `mouseAim{Horizontal,Vertical}Sensitivity` while the title's camera
+//!   applies its aim pair (`0x9f10b0`; `INPUT_AIM` as a fallback),
+//!   of `thirdPerson` or (view mode 2) `firstPerson`, `t = value / 20`.
 //!
-//! On the title's menus and map the cursor shows and points (Darner's map
-//! and fwui hooks, below; the input side is `gameinput::menumouse`): the
-//! menu item under it is selected, and the map's cursor follows it, a drag
-//! pans the map and the wheel zooms about it. Not ported: the vehicle
-//! camera's auto-centre.
+//! Every code byte used is compared with build 1.0.2.1's before anything is
+//! written or called; another build gets no hook and a warning.
 
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
-use larp_loader::callhook::{self, Regs};
-
-/// The build these offsets are of.
-pub const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+use crate::inputnames::param_label;
 
 const PREFERRED: usize = 0x1_4000_0000;
-const LOOK_PULL: usize = 0x00e4_e3d0;
-const LOOK_PULL_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
-/// The engine's millisecond clock (u32), as `look_pull` reads it.
-const ENGINE_TIME_MS: usize = 0x0abb_ef40;
-const UI_FRONTEND_ACTIVE: usize = 0x0984_8c01;
-const USER_PAUSE: usize = 0x0abb_e2e0;
-const MENU_PAUSE: usize = 0x0abb_e2e1;
-const SYS_PAUSE: usize = 0x0744_6278;
-const EXTRA_PAUSE: usize = 0x0745_3ed0;
-const UI_MODAL_MGR: usize = 0x09e2_4df8;
-const LOCAL_PLAYER: usize = 0x0ab5_6e38;
-const UI_HUD_MGR: usize = 0x0999_abd8;
-const HUD_STD_STATE_VFN: usize = 0x04df_8430;
-/// `joaat` hashes of HUD components.
-const HUD_QUICK_SELECT: u32 = 0x2c79_0e9c;
-const HUD_PAUSE_MENU: u32 = 0x01c4_6ad2;
-const HUD_SHOP_MENU: u32 = 0x4ce0_2008;
 
-/// Radians per mouse count at a zoom scale of 1 (Darner's default).
-const DEFAULT_SENS: f32 = 0.0015;
-/// Discard an inactive burst of mouse motion after 100 ms. This is an
-/// input freshness limit, not a minimum camera frame rate.
-const STALE_US: u64 = 100_000;
-/// If `look_pull` has not run for this long while captured in-world, the title
-/// has locked the gameplay camera (e.g. hotwiring, lockpicking, fishing).
-const MINIGAME_LOCK_US: u64 = 250_000;
+/// The look node's update (`rcx` = node), detoured.
+const NODE_UPDATE: usize = 0x00a0_50a0;
+/// `push rsi; push rdi; sub rsp, 0x58`: whole instructions, no branch or
+/// RIP-relative operand, the function's entry.
+const NODE_PROLOGUE: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x58];
+/// `0xa050a0..0xa050c0` (no `gs:` access in it).
+const NODE_CODE: [u8; 0x20] = [
+    0x56, 0x57, 0x48, 0x83, 0xec, 0x58, 0x8b, 0x79, 0x0c, 0x48, 0x89, 0xce, 0x89, 0xf9, 0xe8, 0xbd,
+    0x10, 0x60, 0xff, 0x84, 0xc0, 0x74, 0x5d, 0x48, 0x8b, 0x46, 0x38, 0xc5, 0xf8, 0x28, 0x4e, 0x50,
+];
+/// The title's value reader (`rcx` = state, `edx` = entry, `r8d` = options).
+const ACTION_VALUE: usize = 0x04db_8640;
+const ACTION_VALUE_CODE: [u8; 0x20] = [
+    0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xcf, 0x44, 0x89, 0xc6, 0x41, 0x89, 0xd0, 0x8b,
+    0x49, 0x04, 0x48, 0x8b, 0x57, 0x08, 0xe8, 0x25, 0x00, 0x00, 0x00, 0xc5, 0xfa, 0x10, 0x48, 0x04,
+];
+/// A reader of two actions (`0x3000fc0`): `movzx r9d, [handle]; mov al,
+/// [handle + 2]; mov rcx, [0xab77bd8]; mov dl, [0xab7a315]; ...; call
+/// 0x501bda0; ...; mov esi, [0xa9b3f50]; call 0x501bc50; ...`: the actions,
+/// the user and the read options of 1.0.2.1.
+const READER_REF: usize = 0x0300_0fd4;
+const READER_REF_CODE: [u8; 0x3f] = [
+    0x44, 0x0f, 0xb7, 0x0d, 0x48, 0x94, 0xb7, 0x07, 0x8a, 0x05, 0x44, 0x94, 0xb7, 0x07, 0x48, 0x8b,
+    0x0d, 0xef, 0x6b, 0xb7, 0x07, 0x8a, 0x15, 0x26, 0x93, 0xb7, 0x07, 0x48, 0x8d, 0x7c, 0x24, 0x30,
+    0x49, 0x89, 0xf8, 0x88, 0x44, 0x24, 0x20, 0xe8, 0xa0, 0xad, 0x01, 0x02, 0x48, 0x8b, 0x0f, 0x8b,
+    0x35, 0x47, 0x2f, 0x9b, 0x07, 0xe8, 0x42, 0xac, 0x01, 0x02, 0x48, 0x89, 0xc1, 0x89, 0xf2,
+];
+/// `0x36ac1b0` takes the two look handles (`movzx eax, [0xab7a338]; mov cl,
+/// [0xab7a33a]` ... `[0xab7a33c]`) to switch the look actions off.
+const LOOK_REF: usize = 0x036a_c1b0;
+const LOOK_REF_CODE: [u8; 0x13] = [
+    0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x0f, 0xb7, 0x05, 0x7b, 0xe1, 0x4c, 0x07, 0x8a, 0x0d, 0x77,
+    0xe1, 0x4c, 0x07,
+];
+const ACTIONS: usize = 0x0ab7_7bd8;
+const USER: usize = 0x0ab7_a315;
+const READ_OPTIONS: usize = 0x0a9b_3f50;
+const LOOK_LR_HANDLE: usize = 0x0ab7_a338;
+const LOOK_UD_HANDLE: usize = 0x0ab7_a33c;
+const ACTION_SIZE: usize = 0x160;
+const ACTION_STATE: usize = 0xd0;
+const ACTION_BITS: usize = 0x158;
 
-/// Two `i32` mouse counters packed into one `AtomicU64` so `(dx, dy)` are
-/// always accumulated and drained as an indivisible pair without diagonal tearing.
-struct AtomicPair(AtomicU64);
+/// The node's fields.
+const NODE_DEPS: usize = 0x0c;
+const NODE_INPUT: usize = 0x38;
+const NODE_OUTPUT: usize = 0x40;
+const NODE_LAST_INPUT: usize = 0x50;
+const NODE_LENGTH: usize = 0x80;
+/// The look node's class (`0x585cb70` writes this vtable) and size (the
+/// next node of the block starts 0x90 bytes later, `0x585c770`).
+const NODE_VTABLE: usize = 0x065b_6550;
+const NODE_SIZE: usize = 0x90;
+/// Where the node sits in its look block (`0x585c770`: node `+0x340`,
+/// output `+0x00`, input `+0x10`).
+const NODE_IN_BLOCK: usize = 0x340;
+const BLOCK_INPUT: usize = 0x10;
+/// The block's fields `look_pull` (`0xe4e3d0`) derives from the node's
+/// length: `[+0x8c]` = |input|², `[+0x90]` = time of the last look input
+/// (`[0xabbef40]`, set when `[+0x3c0]` = node `+0x80` > 1e-6), `[+0x94]` =
+/// looked now.
+const BLOCK_LENGTH_SQ: usize = 0x8c;
+const BLOCK_LOOK_TIME: usize = 0x90;
+const BLOCK_LOOKED: usize = 0x94;
 
-impl AtomicPair {
-    const fn new() -> Self {
-        Self(AtomicU64::new(0))
-    }
+/// The follow camera's "is the player looking" test, `0xb69ce0(block,
+/// cfg) -> al` (only caller the auto-center timer `0xb69a10`).
+const LOOK_TEST: usize = 0x00b6_9ce0;
+/// `push rsi; push rdi; sub rsp, 0x68`: whole instructions, no branch or
+/// RIP-relative operand, the function's entry.
+const LOOK_TEST_PROLOGUE: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x68];
+/// `0xb69ce0..0xb69d08`: the prologue, `cmp byte [rdx+0x41], 1`, `cmp byte
+/// [rdx+0x40], 0`, `mov al, [rcx+0x94]` (no `gs:` access in it).
+const LOOK_TEST_CODE: [u8; 0x28] = [
+    0x56, 0x57, 0x48, 0x83, 0xec, 0x68, 0xc5, 0xf8, 0x29, 0x7c, 0x24, 0x50, 0xc5, 0xf8, 0x29, 0x74, 0x24, 0x40, 0x80,
+    0x7a, 0x41, 0x01, 0x74, 0x23, 0x80, 0x7a, 0x40, 0x00, 0x0f, 0x85, 0xe4, 0x00, 0x00, 0x00, 0x8a, 0x81, 0x94, 0x00,
+    0x00, 0x00,
+];
+/// Its call in `0xb69a10`: `mov rcx, [rsi+0x38]` (the look block); `mov
+/// rdx, rbx` (the camera's settings); `call 0xb69ce0`; `test bpl, 2; jne`;
+/// `test al, al; jne` (looking: the "recenter after" time moves forward).
+const LOOK_TEST_CALL: usize = 0x00b6_9ab0;
+const LOOK_TEST_CALL_CODE: [u8; 0x1e] = [
+    0x48, 0x8b, 0x4e, 0x38, 0x48, 0x89, 0xda, 0xe8, 0x24, 0x02, 0x00, 0x00, 0x40, 0xf6, 0xc5, 0x02, 0x0f, 0x85, 0x1e,
+    0x01, 0x00, 0x00, 0x84, 0xc0, 0x0f, 0x85, 0x16, 0x01, 0x00, 0x00,
+];
+/// The settings' mode bytes `0xb69ce0` reads.
+const CFG_READS_ACTIONS: usize = 0x41;
+const CFG_READS_LENGTH: usize = 0x40;
 
-    #[inline]
-    fn pack(dx: i32, dy: i32) -> u64 {
-        u64::from(dx as u32) | (u64::from(dy as u32) << 32)
-    }
+/// The auto-center timer `0xb69a10(follow)` (only caller `0xb69900`, the
+/// follow camera's auto-center update; `crate::vehicle` hooks that call).
+/// After its "looking" test it writes the follow weight `[follow + 0x17c]`
+/// (1.0 = the camera stays where the player left it, 0 = full recenter;
+/// `0xb69e10` scales both follow speeds by `1 - [+0x17c]` and `0xb6a4f0`
+/// holds the heading when it is >= 0.999999) and the "recenter after" time
+/// `[+0x180]`. Its own "auto-center off" branch (bit 2 of a component flag
+/// at `+0x24`) writes 1.0: what the PC reference's suppression (`sil` in `0x3fd0f4`,
+/// both follow springs to 0) does.
+const TIMER: usize = 0x00b6_9a10;
+/// `push r15; push r14; push rsi; push rdi; push rbp; push rbx`: whole
+/// instructions, no branch or RIP-relative operand, the function's entry.
+const TIMER_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
+/// `0xb69a10..0xb69a30` (the prologue, `sub rsp, 0x48`, the xmm saves,
+/// `mov rsi, rcx; mov ecx, 1`).
+const TIMER_CODE: [u8; 0x20] = [
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0xc5, 0xf8, 0x29, 0x7c, 0x24, 0x30, 0xc5,
+    0xf8, 0x29, 0x74, 0x24, 0x20, 0x48, 0x89, 0xce, 0xb9, 0x01, 0x00, 0x00, 0x00,
+];
+/// The follow helper's class (`0x585d930` writes this vtable), its look
+/// block pointer, its fields and how far they go.
+const FOLLOW_VTABLE: usize = 0x065b_6630;
+const FOLLOW_BLOCK: usize = 0x38;
+const FOLLOW_WEIGHT: usize = 0x17c;
+const FOLLOW_RECENTER_AT: usize = 0x180;
+const FOLLOW_SIZE: usize = 0x188;
+/// The title's "stay" weight (the value of its own auto-center-off branch).
+const FOLLOW_FREE: f32 = 1.0;
 
-    #[inline]
-    fn unpack(bits: u64) -> (i32, i32) {
-        (bits as u32 as i32, (bits >> 32) as u32 as i32)
-    }
+/// The PC reference's mouse window after the look source stops being the mouse
+/// (`0x3b6aac`: `now - cam+0x384 < meta+0x1d4`, parser default 1500 ms in
+/// the metadata whose `+0x1d0` is 1000 ms; descriptor `0x39450b8` of the
+/// dump, name hash `0xa9e63c96`). `LARP_MOUSE_LOOK_HOLD_MS` (0..60000)
+/// overrides.
+const HOLD_MS: u64 = 1500;
+const HOLD_MS_MAX: u64 = 60_000;
 
-    fn add(&self, dx: i32, dy: i32) {
-        if dx == 0 && dy == 0 {
-            return;
-        }
-        let mut cur = self.0.load(Ordering::Relaxed);
-        loop {
-            let (cx, cy) = Self::unpack(cur);
-            let next = Self::pack(cx.wrapping_add(dx), cy.wrapping_add(dy));
-            match self.0.compare_exchange_weak(cur, next, Ordering::Release, Ordering::Relaxed) {
-                Ok(_) => return,
-                Err(actual) => cur = actual,
-            }
-        }
-    }
+/// What one raw count is sent as in `MOUSE_X/Y`: the PC reference's keyboard+mouse
+/// update `0x263b7b8` sends the frame's Raw Input counts times `1/127`
+/// (`0x330f3a8` = `0x3c010204`).
+pub(crate) const UNIT: f32 = 1.0 / 127.0;
 
-    fn take(&self) -> (i32, i32) {
-        Self::unpack(self.0.swap(0, Ordering::AcqRel))
-    }
+const SUMMARY_EVERY_US: u64 = 5_000_000;
+/// Summaries with counts sent and the source never the mouse before the warning.
+const NEVER_MOUSE_AFTER: u64 = 2;
 
-    fn clear(&self) {
-        self.0.store(0, Ordering::Relaxed);
-    }
+/// `LARP_NATIVE_MOUSE_LOOK=1` with what it needs (`crate::input_gates`).
+static WANTED: LazyLock<bool> = LazyLock::new(|| crate::input_gates::gates().mouse_look);
+
+fn env_f32(name: &str) -> Option<f32> {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite() && (0.0..=SLIDER_MAX).contains(v))
 }
 
-/// A slow render frame can outlast STALE_US even with continuous raw input
-/// (#824). Use the last motion packet to distinguish that from an idle mouse.
-/// The camera's existing minigame timeout still bounds accumulated movement.
-struct LookMotion {
-    counts: AtomicPair,
-    last_motion_us: AtomicU64,
+fn env_on(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v.trim() == "1")
 }
 
-impl LookMotion {
-    const fn new() -> Self {
-        Self { counts: AtomicPair::new(), last_motion_us: AtomicU64::new(0) }
-    }
+/// Debug override of the title's own setting (`crate::mousesens`):
+/// `LARP_MOUSE_LOOK_SENS` (both axes, look and aim) and
+/// `LARP_MOUSE_LOOK_SENS_Y` (vertical; the horizontal one when unset), a
+/// slider 0..20 (`t = slider * 0.05`, the PC reference's `0x3adea8`). Unset: the
+/// title's `mouse*Sensitivity` members of its settings block.
+static SENS: LazyLock<Option<(f32, f32)>> = LazyLock::new(|| {
+    let x = env_f32("LARP_MOUSE_LOOK_SENS")?;
+    Some((x, env_f32("LARP_MOUSE_LOOK_SENS_Y").unwrap_or(x)))
+});
+/// `LARP_MOUSE_LOOK_INVERT_Y` / `_X`: flip on top of the title's own setting.
+static INVERT: LazyLock<(bool, bool)> =
+    LazyLock::new(|| (env_on("LARP_MOUSE_LOOK_INVERT_X"), env_on("LARP_MOUSE_LOOK_INVERT_Y")));
 
-    fn add(&self, dx: i32, dy: i32, now: u64) {
-        if dx != 0 || dy != 0 {
-            // Publish before the release on the counts. A drain that takes
-            // this packet sees a timestamp at least as recent as the packet.
-            self.last_motion_us.store(now, Ordering::Relaxed);
-            self.counts.add(dx, dy);
-        }
-    }
-
-    fn take(&self, last_look: u64, now: u64) -> Option<(i32, i32)> {
-        let counts = self.counts.take();
-        let gap = now.saturating_sub(last_look);
-        if gap >= MINIGAME_LOCK_US
-            || (gap > STALE_US && now.saturating_sub(self.last_motion_us.load(Ordering::Relaxed)) > STALE_US)
-        {
-            return None;
-        }
-        Some(counts)
-    }
-
-    fn clear(&self) {
-        // A timestamp without counts cannot move the camera. Avoid erasing
-        // the timestamp of a new packet racing this clear.
-        self.counts.clear();
-    }
-}
+static HOLD_US: LazyLock<u64> = LazyLock::new(|| {
+    std::env::var("LARP_MOUSE_LOOK_HOLD_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v <= HOLD_MS_MAX)
+        .unwrap_or(HOLD_MS)
+        * 1000
+});
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
-static AFTER: AtomicUsize = AtomicUsize::new(0);
-static SENS_BITS: AtomicU32 = AtomicU32::new(0);
-static INVERT_Y: AtomicBool = AtomicBool::new(false);
-static CAPTURED: AtomicBool = AtomicBool::new(false);
-static RIGHT_STICK_OVERRIDE: AtomicBool = AtomicBool::new(false);
-static STICK_ROUTED: AtomicBool = AtomicBool::new(false);
-/// Only a tick in which every camera block disabled look routes the mouse
-/// to the stick. A live block unlocks it immediately (see TickLock).
-static LOOK_LOCKED_BY_BLOCK: AtomicBool = AtomicBool::new(false);
-static RAW_DELTA: LookMotion = LookMotion::new();
-static STICK_DELTA: AtomicPair = AtomicPair::new();
-/// When the look last ran (µs since start), and the block, engine tick (ms),
-/// and counts it took: a second camera blending in during the same engine tick
-/// (or within 1.5 ms) gets the same counts.
-static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-static LATCH: std::sync::Mutex<(usize, u64, u32, i32, i32)> = std::sync::Mutex::new((0, 0, 0, 0, 0));
-/// The window raw input was registered for (fallback path when dedicated raw thread is off).
-static RAW_WINDOW: AtomicUsize = AtomicUsize::new(0);
-/// True while the dedicated `HWND_MESSAGE` raw-input thread has registered mouse
-/// `WM_INPUT` (`RIDEV_INPUTSINK`), decoupling mouse sampling from the title's
-/// once-per-frame `PeekMessageA` pump. Cleared for good if another component
-/// takes the mouse's raw input from it (see [`raw_mouse_still_ours`]).
-static RAW_THREAD_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// The raw-input thread's timer (on its own window) and period for checking it
-/// still owns the mouse's raw input.
-const RAW_OWNER_TIMER: usize = 1;
-const RAW_OWNER_CHECK_MS: u32 = 1000;
-
-thread_local! {
-    /// Active `look_pull` calls on this thread: (real return, block).
-    static LOOK_CALLS: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
-}
+static ORIGINAL_NODE: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL_LOOK_TEST: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL_TIMER: AtomicUsize = AtomicUsize::new(0);
+/// Both follow-camera hooks are in.
+static FOLLOW_LIVE: AtomicBool = AtomicBool::new(false);
+static LIVE: AtomicBool = AtomicBool::new(false);
 
 fn now_us() -> u64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64 + 1
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_micros() as u64
 }
 
-fn ptr_ok(at: u64) -> bool {
-    at >= 0x1_0000 && (at >> 47) == 0 && (at & 3) == 0
+/// `LARP_NATIVE_MOUSE_LOOK=1` was asked for.
+pub fn requested() -> bool {
+    *WANTED
 }
 
-/// The look hook is in: the mouse aims 1:1.
-pub fn installed() -> bool {
-    BASE.load(Ordering::Acquire) != 0
+/// The mouse branch is in: the mouse goes to the mapper as `MOUSE_X/Y`, not
+/// to the virtual pad's right stick.
+pub fn active() -> bool {
+    LIVE.load(Ordering::Relaxed)
 }
 
-/// Installs the look hook if mouse and keyboard is on (`bindings.ini`), its
-/// `NativeAim` not off and the image (`blake3_hex`) is [`BUILD`]. Call
-/// before the title runs.
-pub fn install_for(blake3_hex: &str, base: usize) {
-    let Some(aim) = crate::modules::gameinput::aim_settings() else { return };
-    if !aim.native {
-        tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");
-        return;
-    }
-    if blake3_hex != BUILD {
-        tracing::info!("mouse aiming: through the right stick (no look hook for this build)");
-        return;
-    }
-    // SAFETY: the image of [`BUILD`] at `base`, before the title runs.
-    unsafe { install(base, aim.sensitivity, aim.invert_y, aim.menus) };
+// ---------------------------------------------------------------------------
+// Reading the look actions.
+// ---------------------------------------------------------------------------
+
+/// `{source key, value}` of one look action this frame (value uncut).
+#[derive(Clone, Copy, Debug, Default)]
+struct Look {
+    key: u32,
+    value: f32,
 }
 
-/// Installs the look hook: `base` the title's image, of [`BUILD`];
-/// `sensitivity` radians per count (`None`: the default), `invert_y` up and
-/// down swapped.
-///
-/// # Safety
-/// `base` is the mapped title image of [`BUILD`], and no title thread runs.
-pub unsafe fn install(base: usize, sensitivity: Option<f32>, invert_y: bool, menus: bool) {
-    let sens = sensitivity.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(DEFAULT_SENS).clamp(0.00005, 0.05);
-    SENS_BITS.store(sens.to_bits(), Ordering::Relaxed);
-    INVERT_Y.store(invert_y, Ordering::Relaxed);
-    let stub = match callhook::after_stub(look_returned) {
-        Ok(stub) => stub,
-        Err(e) => {
-            tracing::warn!("mouse aiming: not in, its return stub was not made: {e}");
-            return;
-        }
-    };
-    AFTER.store(stub, Ordering::Relaxed);
-    BASE.store(base, Ordering::Release);
-    // SAFETY: the caller's promise; `hook_entry` compares the prologue first.
-    match unsafe { callhook::hook_entry(base + LOOK_PULL, &LOOK_PULL_PROLOGUE, look_entered) } {
-        Ok(()) => {
-            tracing::info!(
-                at = format_args!("{:#x}", PREFERRED + LOOK_PULL),
-                sensitivity = sens,
-                invert_y,
-                "mouse aiming: 1:1 through the title's look (released on its menus, F10 and the weapon wheel)"
-            );
-            start_raw_input_thread();
-            // SAFETY: as this function.
-            if menus {
-                unsafe { install_menus(base) };
-            }
-        }
-        Err(e) => {
-            BASE.store(0, Ordering::Release);
-            tracing::warn!("mouse aiming: not in, the look's entry is not the code expected: {e}");
-        }
+impl Look {
+    fn param(self) -> u32 {
+        self.key >> 8
     }
 }
 
-unsafe extern "C" fn look_entered(regs: *mut Regs) {
-    // SAFETY: `callhook`'s saved registers and return slot.
-    let regs = unsafe { &mut *regs };
-    let block = regs.rcx;
-    if !ptr_ok(block) {
-        return;
-    }
-    LOOK_CALLS.with(|c| c.borrow_mut().push((regs.ret, block)));
-    regs.ret = AFTER.load(Ordering::Relaxed) as u64;
-}
+type ValueFn = unsafe extern "C" fn(usize, u32, u32) -> f32;
 
-unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
-    let Some((ret, block)) = LOOK_CALLS.with(|c| c.borrow_mut().pop()) else {
-        std::process::abort();
-    };
-    // SAFETY: the stub's return-address slot.
-    unsafe { *slot = ret };
-    // Check if GTA VI's own `look_pull` disabled camera look on this block:
-    // `0x140a050a6` zeroes heading/pitch when `[block + 0x34c] == 0`, and
-    // `0x140e4e51a`/`0x140e4e52c` multiply heading/pitch by `[block + 0x20..+0x28]`
-    // and `[block + 0x30..+0x38]`. When disabled, never inject 1:1 mouse deltas
-    // into this block.
-    let block_locked = unsafe {
-        let count = (block as *const u8).add(0x34c).cast::<u32>().read_unaligned();
-        let s20 = (block as *const u8).add(0x20).cast::<f32>().read_unaligned();
-        let s24 = (block as *const u8).add(0x24).cast::<f32>().read_unaligned();
-        let s30 = (block as *const u8).add(0x30).cast::<f32>().read_unaligned();
-        let s34 = (block as *const u8).add(0x34).cast::<f32>().read_unaligned();
-        count == 0 || (s20 == 0.0 && s24 == 0.0) || (s30 == 0.0 && s34 == 0.0)
-    };
-    let base = BASE.load(Ordering::Relaxed);
-    // SAFETY: `ENGINE_TIME_MS` lies in the mapped title image when `base != 0`.
-    let now_ms = if base != 0 {
-        unsafe { ((base + ENGINE_TIME_MS) as *const u32).read_unaligned() }
-    } else {
-        0
-    };
-    // A secondary camera can be idle while the live camera still needs
-    // this tick's counts. Publish the same decision to routing and FrameWarp.
-    let mut tick = TICK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let locked = tick.record(now_us(), now_ms, block_locked);
-    let changed = LOOK_LOCKED_BY_BLOCK.swap(locked, Ordering::Relaxed) != locked;
-    if changed {
-        larp_gpu::framewarp::set_look_locked(locked);
-    }
-    drop(tick);
-    if changed {
-        tracing::info!(locked, "mouse aiming: LookInputBlock camera-look lock state changed");
-    }
-    if block_locked {
-        if locked {
-            discard_raw();
-        }
-        return;
-    }
-
-    let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed));
-    // SAFETY: these are the two look scales in the live LookInputBlock.
-    let zoom = |at: usize| {
-        let z = unsafe { (block as *const u8).add(at).cast::<f32>().read_unaligned() };
-        if z.is_finite() && (0.02..=2.0).contains(&z) { z } else { 1.0 }
-    };
-    let (sx, sy) = (zoom(0x30), zoom(0x34));
-    let inv_y = INVERT_Y.load(Ordering::Relaxed);
-    let scale = [sens * sx, if inv_y { sens * sy } else { -sens * sy }];
-    let (dx, dy) = take_delta(block as usize, now_ms, scale);
-    if dx == 0 && dy == 0 {
-        return;
-    }
-    let _ = std::panic::catch_unwind(|| {
-        // SAFETY: `block` is the live `LookInputBlock` the look just filled.
-        unsafe {
-            // RAGE axes: mouse right turns clockwise (heading down), mouse
-            // up (dy < 0) raises the pitch.
-            let dh = -(dx as f32) * sens * sx;
-            let dp = if inv_y { dy as f32 } else { -(dy as f32) } * sens * sy;
-            let heading = (block as *mut u8).cast::<f32>();
-            let pitch = (block as *mut u8).add(0x04).cast::<f32>();
-            let (h, p) = (heading.read_unaligned(), pitch.read_unaligned());
-            heading.write_unaligned(if h.is_finite() { h + dh } else { dh });
-            pitch.write_unaligned(if p.is_finite() { p + dp } else { dp });
-            // As a pad's look would leave it: the input fresh, now.
-            (block as *mut u8).add(0x8c).cast::<f32>().write_unaligned(1.0);
-            (block as *mut u8).add(0x90).cast::<u32>().write_unaligned(now_ms);
-            (block as *mut u8).add(0x94).write(1);
-        }
-    });
-}
-
-/// Decides whether a secondary camera block should reuse the latched delta from
-/// the same engine tick (or within 1.5 ms if `engine_ms` is unavailable).
-#[inline]
-fn share_latched(
-    last_block: usize,
-    block: usize,
-    last_us: u64,
-    now: u64,
-    last_ms: u32,
-    engine_ms: u32,
-) -> bool {
-    if last_block == 0 || block == last_block {
+/// `[at, at + len)` is committed memory of one region, readable (and
+/// writable when `write`), not a guard page (`crate::memcheck`: its kept
+/// answers, a view asked again; a write only to read-write memory).
+fn mapped(at: usize, len: usize, write: bool) -> bool {
+    if at == 0 || len == 0 {
         return false;
     }
-    same_tick(last_us, now, last_ms, engine_ms)
+    if write { crate::memcheck::writable(at, len) } else { crate::memcheck::readable(at, len) }
 }
 
-#[inline]
-fn same_tick(last_us: u64, now: u64, last_ms: u32, engine_ms: u32) -> bool {
-    let dt = now.saturating_sub(last_us);
-    dt < 1_500 || (engine_ms != 0 && engine_ms == last_ms && dt < 50_000)
-}
-
-/// Track whether every block in the current tick has disabled camera look.
-/// The first block of the next tick confirms a lock. Any live block cancels it.
-struct TickLock {
-    start_us: u64,
-    start_ms: u32,
-    all_locked: bool,
-    locked: bool,
-}
-
-static TICK_LOCK: std::sync::Mutex<TickLock> = std::sync::Mutex::new(TickLock::NEW);
-
-impl TickLock {
-    const NEW: Self = Self { start_us: 0, start_ms: 0, all_locked: false, locked: false };
-
-    fn record(&mut self, now: u64, engine_ms: u32, block_locked: bool) -> bool {
-        if self.start_us == 0 || !same_tick(self.start_us, now, self.start_ms, engine_ms) {
-            self.locked = self.all_locked;
-            self.start_us = now;
-            self.start_ms = engine_ms;
-            self.all_locked = true;
-        }
-        self.all_locked &= block_locked;
-        self.locked &= block_locked;
-        self.locked
-    }
-}
-
-/// The counts for one run of the look on `block`.
-fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
-    let now = now_us();
-    let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
-    if !CAPTURED.load(Ordering::Relaxed)
-        || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
-        || STICK_ROUTED.load(Ordering::Relaxed)
-        || radial_wheel_active()
-    {
-        discard_raw();
-        return (0, 0);
-    }
-    let mut latch = LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let (last_block, last_us, last_ms, last_dx, last_dy) = *latch;
-    if share_latched(last_block, block, last_us, now, last_ms, engine_ms) {
-        return (last_dx, last_dy);
-    }
-    let Some((dx, dy)) = RAW_DELTA.take(last, now) else {
-        *latch = (0, 0, 0, 0, 0);
-        larp_gpu::framewarp::discard_mouse();
-        return (0, 0);
-    };
-    // Only a fresh drain advances the watermark. A second camera can reuse
-    // this latch while new raw packets are already queued for the next tick.
-    larp_gpu::framewarp::mark_input_consumed(scale);
-    *latch = (block, now, engine_ms, dx, dy);
-    (dx, dy)
-}
-
-/// Temporarily yields 1:1 mouse camera look to the analog right stick
-/// (e.g. while holding `RightStickMouse` for carjacking/lockpicking/fishing).
-pub(crate) fn set_right_stick_override(on: bool) {
-    if RIGHT_STICK_OVERRIDE.swap(on, Ordering::Relaxed) != on {
-        clear_motion();
-    }
-}
-
-/// Routes raw `WM_INPUT` mouse deltas to the positional right stick (Weapon Wheel,
-/// `Alt` RightStickMouse, or locked-camera minigames) instead of 1:1 camera look.
-pub(crate) fn set_stick_routed(on: bool) {
-    if STICK_ROUTED.swap(on, Ordering::Relaxed) != on {
-        clear_motion();
-    }
-}
-
-/// Returns and clears raw mouse deltas accumulated while [`set_stick_routed`] is active.
-pub(crate) fn take_stick_delta() -> [i32; 2] {
-    let (dx, dy) = STICK_DELTA.take();
-    [dx, dy]
-}
-
-/// True when the gameplay look camera (`look_pull`) has gone idle or had its
-/// look inputs locked on `LookInputBlock` while the mouse is captured in-world,
-/// indicating a locked-camera minigame (hotwiring, car hijack, lockpicking, fishing).
-pub(crate) fn camera_locked_for_minigame() -> bool {
-    if !installed() || !CAPTURED.load(Ordering::Relaxed) {
-        return false;
-    }
-    if LOOK_LOCKED_BY_BLOCK.load(Ordering::Relaxed) {
-        return true;
-    }
-    let last = LAST_LOOK_US.load(Ordering::Relaxed);
-    last != 0 && now_us().saturating_sub(last) >= MINIGAME_LOCK_US
-}
-
-fn discard_raw() {
-    let mut latch = LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    *latch = (0, 0, 0, 0, 0);
-    RAW_DELTA.clear();
-    larp_gpu::framewarp::discard_mouse();
-}
-
-/// Discards accumulated raw mouse counts so camera transitions do not jump.
-pub(crate) fn clear_motion() {
-    discard_raw();
-    STICK_DELTA.clear();
-}
-
-/// Returns the current live 1:1 `AimSensitivity` (radians per mouse count).
-pub(crate) fn sensitivity() -> f32 {
-    let bits = SENS_BITS.load(Ordering::Relaxed);
-    if bits == 0 { DEFAULT_SENS } else { f32::from_bits(bits) }
-}
-
-/// Sets the live 1:1 `AimSensitivity` (clamped to `0.00005..=0.05` rad/count).
-pub(crate) fn set_sensitivity(rad: f32) -> f32 {
-    let clamped = if rad.is_finite() { rad } else { DEFAULT_SENS }.clamp(0.00005, 0.05);
-    SENS_BITS.store(clamped.to_bits(), Ordering::Relaxed);
-    clamped
-}
-
-/// Updates live vertical look inversion (`InvertY`).
-pub(crate) fn set_invert_y(on: bool) {
-    INVERT_Y.store(on, Ordering::Relaxed);
-}
-
-/// Whether the mouse is captured for the look now.
-pub fn captured() -> bool {
-    CAPTURED.load(Ordering::Relaxed)
-}
-
-/// Captures the mouse (`on`) for the look in `hwnd`, or lets it go: held in
-/// the client area while captured. Called every poll; the counts gathered
-/// while not captured are dropped.
-pub fn set_captured(hwnd: *mut std::ffi::c_void, on: bool) {
-    use windows_sys::Win32::Foundation::{POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect};
-    let was = CAPTURED.swap(on, Ordering::Relaxed);
-    if !on {
-        discard_raw();
-        STICK_DELTA.clear();
-        if was {
-            // SAFETY: releases the clip.
-            unsafe { ClipCursor(std::ptr::null()) };
-        }
-        return;
-    }
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    // SAFETY: a window of this process; plain queries and a clip.
-    unsafe {
-        if GetClientRect(hwnd, &mut rect) == 0 {
-            return;
-        }
-        let mut tl = POINT { x: rect.left, y: rect.top };
-        let mut br = POINT { x: rect.right, y: rect.bottom };
-        if ClientToScreen(hwnd, &mut tl) == 0 || ClientToScreen(hwnd, &mut br) == 0 || br.x - tl.x <= 4 || br.y - tl.y <= 4 {
-            return;
-        }
-        let clip = RECT { left: tl.x + 1, top: tl.y + 1, right: br.x - 1, bottom: br.y - 1 };
-        ClipCursor(&clip);
-    }
-}
-
-fn raw_thread_enabled() -> bool {
-    !matches!(
-        std::env::var("LARP_MOUSE_RAW_THREAD").ok().as_deref().map(str::trim),
-        Some("0" | "off" | "OFF" | "false" | "FALSE" | "no" | "NO")
-    )
-}
-
-unsafe extern "system" fn raw_wndproc(
-    hwnd: *mut std::ffi::c_void,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_INPUT};
-    if msg == WM_INPUT && CAPTURED.load(Ordering::Relaxed) {
-        raw_input(lparam);
-    }
-    // SAFETY: Win32 requires DefWindowProcW on WM_INPUT so the system frees the input buffer.
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-}
-
-/// Spawns a dedicated `HWND_MESSAGE` thread receiving mouse `WM_INPUT` via
-/// `RIDEV_INPUTSINK` so raw mouse reports accumulate in real time (1000 Hz+)
-/// instead of being batched behind the title's once-per-frame `PeekMessageA`
-/// pump (which caused periodic zero-delta stalls and double-delta camera jumps
-/// at locked frame rates). About once a second it checks the mouse is still
-/// registered to its window, and hands back to the game window path and exits
-/// if another component registered it later.
-fn start_raw_input_thread() {
-    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    if !raw_thread_enabled() {
-        tracing::info!("mouse aiming: dedicated raw-input thread disabled (LARP_MOUSE_RAW_THREAD=0); using game window pump");
-        return;
-    }
-    STARTED.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
-        let spawned = std::thread::Builder::new()
-            .name("vodka-raw-mouse".into())
-            .spawn(move || {
-                use windows_sys::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS;
-                use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-                use windows_sys::Win32::System::Threading::{
-                    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
-                };
-                use windows_sys::Win32::UI::Input::{
-                    RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices,
-                };
-                use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE,
-                    KillTimer, MSG, RegisterClassExW, SetTimer, WM_TIMER, WNDCLASSEXW,
-                };
-                // SAFETY: raising this lightweight I/O thread avoids mouse jitter under heavy CPU load.
-                unsafe {
-                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-                }
-                let class_name: Vec<u16> = "VodkaRawMouseInput\0".encode_utf16().collect();
-                // SAFETY: null requests the current executable's HMODULE.
-                let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
-                let wc = WNDCLASSEXW {
-                    cbSize: size_of::<WNDCLASSEXW>() as u32,
-                    style: 0,
-                    lpfnWndProc: Some(raw_wndproc),
-                    cbClsExtra: 0,
-                    cbWndExtra: 0,
-                    hInstance: hinstance,
-                    hIcon: std::ptr::null_mut(),
-                    hCursor: std::ptr::null_mut(),
-                    hbrBackground: std::ptr::null_mut(),
-                    lpszMenuName: std::ptr::null(),
-                    lpszClassName: class_name.as_ptr(),
-                    hIconSm: std::ptr::null_mut(),
-                };
-                // SAFETY: valid WNDCLASSEXW with static wndproc and NUL-terminated class name.
-                if unsafe { RegisterClassExW(&wc) } == 0 {
-                    let err = std::io::Error::last_os_error();
-                    if err.raw_os_error() != Some(ERROR_CLASS_ALREADY_EXISTS as i32) {
-                        let _ = tx.send(Err(format!("RegisterClassExW failed: {err}")));
-                        return;
-                    }
-                }
-                // SAFETY: creates a hidden message-only window owned by this thread.
-                let hwnd = unsafe {
-                    CreateWindowExW(
-                        0,
-                        class_name.as_ptr(),
-                        std::ptr::null(),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        HWND_MESSAGE,
-                        std::ptr::null_mut(),
-                        hinstance,
-                        std::ptr::null(),
-                    )
-                };
-                if hwnd.is_null() {
-                    let err = std::io::Error::last_os_error();
-                    let _ = tx.send(Err(format!("CreateWindowExW(HWND_MESSAGE) failed: {err}")));
-                    return;
-                }
-                // SAFETY: the timer posts WM_TIMER to this thread's own window.
-                if unsafe { SetTimer(hwnd, RAW_OWNER_TIMER, RAW_OWNER_CHECK_MS, None) } == 0 {
-                    let err = std::io::Error::last_os_error();
-                    // SAFETY: the window belongs to this thread.
-                    unsafe { DestroyWindow(hwnd) };
-                    let _ = tx.send(Err(format!("SetTimer failed: {err}")));
-                    return;
-                }
-                let rid = RAWINPUTDEVICE {
-                    usUsagePage: 0x01,
-                    usUsage: 0x02,
-                    dwFlags: RIDEV_INPUTSINK,
-                    hwndTarget: hwnd,
-                };
-                // SAFETY: registers mouse raw input for this thread's message-only window.
-                if unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
-                    let err = std::io::Error::last_os_error();
-                    // SAFETY: this thread owns the timer and window.
-                    unsafe {
-                        KillTimer(hwnd, RAW_OWNER_TIMER);
-                        DestroyWindow(hwnd);
-                    }
-                    let _ = tx.send(Err(format!("RegisterRawInputDevices failed: {err}")));
-                    return;
-                }
-                RAW_THREAD_ACTIVE.store(true, Ordering::Release);
-                let _ = tx.send(Ok(()));
-                let mut msg: MSG = unsafe { std::mem::zeroed() };
-                // SAFETY: blocking message loop dedicated solely to our hidden raw-input window.
-                while unsafe { GetMessageW(&mut msg, hwnd, 0, 0) } > 0 {
-                    if msg.message == WM_TIMER && msg.wParam == RAW_OWNER_TIMER {
-                        if !raw_mouse_still_ours(hwnd) {
-                            break;
-                        }
-                        continue;
-                    }
-                    unsafe { DispatchMessageW(&msg) };
-                }
-                // Force registration even if the game window had already taken
-                // over during a slow startup of the dedicated thread.
-                RAW_WINDOW.store(0, Ordering::Relaxed);
-                RAW_THREAD_ACTIVE.store(false, Ordering::Release);
-                // SAFETY: our own timer and window, on the thread that made them. Here
-                // another component took the mouse (or GetMessageW failed); either way
-                // `window_message` now registers it on the game window as needed.
-                unsafe {
-                    KillTimer(hwnd, RAW_OWNER_TIMER);
-                    DestroyWindow(hwnd);
-                }
-            });
-        match spawned {
-            Ok(_) => match rx.recv_timeout(std::time::Duration::from_millis(500)) {
-                Ok(Ok(())) => {
-                    tracing::info!(
-                        "mouse aiming: dedicated raw-input thread active (decoupled from game window pump)"
-                    );
-                }
-                Ok(Err(why)) => {
-                    tracing::warn!(
-                        why,
-                        "mouse aiming: dedicated raw-input thread unavailable; falling back to game window pump"
-                    );
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        "mouse aiming: dedicated raw-input thread timed out starting; falling back to game window pump"
-                    );
-                }
-            },
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    "mouse aiming: could not spawn raw-input thread; falling back to game window pump"
-                );
-            }
-        }
-    });
-}
-
-/// Where the process's mouse raw input (generic desktop page 1, usage 2) goes,
-/// relative to the raw-input thread's window.
-#[derive(Debug, PartialEq, Eq)]
-enum MouseOwner {
-    Ours,
-    /// Another window (its handle; 0: no target, the input follows the focus).
-    Other(usize),
-    /// No registration for the mouse at all.
-    Unregistered,
-}
-
-fn mouse_owner(devices: &[windows_sys::Win32::UI::Input::RAWINPUTDEVICE], ours: *mut std::ffi::c_void) -> MouseOwner {
-    match devices.iter().find(|d| d.usUsagePage == 0x01 && d.usUsage == 0x02) {
-        Some(d) if d.hwndTarget == ours => MouseOwner::Ours,
-        Some(d) => MouseOwner::Other(d.hwndTarget as usize),
-        None => MouseOwner::Unregistered,
-    }
-}
-
-/// The process's raw-input registrations (`None`: could not be read).
-fn registered_raw_devices() -> Option<Vec<windows_sys::Win32::UI::Input::RAWINPUTDEVICE>> {
-    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
-    use windows_sys::Win32::UI::Input::{GetRegisteredRawInputDevices, RAWINPUTDEVICE};
-    let mut list = vec![RAWINPUTDEVICE::default(); 8];
-    for _ in 0..3 {
-        let mut count = list.len() as u32;
-        // SAFETY: `list` has room for `count` entries of the size given.
-        let got = unsafe { GetRegisteredRawInputDevices(list.as_mut_ptr(), &mut count, size_of::<RAWINPUTDEVICE>() as u32) };
-        if got != u32::MAX {
-            list.truncate(got as usize);
-            return Some(list);
-        }
-        let short = std::io::Error::last_os_error().raw_os_error() == Some(ERROR_INSUFFICIENT_BUFFER as i32);
-        if !short || count as usize <= list.len() {
-            return None;
-        }
-        list.resize(count as usize, RAWINPUTDEVICE::default());
-    }
-    None
-}
-
-fn window_class(hwnd: usize) -> String {
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
-    let mut buf = [0u16; 128];
-    // SAFETY: a plain query into a local buffer; a stale handle just fails (0).
-    let n = unsafe { GetClassNameW(hwnd as *mut std::ffi::c_void, buf.as_mut_ptr(), buf.len() as i32) };
-    String::from_utf16_lossy(&buf[..n.max(0) as usize])
-}
-
-/// Windows keeps one raw mouse target per process. Only stop the thread
-/// after a successful query confirms the registration changed. The game
-/// window can then take over without a registration fight on every timer.
-fn raw_mouse_still_ours(ours: *mut std::ffi::c_void) -> bool {
-    let Some(devices) = registered_raw_devices() else { return true };
-    match mouse_owner(&devices, ours) {
-        MouseOwner::Ours => return true,
-        MouseOwner::Other(0) => tracing::warn!(
-            "mouse aiming: another component took the raw mouse input (registered without a target window); the dedicated raw-input thread stops, falling back to game window pump"
-        ),
-        MouseOwner::Other(hwnd) => tracing::warn!(
-            target_window = format_args!("{hwnd:#x}"),
-            class = %window_class(hwnd),
-            "mouse aiming: another component took the raw mouse input; the dedicated raw-input thread stops, falling back to game window pump"
-        ),
-        MouseOwner::Unregistered => tracing::warn!(
-            "mouse aiming: the raw mouse input was unregistered by another component; the dedicated raw-input thread stops, falling back to game window pump"
-        ),
-    }
-    false
-}
-
-/// A window message for the look: when the dedicated raw-input thread is not
-/// active, raw input is registered on the game window and `WM_INPUT` counts are
-/// gathered while captured. Every message goes on to the window.
-pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::WM_INPUT;
-    if !installed() || hwnd.is_null() || RAW_THREAD_ACTIVE.load(Ordering::Acquire) {
-        return;
-    }
-    // The window with the focus (the title's or the one shown in), on its
-    // own thread; again only when the focus moves to another of ours.
-    // SAFETY: a plain query.
-    let foreground = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    if foreground == hwnd && RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) != hwnd as usize {
-        register_raw(hwnd);
-    }
-    if message == WM_INPUT && CAPTURED.load(Ordering::Relaxed) {
-        raw_input(lparam);
-    }
-}
-
-fn register_raw(hwnd: *mut std::ffi::c_void) {
-    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
-    // The mouse (generic desktop page, usage 2), its messages to `hwnd`.
-    let rid = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x02, dwFlags: 0, hwndTarget: hwnd };
-    // SAFETY: one device entry for a window of this process, on its thread.
-    if unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
-        tracing::warn!(error = %std::io::Error::last_os_error(), "mouse aiming: raw mouse input not registered");
-    } else {
-        tracing::info!("mouse aiming: raw mouse input registered on the game window");
-    }
-}
-
-fn raw_input(lparam: isize) {
-    use windows_sys::Win32::UI::Input::{
-        GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
-    };
-    let mut buf = [0u64; 8];
-    let mut size = size_of_val(&buf) as u32;
-    // SAFETY: a buffer as large as a mouse's RAWINPUT (48 bytes on x64).
-    let read = unsafe {
-        GetRawInputData(lparam as HRAWINPUT, RID_INPUT, buf.as_mut_ptr().cast(), &mut size, size_of::<RAWINPUTHEADER>() as u32)
-    };
-    if read == u32::MAX || (read as usize) < size_of::<RAWINPUTHEADER>() {
-        return;
-    }
-    // SAFETY: aligned, and at least the header was read.
-    let raw = unsafe { &*(buf.as_ptr() as *const RAWINPUT) };
-    if raw.header.dwType != RIM_TYPEMOUSE {
-        return;
-    }
-    // SAFETY: a mouse's input.
-    let mouse = unsafe { &raw.data.mouse };
-    // Relative motion only (a tablet's absolute positions are left out).
-    if mouse.usFlags & MOUSE_MOVE_ABSOLUTE as u16 == 0 {
-        if mouse.lLastX != 0 || mouse.lLastY != 0 {
-            crate::vehicle::note_mouse_motion();
-        }
-        // Require at least 4 raw counts in a single packet so nudging the desk
-        // does not switch live prompts back to keyboard/mouse.
-        if mouse.lLastX.saturating_abs().saturating_add(mouse.lLastY.saturating_abs()) >= 4 {
-            crate::modules::gameinput::note_input(crate::modules::gameinput::LastInput::KeyboardMouse);
-        }
-        if STICK_ROUTED.load(Ordering::Relaxed) {
-            STICK_DELTA.add(mouse.lLastX, mouse.lLastY);
-        } else {
-            // Serialize the pair of writes with the drain in take_delta.
-            let _guard = larp_gpu::framewarp::active()
-                .then(|| LATCH.lock().unwrap_or_else(|e| e.into_inner()));
-            RAW_DELTA.add(mouse.lLastX, mouse.lLastY, now_us());
-            larp_gpu::framewarp::record_mouse_counts(mouse.lLastX, mouse.lLastY);
-        }
-    }
-}
-
-/// Whether a HUD component of `hash` shows, in the HUD manager's sorted
-/// table (`entries`, `count` 16-byte entries), as the title's
-/// `0x1452295a0` judges it.
-///
-/// # Safety
-/// `entries` points at `count` entries of the live table.
-unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -> bool {
-    let (mut lo, mut hi) = (0usize, count);
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let entry = entries + (mid * 16) as u64;
-        // SAFETY: inside the table (the caller).
-        let entry_hash = unsafe { (entry as *const u32).read_unaligned() };
-        match entry_hash.cmp(&hash) {
-            std::cmp::Ordering::Less => lo = mid + 1,
-            std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => {
-                // SAFETY: pointers checked before each read.
-                unsafe {
-                    let comp = ((entry + 8) as *const u64).read_unaligned();
-                    if !ptr_ok(comp) {
-                        return false;
-                    }
-                    let vtbl = (comp as *const u64).read_unaligned();
-                    if !ptr_ok(vtbl) || ((vtbl + 0x28) as *const u64).read_unaligned() != (base + HUD_STD_STATE_VFN) as u64 {
-                        return false;
-                    }
-                    if ((comp + 0x3a) as *const u8).read() != 2 || ((comp + 0x38) as *const u16).read_unaligned() != 0 {
-                        return false;
-                    }
-                    let vis = ((comp + 0x34) as *const u32).read_unaligned();
-                    return (vis & 2) != 0 || (vis & 1) == 0;
-                }
-            }
-        }
-    }
-    false
-}
-
-/// The HUD manager's table: (entries, count), where it reads.
-///
-/// # Safety
-/// `base` is the title's image of [`BUILD`].
-unsafe fn hud_table(base: usize) -> Option<(u64, usize)> {
-    // SAFETY: the image's data (the caller), pointers checked.
-    unsafe {
-        let mgr = ((base + UI_HUD_MGR) as *const u64).read_unaligned();
-        if !ptr_ok(mgr) {
-            return None;
-        }
-        let entries = ((mgr + 0x20) as *const u64).read_unaligned();
-        let count = ((mgr + 0x28) as *const u16).read_unaligned() as usize;
-        ((1..=4096).contains(&count) && ptr_ok(entries)).then_some((entries, count))
-    }
-}
-
-/// The weapon / equipment / radio wheel shows (and no pause or shop menu).
-pub fn radial_wheel_active() -> bool {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 || map_active() {
-        return false;
-    }
-    // SAFETY: `BASE` is set only for the image of [`BUILD`].
-    unsafe {
-        let byte = |rva: usize| *((base + rva) as *const u8);
-        if byte(UI_FRONTEND_ACTIVE) != 0
-            || byte(USER_PAUSE) != 0
-            || byte(MENU_PAUSE) != 0
-            || byte(SYS_PAUSE) != 0
-            || ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0
-        {
-            return false;
-        }
-        let Some((entries, count)) = hud_table(base) else { return false };
-        if hud_comp_visible(base, entries, count, HUD_PAUSE_MENU) || hud_comp_visible(base, entries, count, HUD_SHOP_MENU) {
-            return false;
-        }
-        hud_comp_visible(base, entries, count, HUD_QUICK_SELECT)
-    }
-}
-
-/// Why the mouse is not the look's now, of the title's screens: frontend,
-/// pause, no player yet, the pause or shop menu, a modal; `None` in the
-/// world (the weapon wheel included).
-pub fn menu_or_paused() -> Option<&'static str> {
-    let base = BASE.load(Ordering::Acquire);
+/// The action behind a handle and its state, as `0x501bdd0`/`0x501bc50` find them.
+fn read_look(base: usize, handle: usize) -> Option<Look> {
     if base == 0 {
         return None;
     }
-    if map_active() {
-        return Some("map");
-    }
-    // SAFETY: `BASE` is set only for the image of [`BUILD`].
+    // SAFETY: globals of the image (layout checked at install by the
+    // title's own readers' bytes); the action array and the frame entries
+    // are the title's heap, read whole through `crate::memcheck` (checked,
+    // the copy survives a page gone) before the title's reader is called on
+    // the action, the way its own readers do.
     unsafe {
-        let byte = |rva: usize| *((base + rva) as *const u8);
-        if byte(UI_FRONTEND_ACTIVE) != 0 {
-            return Some("frontend");
-        }
-        if byte(USER_PAUSE) != 0 {
-            return Some("user_pause");
-        }
-        if byte(MENU_PAUSE) != 0 {
-            return Some("menu_pause");
-        }
-        if byte(SYS_PAUSE) != 0 {
-            return Some("sys_pause");
-        }
-        if ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0 {
-            return Some("no_local_player");
-        }
-        if let Some((entries, count)) = hud_table(base) {
-            if hud_comp_visible(base, entries, count, HUD_PAUSE_MENU) {
-                return Some("pause_menu");
-            }
-            if hud_comp_visible(base, entries, count, HUD_SHOP_MENU) {
-                return Some("shop_menu");
-            }
-            if hud_comp_visible(base, entries, count, HUD_QUICK_SELECT) {
-                return None;
-            }
-        }
-        if ((base + EXTRA_PAUSE) as *const u32).read_unaligned() != 0 {
-            return Some("extra_pause");
-        }
-        let modal = ((base + UI_MODAL_MGR) as *const u64).read_unaligned();
-        if ptr_ok(modal) && ((modal + 0x14) as *const u32).read_unaligned() != 0 {
-            return Some("modal");
-        }
-    }
-    None
-}
-
-// ---- The map and the menus (Darner's map and fwui hooks) ----
-
-const MAP_MGR: usize = 0x074f_c260;
-const MAP_INPUT_HANDLER_VTABLE: usize = 0x061b_ae50;
-const MAP_UPDATE_ENTRY: usize = 0x0232_2ea0;
-const MAP_UPDATE_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
-const MAP_BIND_INPUT: usize = 0x0232_3df0;
-const MAP_BIND_PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40];
-const MAP_UNBIND_INPUT: usize = 0x0232_2a20;
-const MAP_UNBIND_PROLOGUE: [u8; 5] = [0x56, 0x48, 0x83, 0xec, 0x20];
-const MAP_UNBIND_CHECK: [u8; 10] = [0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x83, 0x79, 0x48, 0x00];
-const MAP_DTOR_ENTRY: usize = 0x0232_2dc0;
-const MAP_DTOR_PROLOGUE: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28];
-const MAP_GET_CAM_SITE: usize = 0x0232_2ec3;
-const MAP_GET_CAM_TARGET: usize = 0x0232_4020;
-const MAP_CENTER_CURSOR_SITE: usize = 0x0232_3392;
-const MAP_ADD_TARGET_DELTA: usize = 0x022d_aac0;
-const MAP_ADD_TARGET_DELTA_PROLOGUE: [u8; 5] = [0x56, 0x48, 0x83, 0xec, 0x60];
-const MAP_ZOOM_STEP_PIVOT: usize = 0x022d_af20;
-const MAP_ZOOM_STEP_PIVOT_PROLOGUE: [u8; 12] = [0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0xb9, 0xc0, 0x01, 0x00, 0x00, 0x00];
-const MAP_SCREEN_NORM_TO_WORLD: usize = 0x022d_a8c0;
-const MAP_SCREEN_NORM_TO_WORLD_PROLOGUE: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xce];
-const MAP_SET_INTERIOR_MODE: usize = 0x022d_a980;
-const MAP_SET_INTERIOR_MODE_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48];
-const MAP_ON_DRAG_POST: usize = 0x022c_9be0;
-const MAP_ON_DRAG_POST_PROLOGUE: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x40, 0xc4, 0xe2, 0x79];
-const MAP_SET_CURSOR_NORM: usize = 0x0232_46d0;
-const MAP_SET_CURSOR_NORM_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x50, 0xc5];
-const MAP_INIT_CURSOR: usize = 0x0232_4060;
-const MAP_INIT_CURSOR_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89];
-const MAP_SET_CURSOR_ACTIVE: usize = 0x0232_40c0;
-const MAP_SET_CURSOR_ACTIVE_PROLOGUE: [u8; 8] = [0x48, 0x81, 0xc1, 0x59, 0x01, 0x00, 0x00, 0x45];
-const MAP_MARK_PANNED: usize = 0x0232_4120;
-const MAP_MARK_PANNED_PROLOGUE: [u8; 8] = [0x38, 0x91, 0x5b, 0x01, 0x00, 0x00, 0x75, 0x01];
-const MAP_MGR_RESET_IDLE: usize = 0x022d_dfc0;
-const MAP_MGR_RESET_IDLE_PROLOGUE: [u8; 8] = [0xc7, 0x81, 0xb8, 0x04, 0x00, 0x00, 0x00, 0x00];
-/// The map counts as open this long after its handler last updated.
-const MAP_UPDATE_STALE_US: u64 = 250_000;
-/// Map drag: Darner's default 2.5, at which the map follows the cursor 1:1.
-const MAP_DRAG_SENS: f32 = 2.5;
-
-const UI_SCREENS_LOOP: usize = 0x022b_f310;
-const UI_SCREENS_LOOP_PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20];
-const FWUI_GET_BOUNDS: usize = 0x0108_abf0;
-const FWUI_GET_BOUNDS_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48];
-const FWUI_IS_FOCUSABLE_1: usize = 0x0232_f250;
-const FWUI_IS_FOCUSABLE_1_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d];
-const FWUI_IS_FOCUSABLE_2: usize = 0x02a2_95f0;
-const FWUI_IS_FOCUSABLE_2_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d];
-const FWUI_DYN_LIST_WIDGET: usize = 0x008e_84e0;
-const FWUI_DYN_LIST_WIDGET_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d];
-const FWUI_LIST_ITEM_ID0: usize = 0x02a2_bc50;
-const FWUI_LIST_ITEM_ID0_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x89, 0xd6];
-const FWUI_CTRL_PROCESS_FOCUS: usize = 0x0232_e580;
-const FWUI_CTRL_PROCESS_FOCUS_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
-const FWUI_CTRL_SET_TARGET: usize = 0x0232_f300;
-const FWUI_CTRL_SET_TARGET_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
-const FWUI_MGR_PROCESS_FOCUS: usize = 0x02a2_8670;
-const FWUI_MGR_PROCESS_FOCUS_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
-const FWUI_MGR_SET_TARGET: usize = 0x02a2_8820;
-const FWUI_MGR_SET_TARGET_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
-
-static MAP_CAM_AFTER: AtomicUsize = AtomicUsize::new(0);
-static LIVE_MAP_HANDLER: AtomicUsize = AtomicUsize::new(0);
-static LIVE_MAP_CAM: AtomicUsize = AtomicUsize::new(0);
-static LAST_MAP_UPDATE_US: AtomicU64 = AtomicU64::new(0);
-static MAP_HOOKED: AtomicBool = AtomicBool::new(false);
-static MAP_ZOOM_HOOKED: AtomicBool = AtomicBool::new(false);
-static MAP_HELPERS_OK: AtomicBool = AtomicBool::new(false);
-static MAP_RAYCAST_OK: AtomicBool = AtomicBool::new(false);
-static LOGGED_MAP: AtomicBool = AtomicBool::new(false);
-/// The menus' and the map's mouse is on (`MenuMouse`, its hooks tried).
-static MENUS_ON: AtomicBool = AtomicBool::new(false);
-
-thread_local! {
-    /// Active `get_map_cam` calls from the map's update on this thread: the real return.
-    static MAP_CAM_CALLS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-}
-
-use crate::modules::gameinput::menumouse::{self as mm, UiMode};
-
-/// What the mouse is for now: the map, a menu, or the world (also with F10
-/// open, or without the hooks).
-pub fn ui_mode() -> UiMode {
-    if !MENUS_ON.load(Ordering::Relaxed) || crate::modules::gameinput::f10_open() {
-        return UiMode::None;
-    }
-    if map_active() {
-        return UiMode::Map;
-    }
-    if menu_or_paused().is_some() { UiMode::Menu } else { UiMode::None }
-}
-
-/// The wheel zooms the map about the cursor (else the triggers zoom it).
-pub fn map_zoom_hooked() -> bool {
-    MAP_ZOOM_HOOKED.load(Ordering::Relaxed)
-}
-
-fn image_bytes(base: usize, rva: usize, n: usize) -> &'static [u8] {
-    // SAFETY: inside the image of [`BUILD`] (its offsets).
-    unsafe { std::slice::from_raw_parts((base + rva) as *const u8, n) }
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Default)]
-struct Vec4([f32; 4]);
-
-#[repr(C)]
-struct HitTarget {
-    widget: u64,
-    slot_idx: i32,
-    sub_idx: i32,
-    item_id0: i32,
-    item_id1: i32,
-}
-
-impl HitTarget {
-    fn widget(widget: u64) -> Self {
-        Self { widget, slot_idx: -1, sub_idx: -1, item_id0: -1, item_id1: -1 }
-    }
-}
-
-unsafe fn widget_from_holder(holder: u64) -> Option<u64> {
-    if !ptr_ok(holder) {
-        return None;
-    }
-    // SAFETY: a widget holder (`0x14530dc70` reads `+0x10`).
-    let w = unsafe { ((holder + 0x10) as *const u64).read_unaligned() };
-    ptr_ok(w).then_some(w)
-}
-
-unsafe fn widget_visible(w: u64) -> bool {
-    if !ptr_ok(w) {
-        return false;
-    }
-    // SAFETY: an `fwuiWidget`; as `0x14530e200` reads its visibility.
-    unsafe {
-        ptr_ok((w as *const u64).read_unaligned())
-            && ((w + 0x148) as *const u32).read_unaligned() & 0x400 == 0
-            && ((w + 0x153) as *const u8).read() == 1
-            && ((w + 0x155) as *const u8).read() == 1
-    }
-}
-
-unsafe fn map_handler_bound(base: usize, handler: u64) -> bool {
-    if base == 0 || !ptr_ok(handler) {
-        return false;
-    }
-    // SAFETY: checked pointer; the handler's vtable, its behaviour active
-    // (`+0x3c`) and its input bound (`+0x48`).
-    unsafe {
-        (handler as *const u64).read_unaligned() == (base + MAP_INPUT_HANDLER_VTABLE) as u64
-            && ((handler + 0x3c) as *const u8).read() != 0
-            && ptr_ok(((handler + 0x48) as *const u64).read_unaligned())
-    }
-}
-
-unsafe fn map_active_at(base: usize, handler: u64, cam: u64, recent: bool) -> bool {
-    // SAFETY: the handler checked first; the camera a visible widget with a viewport.
-    unsafe {
-        if !recent || !map_handler_bound(base, handler) {
-            return false;
-        }
-        let cam = if ptr_ok(cam) && cam & 0x0f == 0 {
-            cam
-        } else {
-            match widget_from_holder(((handler + 0x30) as *const u64).read_unaligned()) {
-                Some(c) => c,
-                None => return false,
-            }
-        };
-        widget_visible(cam) && ptr_ok(((cam + 0x1c0) as *const u64).read_unaligned())
-    }
-}
-
-/// The title's map is open and updating.
-pub fn map_active() -> bool {
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 || !MAP_HOOKED.load(Ordering::Relaxed) {
-        return false;
-    }
-    let last = LAST_MAP_UPDATE_US.load(Ordering::Acquire);
-    let recent = last != 0 && now_us().saturating_sub(last) <= MAP_UPDATE_STALE_US;
-    // SAFETY: the image of [`BUILD`].
-    unsafe {
-        map_active_at(
-            base,
-            LIVE_MAP_HANDLER.load(Ordering::Acquire) as u64,
-            LIVE_MAP_CAM.load(Ordering::Acquire) as u64,
-            recent,
-        )
-    }
-}
-
-fn forget_map() {
-    LIVE_MAP_HANDLER.store(0, Ordering::Release);
-    LIVE_MAP_CAM.store(0, Ordering::Release);
-    LAST_MAP_UPDATE_US.store(0, Ordering::Release);
-    mm::set_map_cursor_active(false);
-}
-
-unsafe extern "C" fn map_update_entered(regs: *mut Regs) {
-    // SAFETY: `callhook`'s saved registers.
-    let handler = unsafe { (*regs).rcx };
-    let base = BASE.load(Ordering::Acquire);
-    // SAFETY: checked pointers.
-    unsafe {
-        if base == 0
-            || !ptr_ok(handler)
-            || (handler as *const u64).read_unaligned() != (base + MAP_INPUT_HANDLER_VTABLE) as u64
-        {
-            return;
-        }
-        if map_handler_bound(base, handler) {
-            LIVE_MAP_HANDLER.store(handler as usize, Ordering::Release);
-            LAST_MAP_UPDATE_US.store(now_us().max(1), Ordering::Release);
-        } else if LIVE_MAP_HANDLER.load(Ordering::Relaxed) == handler as usize {
-            forget_map();
-        }
-    }
-}
-
-unsafe extern "C" fn map_bind_entered(regs: *mut Regs) {
-    // SAFETY: `callhook`'s saved registers.
-    let handler = unsafe { (*regs).rcx };
-    let base = BASE.load(Ordering::Acquire);
-    // SAFETY: checked pointers.
-    unsafe {
-        if !map_handler_bound(base, handler) {
-            return;
-        }
-        LIVE_MAP_HANDLER.store(handler as usize, Ordering::Release);
-        LAST_MAP_UPDATE_US.store(now_us().max(1), Ordering::Release);
-        if let Some(cam) = widget_from_holder(((handler + 0x30) as *const u64).read_unaligned())
-            && cam & 0x0f == 0
-        {
-            LIVE_MAP_CAM.store(cam as usize, Ordering::Release);
-        }
-    }
-}
-
-unsafe extern "C" fn map_unbound(regs: *mut Regs) {
-    // SAFETY: `callhook`'s saved registers.
-    let handler = unsafe { (*regs).rcx as usize };
-    if handler != 0 && LIVE_MAP_HANDLER.load(Ordering::Acquire) == handler {
-        forget_map();
-    }
-}
-
-/// The map re-centres its cursor (`call MAP_SET_CURSOR_NORM` at
-/// `0x142323392`): to the mouse's, while the mouse has the map.
-unsafe extern "C" fn map_center_cursor_before(regs: *mut Regs) {
-    if ui_mode() != UiMode::Map || !mm::map_cursor_active() {
-        return;
-    }
-    // SAFETY: `callhook`'s saved registers.
-    let regs = unsafe { &*regs };
-    let base = BASE.load(Ordering::Acquire);
-    if base == 0 || !ptr_ok(regs.rcx) || !ptr_ok(regs.rdx) {
-        return;
-    }
-    // SAFETY: `rdx` the call's cursor buffer (`[f32; 4]` on its stack).
-    unsafe {
-        (regs.rdx as *mut [f32; 2]).write_unaligned(mm::cursor_norm());
-        if MAP_HELPERS_OK.load(Ordering::Relaxed) && ((regs.rcx + 0x159) as *const u8).read() == 0 {
-            let set_active: unsafe extern "C" fn(u64, u8) = std::mem::transmute(base + MAP_SET_CURSOR_ACTIVE);
-            set_active(regs.rcx, 1);
-        }
-    }
-}
-
-unsafe extern "C" fn map_get_cam_before(regs: *mut Regs) {
-    // SAFETY: `callhook`'s saved registers and return slot.
-    let regs = unsafe { &mut *regs };
-    MAP_CAM_CALLS.with(|c| c.borrow_mut().push(regs.ret));
-    regs.ret = MAP_CAM_AFTER.load(Ordering::Relaxed) as u64;
-}
-
-unsafe fn ensure_map_cursor(base: usize, handler: u64) {
-    if !MAP_HELPERS_OK.load(Ordering::Relaxed) {
-        return;
-    }
-    // SAFETY: a live handler on the map's thread; as `0x1423237a6` starts its cursor.
-    unsafe {
-        if ((handler + 0x159) as *const u8).read() == 0 {
-            let init: unsafe extern "C" fn(u64) = std::mem::transmute(base + MAP_INIT_CURSOR);
-            let set_active: unsafe extern "C" fn(u64, u8) = std::mem::transmute(base + MAP_SET_CURSOR_ACTIVE);
-            init(handler);
-            set_active(handler, 1);
-        }
-    }
-}
-
-unsafe fn after_pan_or_zoom(base: usize, handler: u64, cam: u64) {
-    if !MAP_HELPERS_OK.load(Ordering::Relaxed) {
-        return;
-    }
-    // SAFETY: live handler and camera; the helpers' prologues checked.
-    unsafe {
-        ((cam + 0x48b) as *mut u8).write(2);
-        let on_drag_post: unsafe extern "C" fn(u64) = std::mem::transmute(base + MAP_ON_DRAG_POST);
-        on_drag_post(cam);
-        let mgr = ((base + MAP_MGR) as *const u64).read_unaligned();
-        if ptr_ok(mgr) {
-            let reset_idle: unsafe extern "C" fn(u64) = std::mem::transmute(base + MAP_MGR_RESET_IDLE);
-            reset_idle(mgr);
-        }
-        let mark_panned: unsafe extern "C" fn(u64, u8) = std::mem::transmute(base + MAP_MARK_PANNED);
-        mark_panned(handler, 1);
-    }
-}
-
-unsafe fn cancel_pan_lerp(cam: u64) {
-    // SAFETY: a live camera.
-    unsafe {
-        if ((cam + 0x350) as *const u32).read_unaligned() != 0 {
-            ((cam + 0x350) as *mut u32).write_unaligned(0);
-            ((cam + 0x478) as *mut u32).write_unaligned(0);
-        }
-    }
-}
-
-/// A drag as the world's motion under the cursor: both cursor points cast
-/// onto the map's plane.
-unsafe fn drag_world_delta(base: usize, cam: u64, step: mm::DragStep) -> Option<[f32; 2]> {
-    if !MAP_RAYCAST_OK.load(Ordering::Relaxed) || step.prev_norm == step.cur_norm {
-        return None;
-    }
-    let safe = |p: [f32; 2]| (0.02..=0.98).contains(&p[0]) && (0.12..=0.98).contains(&p[1]);
-    let (a, b) = if safe(step.prev_norm) && safe(step.cur_norm) {
-        (step.prev_norm, step.cur_norm)
-    } else {
-        let dx = (step.cur_norm[0] - step.prev_norm[0]).clamp(-0.8, 0.8);
-        let dy = (step.cur_norm[1] - step.prev_norm[1]).clamp(-0.7, 0.7);
-        ([0.5 - 0.5 * dx, 0.5 - 0.5 * dy], [0.5 + 0.5 * dx, 0.5 + 0.5 * dy])
-    };
-    // SAFETY: a live camera; the cast's prologue checked.
-    unsafe {
-        let viewport = ((cam + 0x1c0) as *const u64).read_unaligned();
-        let plane = ((cam + 0x308) as *const f32).read_unaligned();
-        if !ptr_ok(viewport) || !plane.is_finite() {
+        let index = ((base + handle) as *const u16).read_unaligned();
+        let user = ((base + handle + 2) as *const u8).read();
+        let current = ((base + USER) as *const u8).read();
+        if index == 0 || user == 0 || user != current {
             return None;
         }
-        let to_world: unsafe extern "C" fn(u64, *const [f32; 4], f32, *mut [f32; 4]) -> u8 =
-            std::mem::transmute(base + MAP_SCREEN_NORM_TO_WORLD);
-        let (pa, pb) = (Vec4([a[0], a[1], 0.0, 0.0]), Vec4([b[0], b[1], 0.0, 0.0]));
-        let (mut wa, mut wb) = (Vec4([f32::NAN; 4]), Vec4([f32::NAN; 4]));
-        if to_world(viewport, &pa.0, plane, &mut wa.0) == 0 || to_world(viewport, &pb.0, plane, &mut wb.0) == 0 {
+        let actions = ((base + ACTIONS) as *const usize).read();
+        if actions == 0 {
             return None;
         }
-        let k = MAP_DRAG_SENS / 2.5;
-        let (dx, dy) = ((wa.0[0] - wb.0[0]) * k, (wa.0[1] - wb.0[1]) * k);
-        (dx.is_finite() && dy.is_finite() && (dx != 0.0 || dy != 0.0) && dx.hypot(dy) <= 8_000.0).then_some([dx, dy])
+        let action = actions + usize::from(index) * ACTION_SIZE;
+        let bytes: [u8; ACTION_SIZE] = crate::memcheck::read(action)?;
+        if bytes[ACTION_BITS] & 2 == 0 {
+            return None;
+        }
+        let state = action + ACTION_STATE;
+        let count = u32::from_le_bytes(bytes[ACTION_STATE + 4..ACTION_STATE + 8].try_into().expect("four bytes"));
+        let entries = usize::from_le_bytes(bytes[ACTION_STATE + 8..ACTION_STATE + 16].try_into().expect("eight bytes"));
+        let key = if count > 0 && entries != 0 { crate::memcheck::read::<u32>(entries)? } else { 0xf000 << 8 };
+        let options = ((base + READ_OPTIONS) as *const u32).read();
+        let value = std::mem::transmute::<usize, ValueFn>(base + ACTION_VALUE)(state, 0, options);
+        Some(Look { key, value })
     }
 }
 
-/// Without the cast: pixels rotated by the map's heading over its zoom.
-fn drag_pixels_delta(dx: i32, dy: i32, heading_deg: f32, zoom: f32) -> [f32; 2] {
-    let (u, v) = (-(dx as f32), dy as f32);
-    let zoom = if zoom.is_finite() && zoom > 0.05 { zoom } else { 1.0 };
-    let (s, c) = if heading_deg.is_finite() { heading_deg.to_radians().sin_cos() } else { (0.0, 1.0) };
-    let k = MAP_DRAG_SENS / zoom;
-    [(u * c + v * s) * k, (v * c - u * s) * k]
+// ---------------------------------------------------------------------------
+// The formula.
+// ---------------------------------------------------------------------------
+
+/// The PC reference's look-around metadata defaults (its
+/// parser): mouse heading / pitch speed in degrees a second at `t` = 0 and 1.
+const MOUSE_HEADING_SPEED_MIN: f32 = 250.0;
+const MOUSE_HEADING_SPEED_MAX: f32 = 1080.6;
+const MOUSE_PITCH_SPEED_MIN: f32 = 190.0;
+const MOUSE_PITCH_SPEED_MAX: f32 = 820.0;
+/// Degrees to radians (`0x3311368`) and the fixed 1/60 (`[0x39806bc]`, not
+/// the frame time: "per frame at 60 Hz", so a count is a fixed angle).
+const DEG_TO_RAD: f32 = 0.017_453_3;
+const PER_FRAME: f32 = 1.0 / 60.0;
+/// The slider: `t = clamp(slider * 0.05, 0, 1)` (`0x330f3b8` = 0.05).
+const SLIDER_STEP: f32 = 0.05;
+const SLIDER_MAX: f32 = 20.0;
+
+/// Radians per raw count for `t` (0..1), horizontal and vertical.
+fn rad_per_count(tx: f32, ty: f32) -> (f32, f32) {
+    let h = MOUSE_HEADING_SPEED_MIN + (MOUSE_HEADING_SPEED_MAX - MOUSE_HEADING_SPEED_MIN) * tx;
+    let p = MOUSE_PITCH_SPEED_MIN + (MOUSE_PITCH_SPEED_MAX - MOUSE_PITCH_SPEED_MIN) * ty;
+    let k = UNIT * DEG_TO_RAD * PER_FRAME;
+    (h * k, p * k)
 }
 
-unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
-    let Some(ret) = MAP_CAM_CALLS.with(|c| c.borrow_mut().pop()) else {
-        std::process::abort();
+/// `(heading, pitch)` in radians for one mapper update's `INPUT_LOOK_LR/UD`
+/// values, as the PC reference's `0x395e18`: `x_in = -LR`, `y_in = -UD` (`0x39fb48`),
+/// `delta = in * (speed_min + (speed_max - speed_min) * t) * deg_to_rad *
+/// 1/60`, per axis, nothing else, with `t` per axis ([`sensitivity`]). The
+/// inversion is the mapping's flag (the title's option);
+/// `LARP_MOUSE_LOOK_INVERT_X/Y` flip on top.
+fn angles(vx: f32, vy: f32, tx: f32, ty: f32) -> (f32, f32) {
+    let (ix, iy) = *INVERT;
+    let flip = |v: f32, on: bool| if on { -v } else { v };
+    let speed_h = MOUSE_HEADING_SPEED_MIN + (MOUSE_HEADING_SPEED_MAX - MOUSE_HEADING_SPEED_MIN) * tx;
+    let speed_p = MOUSE_PITCH_SPEED_MIN + (MOUSE_PITCH_SPEED_MAX - MOUSE_PITCH_SPEED_MIN) * ty;
+    let h = -flip(vx, ix) * speed_h * DEG_TO_RAD * PER_FRAME;
+    let p = -flip(vy, iy) * speed_p * DEG_TO_RAD * PER_FRAME;
+    (h, p)
+}
+
+// ---------------------------------------------------------------------------
+// The sensitivity: the title's settings, look or aim, third or first person.
+// ---------------------------------------------------------------------------
+
+/// `INPUT_AIM`'s handle (`0xab7a320 + 4 * 52`, the table of
+/// `INPUT_LOOK_LR`/`UD`): read by `0x1b3dfc0` (`movzx eax, [0xab7a3f0]; mov
+/// dl, [0xab7a3f2]`).
+const AIM_HANDLE: usize = 0x0ab7_a3f0;
+const AIM_REF: usize = 0x01b3_dfc0;
+const AIM_REF_CODE: [u8; 0x11] = [
+    0x48, 0x83, 0xec, 0x28, 0x0f, 0xb7, 0x05, 0x25, 0xc4, 0x03, 0x09, 0x8a, 0x15, 0x21, 0xc4, 0x03, 0x09,
+];
+/// Fallback only, while the title's camera step (`crate::mousesens`,
+/// `0x9f10b0`) was not seen lately: the action held past half.
+const AIM_HELD: f32 = 0.5;
+/// The title's view state accessor (`larp_game::hooks::FirstPerson`): the
+/// view mode at `+0x98`, 2 = first person (the title's own test).
+const VIEW_STATE: usize = 0x0507_3c20;
+const VIEW_STATE_CODE: [u8; 0x1d] = [
+    0x48, 0x83, 0xec, 0x28, 0xe8, 0xa7, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x09, 0x48, 0x83, 0xc4, 0x28, 0xe9, 0x0a,
+    0x00, 0x00, 0x00, 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x28, 0xc3,
+];
+const VIEW_MODE_AT: usize = 0x98;
+const VIEW_FIRST_PERSON: u32 = 2;
+/// The aim action and the view state were found in this build.
+static AIM_OK: AtomicBool = AtomicBool::new(false);
+static VIEW_OK: AtomicBool = AtomicBool::new(false);
+
+/// What the branch applied, to log a change once.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Applied {
+    aiming: bool,
+    first_person: bool,
+    tx: f32,
+    ty: f32,
+    value_x: u32,
+    value_y: u32,
+    source: &'static str,
+    aim_from: &'static str,
+}
+static APPLIED: Mutex<Option<Applied>> = Mutex::new(None);
+
+fn first_person(base: usize) -> bool {
+    if !VIEW_OK.load(Ordering::Relaxed) {
+        return false;
+    }
+    // SAFETY: the title's accessor (no arguments, bytes compared at
+    // install), called on the camera's thread like the title's selector;
+    // the object it returns holds the view mode at +0x98.
+    unsafe {
+        let state = std::mem::transmute::<usize, extern "C" fn() -> usize>(base + VIEW_STATE)();
+        state != 0 && ((state + VIEW_MODE_AT) as *const u32).read_unaligned() == VIEW_FIRST_PERSON
+    }
+}
+
+/// `t` (0..1) per axis for this mapper update: the title's
+/// `mouse{Horizontal,Vertical}LookSensitivity`, or while the title's camera
+/// applies its aim pair `mouseAim{Horizontal,Vertical}Sensitivity`, of
+/// `thirdPerson` or, in the
+/// first-person view, `firstPerson` (`crate::mousesens`);
+/// `LARP_MOUSE_LOOK_SENS` overrides. A change is logged.
+fn sensitivity(base: usize) -> (f32, f32) {
+    // The title's camera picks the aim pair itself (`crate::mousesens`,
+    // `0x9f10b0`); `INPUT_AIM` only while no camera step was seen lately.
+    let (aiming, aim_from) = match crate::mousesens::camera_aiming() {
+        Some(a) => (a, "the title's camera (0x9f10b0 metadata)"),
+        None => (
+            AIM_OK.load(Ordering::Relaxed) && read_look(base, AIM_HANDLE).is_some_and(|a| a.value > AIM_HELD),
+            "INPUT_AIM (no camera step seen)",
+        ),
     };
-    // SAFETY: the stub's return-address slot.
-    unsafe { *slot = ret };
-    let base = BASE.load(Ordering::Acquire);
-    let handler = LIVE_MAP_HANDLER.load(Ordering::Acquire) as u64;
-    let cam = rax;
-    // SAFETY: pointers checked before the map's state is read.
-    if base == 0 || !ptr_ok(cam) || cam & 0x0f != 0 || !unsafe { map_active_at(base, handler, cam, true) } {
-        let _ = (mm::take_drag(), mm::take_zoom_wheel());
-        return;
-    }
-    LIVE_MAP_CAM.store(cam as usize, Ordering::Release);
-    LAST_MAP_UPDATE_US.store(now_us().max(1), Ordering::Release);
-    if !LOGGED_MAP.swap(true, Ordering::Relaxed) {
-        tracing::info!("menu mouse: the map is open, its cursor follows the mouse");
-    }
-    if ui_mode() != UiMode::Map {
-        let _ = (mm::take_drag(), mm::take_zoom_wheel());
-        return;
-    }
-    // Opening: what is queued waits.
-    // SAFETY: a live camera.
-    if unsafe { ((cam + 0x450) as *const u32).read_unaligned() } != 0 {
-        return;
-    }
-    let drag = mm::take_drag();
-    let wheel = mm::take_zoom_wheel();
-    let follow = mm::map_cursor_active();
-    if !follow && drag.is_none() && wheel == 0 {
-        return;
-    }
-    let _ = std::panic::catch_unwind(|| {
-        // SAFETY: handler and camera live on this, the map's, thread; every
-        // function called had its prologue checked at install.
-        unsafe {
-            if follow && MAP_HELPERS_OK.load(Ordering::Relaxed) {
-                ensure_map_cursor(base, handler);
-                // Not locked onto a blip or pulled toward one while the mouse points.
-                ((cam + 0x48b) as *mut u8).write(2);
-                let norm = mm::cursor_norm();
-                let set_norm: unsafe extern "C" fn(u64, *const [f32; 2]) =
-                    std::mem::transmute(base + MAP_SET_CURSOR_NORM);
-                let set_active: unsafe extern "C" fn(u64, u8) = std::mem::transmute(base + MAP_SET_CURSOR_ACTIVE);
-                set_norm(handler, &norm);
-                set_active(handler, 1);
-            }
-            if let Some(step) = drag {
-                ensure_map_cursor(base, handler);
-                cancel_pan_lerp(cam);
-                let delta = drag_world_delta(base, cam, step).unwrap_or_else(|| {
-                    let heading = ((cam + 0x238) as *const f32).read_unaligned();
-                    let zoom = ((cam + 0x314) as *const f32).read_unaligned();
-                    drag_pixels_delta(step.dx_px, step.dy_px, heading, zoom)
-                });
-                if delta.iter().all(|d| d.is_finite()) && delta != [0.0, 0.0] {
-                    let d = Vec4([delta[0], delta[1], 0.0, 0.0]);
-                    let add: unsafe extern "C" fn(u64, *const [f32; 4]) -> u8 =
-                        std::mem::transmute(base + MAP_ADD_TARGET_DELTA);
-                    let _ = add(cam, &d.0);
-                    after_pan_or_zoom(base, handler, cam);
-                }
-            }
-            if wheel != 0 && MAP_ZOOM_HOOKED.load(Ordering::Relaxed) {
-                ensure_map_cursor(base, handler);
-                cancel_pan_lerp(cam);
-                if ((cam + 0x3cc) as *const u8).read() != 0 {
-                    // An interior's map: out of it on a wheel down (unless the title locks it).
-                    let mgr = ((base + MAP_MGR) as *const u64).read_unaligned();
-                    let locked = ptr_ok(mgr) && ((mgr + 0x486) as *const u8).read() != 0;
-                    if wheel < 0 && !locked && MAP_HELPERS_OK.load(Ordering::Relaxed) {
-                        let set_interior: unsafe extern "C" fn(u64, u8, u8) =
-                            std::mem::transmute(base + MAP_SET_INTERIOR_MODE);
-                        let set_active: unsafe extern "C" fn(u64, u8) =
-                            std::mem::transmute(base + MAP_SET_CURSOR_ACTIVE);
-                        set_interior(cam, 0, 1);
-                        set_active(handler, 1);
-                        after_pan_or_zoom(base, handler, cam);
-                    }
+    let fp = first_person(base);
+    let applied = match *SENS {
+        Some((sx, sy)) => Applied {
+            aiming,
+            first_person: fp,
+            tx: (sx * SLIDER_STEP).clamp(0.0, 1.0),
+            ty: (sy * SLIDER_STEP).clamp(0.0, 1.0),
+            value_x: sx as u32,
+            value_y: sy as u32,
+            source: "LARP_MOUSE_LOOK_SENS (debug override)",
+            aim_from,
+        },
+        None => {
+            let s = crate::mousesens::t(aiming, fp);
+            Applied {
+                aiming,
+                first_person: fp,
+                tx: s.tx,
+                ty: s.ty,
+                value_x: s.value_x,
+                value_y: s.value_y,
+                source: if s.from_title {
+                    "the title's settings block"
+                } else if crate::mousesens::active() {
+                    "the parser's default (block not read yet)"
                 } else {
-                    let factor = 1.24_f32.powf((wheel as f32 / 120.0).clamp(-12.0, 12.0));
-                    if factor.is_finite() && factor > 0.0 {
-                        let [x, y] = mm::cursor_norm();
-                        let pivot = Vec4([x, y, 0.0, 0.0]);
-                        let zoom: unsafe extern "C" fn(u64, f32, *const [f32; 4]) -> u8 =
-                            std::mem::transmute(base + MAP_ZOOM_STEP_PIVOT);
-                        let _ = zoom(cam, factor, &pivot.0);
-                        after_pan_or_zoom(base, handler, cam);
-                    }
-                }
+                    "the parser's default (mousesens not placed)"
+                },
+                aim_from,
             }
         }
-    });
-}
-
-unsafe fn focus_input_active(node: u64) -> bool {
-    // SAFETY: checked pointers; as `0x14232f2f0`.
-    unsafe {
-        ptr_ok(node) && {
-            let p = ((node + 0x48) as *const u64).read_unaligned();
-            ptr_ok(p) && ((p + 0x20) as *const u8).read() != 0
-        }
+    };
+    let mut last = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref() != Some(&applied) {
+        *last = Some(applied);
+        drop(last);
+        let (kx, ky) = rad_per_count(applied.tx, applied.ty);
+        tracing::info!(
+            aiming,
+            first_person = fp,
+            setting = %format!(
+                "{}.mouse{}",
+                if fp { "firstPerson" } else { "thirdPerson" },
+                if aiming { "Aim{Horizontal,Vertical}Sensitivity" } else { "{Horizontal,Vertical}LookSensitivity" }
+            ),
+            value_x = applied.value_x,
+            value_y = applied.value_y,
+            t_x = applied.tx,
+            t_y = applied.ty,
+            rad_per_count_x = kx,
+            rad_per_count_y = ky,
+            source = applied.source,
+            aim_from,
+            frame = larp_gpu::frame::current(),
+            "mouse look: sensitivity applied to the camera"
+        );
     }
+    (applied.tx, applied.ty)
 }
 
-unsafe fn top_root_widget(mut w: u64) -> u64 {
-    for _ in 0..16 {
-        // SAFETY: checked pointers; the parent at `+0x70`.
-        let parent = unsafe { ((w + 0x70) as *const u64).read_unaligned() };
-        if !ptr_ok(parent) || parent == w {
-            break;
-        }
-        w = parent;
-    }
-    w
+/// The PC reference's `0x4162b0`: the source key's class is keyboard, mouse or cursor.
+fn mouse_class(key: u32) -> bool {
+    matches!(key & 0x0ff0_0000, 0 | 0x0010_0000 | 0x0020_0000)
 }
 
-unsafe fn widget_bounds(base: usize, w: u64) -> Option<[f32; 4]> {
-    let mut rect = Vec4::default();
-    // SAFETY: a live widget; the prologue checked.
-    unsafe {
-        let get: unsafe extern "C" fn(u64, *mut [f32; 4]) = std::mem::transmute(base + FWUI_GET_BOUNDS);
-        get(w, &mut rect.0);
-    }
-    (rect.0.iter().all(|v| v.is_finite()) && rect.0[2] > 1e-4 && rect.0[3] > 1e-4).then_some(rect.0)
+// ---------------------------------------------------------------------------
+// The node detour.
+// ---------------------------------------------------------------------------
+
+type NodeFn = unsafe extern "C" fn(usize);
+
+#[derive(Default)]
+struct Window {
+    mouse_calls: u64,
+    pad_calls: u64,
+    mixed_calls: u64,
+    repeat_calls: u64,
+    nodes: Vec<usize>,
+    out_h: f64,
+    out_p: f64,
+    /// The node's input (the look channels) against the cut action values.
+    channel_gap: f32,
+    last_block: usize,
+    /// Calls that wrote a non-zero input length (`+0x80`), and its maximum.
+    length_calls: u64,
+    max_length: f32,
+    /// Calls with the flight mouse on: no turn written (the mouse flies).
+    flight_calls: u64,
 }
 
-/// The area of `rect` (x, y, w, h) if it holds the point.
-fn rect_area_at(rect: [f32; 4], px: f32, py: f32) -> Option<f32> {
-    let [x, y, w, h] = rect;
-    const EPS: f32 = 0.001;
-    (w > 0.0 && h > 0.0 && px >= x - EPS && px <= x + w + EPS && py >= y - EPS && py <= y + h + EPS)
-        .then_some(w * h)
-}
+static WINDOW: LazyLock<Mutex<Window>> = LazyLock::new(|| Mutex::new(Window::default()));
+/// `(node, mapper update)` each node last took the mouse of.
+static TAKEN: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
+static FIRST_MOUSE: AtomicBool = AtomicBool::new(false);
+static EVER_MOUSE: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Copy)]
-enum Hover {
-    /// A focus controller's (`mgr == false`) or a focus manager's widget.
-    Widget { mgr: bool, root: u64, widget: u64 },
-    /// An item of a list.
-    ListItem { mgr: bool, root: u64, list: u64, list_widget: u64, id0: i32 },
-}
-
-/// The smallest under the cursor wins.
-fn consider(best: &mut Option<(f32, Hover)>, area: f32, hover: Hover) {
-    if area > 0.0 && best.is_none_or(|(a, _)| area < a) {
-        *best = Some((area, hover));
-    }
-}
-
-/// Highlight background vtable present as a direct child of selectable Pause and
-/// Settings list rows on build `1.0.2.1` (Settings group headers and separators
-/// omit it; focusing a header snaps list selection back to item 0).
-const ROW_HIGHLIGHT_VTABLE: u64 = 0x061a_0f90;
-
-/// Whether `r` lies entirely inside `clip` (with a 2 px tolerance); no clip = yes.
-/// Prevents hovering a partially scrolled row at a list's edge from causing the
-/// game to auto-scroll and oscillate between two rows under a still cursor.
-fn rect_inside(r: [f32; 4], clip: Option<[f32; 4]>) -> bool {
-    let Some([cx, cy, cw, ch]) = clip else { return true };
-    let [x, y, w, h] = r;
-    const SLACK: f32 = 2.0;
-    x >= cx - SLACK && y >= cy - SLACK && x + w <= cx + cw + SLACK && y + h <= cy + ch + SLACK
-}
-
-unsafe fn row_has_highlight(base: usize, row: u64) -> bool {
-    if !ptr_ok(row) {
-        return false;
-    }
-    let target = (base as u64).wrapping_add(ROW_HIGHLIGHT_VTABLE);
-    // SAFETY: live widget checked with `ptr_ok`; child count/array at +0x16c/+0x170.
-    unsafe {
-        let count = ((row + 0x16c) as *const i32).read_unaligned();
-        let children = ((row + 0x170) as *const u64).read_unaligned();
-        if !(1..=64).contains(&count) || !ptr_ok(children) {
-            return false;
-        }
-        for i in 0..count as usize {
-            let child = ((children + (i * 8) as u64) as *const u64).read_unaligned();
-            if ptr_ok(child) && (child as *const u64).read_unaligned() == target {
-                return true;
-            }
-        }
-        false
-    }
-}
-
-unsafe fn hovered_list_item(
-    base: usize,
-    root: u64,
-    px: f32,
-    py: f32,
-    depth: usize,
-    clip: Option<[f32; 4]>,
-) -> Option<(i32, f32)> {
-    // SAFETY: live widgets; the prologues checked.
-    unsafe {
-        if depth > 5 || !widget_visible(root) {
-            return None;
-        }
-        let count = ((root + 0x16c) as *const i32).read_unaligned();
-        let children = ((root + 0x170) as *const u64).read_unaligned();
-        if !(1..=512).contains(&count) || !ptr_ok(children) {
-            return None;
-        }
-        let dyn_list: unsafe extern "C" fn(u64) -> u64 = std::mem::transmute(base + FWUI_DYN_LIST_WIDGET);
-        let item_id0: unsafe extern "C" fn(u64, i32) -> i32 = std::mem::transmute(base + FWUI_LIST_ITEM_ID0);
-        let is_list = dyn_list(root) != 0;
-        // Only filter out non-highlight rows (Settings headers/separators) when the
-        // list actually uses the selectable highlight child vtable; other lists keep
-        // normal fallback hover behavior.
-        let filter_highlight = is_list
-            && (0..count as usize).any(|i| {
-                let c = ((children + (i * 8) as u64) as *const u64).read_unaligned();
-                widget_visible(c) && row_has_highlight(base, c)
-            });
-        let mut best: Option<(i32, f32)> = None;
-        for i in 0..count as usize {
-            let child = ((children + (i * 8) as u64) as *const u64).read_unaligned();
-            if !widget_visible(child) {
-                continue;
-            }
-            if let Some((id, area)) = hovered_list_item(base, child, px, py, depth + 1, clip)
-                && best.is_none_or(|(_, a)| area < a)
-            {
-                best = Some((id, area));
-            }
-            if is_list
-                && (!filter_highlight || row_has_highlight(base, child))
-                && let Some(bounds) = widget_bounds(base, child)
-                && rect_inside(bounds, clip)
-                && let Some(area) = rect_area_at(bounds, px, py)
-                && best.is_none_or(|(_, a)| area < a)
-            {
-                let id = item_id0(root, i as i32);
-                if id != -1 {
-                    best = Some((id, area));
-                }
-            }
-        }
-        best
-    }
-}
-
-/// Walks a focus controller's (`mgr == false`) or a sibling focus
-/// manager's tree for what is under the cursor; their layouts differ by a
-/// few offsets.
-#[allow(clippy::too_many_arguments)]
-unsafe fn walk_focus(
-    base: usize,
-    mgr: bool,
-    root: u64,
-    node: u64,
-    px: f32,
-    py: f32,
-    depth: usize,
-    best: &mut Option<(f32, Hover)>,
-) {
-    let (children_at, count_at, list_at, focusable) =
-        if mgr { (0x58, 0x60, 0x198, base + FWUI_IS_FOCUSABLE_2) } else { (0x60, 0x68, 0x1a8, base + FWUI_IS_FOCUSABLE_1) };
-    // SAFETY: live focus nodes (checked as they are reached); prologues checked.
-    unsafe {
-        if depth > 6 || !focus_input_active(node) {
-            return;
-        }
-        let focusable: unsafe extern "C" fn(u64) -> u8 = std::mem::transmute(focusable);
-        let count = ((node + count_at) as *const u16).read_unaligned() as usize;
-        let children = ((node + children_at) as *const u64).read_unaligned();
-        if (1..=256).contains(&count) && ptr_ok(children) {
-            for i in 0..count {
-                let child = ((children + (i * 8) as u64) as *const u64).read_unaligned();
-                if !focus_input_active(child) {
-                    continue;
-                }
-                let Some(w) = widget_from_holder(((child + 0x30) as *const u64).read_unaligned()) else { continue };
-                if !widget_visible(w) {
-                    continue;
-                }
-                let sub = ((child + count_at) as *const u16).read_unaligned();
-                if sub > 0 {
-                    walk_focus(base, mgr, root, child, px, py, depth + 1, best);
-                }
-                if focusable(child) == 0 {
-                    continue;
-                }
-                if ((child + list_at) as *const u32).read_unaligned() != 0 {
-                    let clip = widget_bounds(base, w);
-                    if let Some((id0, area)) = hovered_list_item(base, w, px, py, 0, clip) {
-                        consider(best, area, Hover::ListItem { mgr, root, list: child, list_widget: w, id0 });
-                    }
-                } else if sub == 0
-                    && let Some(bounds) = widget_bounds(base, w)
-                    && let Some(area) = rect_area_at(bounds, px, py)
-                {
-                    consider(best, area, Hover::Widget { mgr, root, widget: w });
-                }
-            }
-        } else if ((node + list_at) as *const u32).read_unaligned() != 0
-            && focusable(node) != 0
-            && let Some(w) = widget_from_holder(((node + 0x30) as *const u64).read_unaligned())
-            && let Some((id0, area)) = hovered_list_item(base, w, px, py, 0, widget_bounds(base, w))
-        {
-            consider(best, area, Hover::ListItem { mgr, root, list: node, list_widget: w, id0 });
-        }
-    }
-}
-
-/// The title's screens take their focus (`0x1422bf310`, `ecx` the count,
-/// `rdx` the screens): first, what the cursor moved onto is selected.
-unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
-    if ui_mode() != UiMode::Menu {
+/// In place of `NODE_UPDATE`.
+unsafe extern "C" fn node_hook(node: usize) {
+    let mouse = {
+        let _timed = crate::memcheck::timed(crate::memcheck::Hook::MouseLook);
+        // SAFETY: the title's node, as the title passes it.
+        unsafe { mouse_branch(node) }
+    };
+    if mouse {
         return;
     }
-    let Some([nx, ny]) = mm::take_hover_if_moved() else { return };
-    let base = BASE.load(Ordering::Acquire);
-    // SAFETY: `callhook`'s saved registers.
-    let regs = unsafe { &*regs };
-    let count = regs.rcx as u32 as usize;
-    let screens = regs.rdx;
-    if base == 0 || !(1..=64).contains(&count) || !ptr_ok(screens) {
-        return;
-    }
-    let _ = std::panic::catch_unwind(|| {
-        // SAFETY: the screens' live focus objects, checked as read; every
-        // function called had its prologue checked at install.
-        unsafe {
-            let mut best = None;
-            for i in 0..count {
-                let wrapper = ((screens + (i * 8) as u64) as *const u64).read_unaligned();
-                if !ptr_ok(wrapper) {
-                    continue;
-                }
-                let kind = ((wrapper + 8) as *const u8).read();
-                let obj = (wrapper as *const u64).read_unaligned();
-                if kind > 1 || !focus_input_active(obj) {
-                    continue;
-                }
-                let Some(root_w) = widget_from_holder(((obj + 0x30) as *const u64).read_unaligned()) else {
-                    continue;
-                };
-                if !widget_visible(root_w) {
-                    continue;
-                }
-                let (px, py) = match widget_bounds(base, top_root_widget(root_w)) {
-                    Some([rx, ry, rw, rh]) => (rx + nx * rw, ry + ny * rh),
-                    None => (nx, ny),
-                };
-                walk_focus(base, kind == 1, obj, obj, px, py, 0, &mut best);
-            }
-            let Some((_, hover)) = best else { return };
-            let set_target = |mgr: bool, root: u64, widget: u64| {
-                let (at, how) = if mgr { (FWUI_MGR_SET_TARGET, 2) } else { (FWUI_CTRL_SET_TARGET, 3) };
-                let f: unsafe extern "C" fn(u64, *const HitTarget, u32) = std::mem::transmute(base + at);
-                let target = HitTarget::widget(widget);
-                f(root, &target, how);
-            };
-            match hover {
-                Hover::Widget { mgr, root, widget } => set_target(mgr, root, widget),
-                Hover::ListItem { mgr, root, list, list_widget, id0 } => {
-                    if list != root {
-                        set_target(mgr, root, list_widget);
-                    }
-                    let (current, wanted, how, process) =
-                        if mgr { (0x190, 0x178, 2, FWUI_MGR_PROCESS_FOCUS) } else { (0x19c, 0x180, 3, FWUI_CTRL_PROCESS_FOCUS) };
-                    if ((list + current) as *const i32).read_unaligned() != id0 {
-                        ((list + wanted) as *mut u32).write_unaligned(id0 as u32);
-                        ((list + wanted + 4) as *mut u32).write_unaligned(u32::MAX);
-                        let f: unsafe extern "C" fn(u64, u32, u8) = std::mem::transmute(base + process);
-                        f(list, how, 1);
-                    }
-                }
-            }
-        }
-    });
+    let original = ORIGINAL_NODE.load(Ordering::Acquire);
+    // SAFETY: the detour stored the copy before the hook could be reached.
+    unsafe { std::mem::transmute::<usize, NodeFn>(original)(node) };
 }
 
-/// The map's and the menus' hooks, after the look's.
+/// Writes the node's output for the mouse and says so; `false`: the title's code.
 ///
 /// # Safety
-/// As [`install`].
-unsafe fn install_menus(base: usize) {
-    MENUS_ON.store(true, Ordering::Release);
-    let same = |rva: usize, bytes: &[u8]| image_bytes(base, rva, bytes.len()) == bytes;
-    // SAFETY (each hook below): the image of [`BUILD`] before the title
-    // runs; each entry's prologue (or call site's target) is compared first.
-    match unsafe { callhook::hook_entry(base + MAP_UPDATE_ENTRY, &MAP_UPDATE_PROLOGUE, map_update_entered) } {
-        Ok(()) => {
-            let bind = unsafe { callhook::hook_entry(base + MAP_BIND_INPUT, &MAP_BIND_PROLOGUE, map_bind_entered) };
-            let unbind = if same(MAP_UNBIND_INPUT, &MAP_UNBIND_CHECK) {
-                unsafe { callhook::hook_entry(base + MAP_UNBIND_INPUT, &MAP_UNBIND_PROLOGUE, map_unbound) }
-            } else {
-                Ok(())
-            };
-            let dtor = unsafe { callhook::hook_entry(base + MAP_DTOR_ENTRY, &MAP_DTOR_PROLOGUE, map_unbound) };
-            if let Err(e) = bind.and(unbind).and(dtor) {
-                tracing::warn!("menu mouse: a map hook is not in ({e}); the map may keep the mouse a moment longer");
-            }
-            MAP_HOOKED.store(true, Ordering::Release);
-        }
-        Err(e) => tracing::warn!("menu mouse: no map (its update is not the code expected: {e})"),
+/// `node` is a live look node of the title (`0xe4e680`'s argument).
+unsafe fn mouse_branch(node: usize) -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || node == 0 || !mapped(node, NODE_SIZE, true) {
+        return false;
     }
-    if MAP_HOOKED.load(Ordering::Relaxed) && same(MAP_ADD_TARGET_DELTA, &MAP_ADD_TARGET_DELTA_PROLOGUE) {
-        match callhook::after_stub(map_cam_returned) {
-            Ok(stub) => {
-                MAP_CAM_AFTER.store(stub, Ordering::Relaxed);
-                match unsafe {
-                    callhook::redirect_call(base + MAP_GET_CAM_SITE, base + MAP_GET_CAM_TARGET, map_get_cam_before)
-                } {
-                    Ok(()) => {
-                        MAP_ZOOM_HOOKED
-                            .store(same(MAP_ZOOM_STEP_PIVOT, &MAP_ZOOM_STEP_PIVOT_PROLOGUE), Ordering::Release);
-                        MAP_RAYCAST_OK.store(
-                            same(MAP_SCREEN_NORM_TO_WORLD, &MAP_SCREEN_NORM_TO_WORLD_PROLOGUE),
-                            Ordering::Release,
-                        );
-                        let helpers = same(MAP_SET_INTERIOR_MODE, &MAP_SET_INTERIOR_MODE_PROLOGUE)
-                            && same(MAP_ON_DRAG_POST, &MAP_ON_DRAG_POST_PROLOGUE)
-                            && same(MAP_SET_CURSOR_NORM, &MAP_SET_CURSOR_NORM_PROLOGUE)
-                            && same(MAP_INIT_CURSOR, &MAP_INIT_CURSOR_PROLOGUE)
-                            && same(MAP_SET_CURSOR_ACTIVE, &MAP_SET_CURSOR_ACTIVE_PROLOGUE)
-                            && same(MAP_MARK_PANNED, &MAP_MARK_PANNED_PROLOGUE)
-                            && same(MAP_MGR_RESET_IDLE, &MAP_MGR_RESET_IDLE_PROLOGUE);
-                        MAP_HELPERS_OK.store(helpers, Ordering::Release);
-                        if helpers
-                            && let Err(e) = unsafe {
-                                callhook::redirect_call(
-                                    base + MAP_CENTER_CURSOR_SITE,
-                                    base + MAP_SET_CURSOR_NORM,
-                                    map_center_cursor_before,
-                                )
-                            }
-                        {
-                            tracing::warn!("menu mouse: the map's cursor re-centring is not hooked ({e})");
-                        }
-                        tracing::info!(
-                            zoom = map_zoom_hooked(),
-                            raycast = MAP_RAYCAST_OK.load(Ordering::Relaxed),
-                            helpers,
-                            "menu mouse: map cursor, drag and wheel zoom hooked"
-                        );
-                    }
-                    Err(e) => tracing::warn!("menu mouse: no map drag (its call is not the code expected: {e})"),
+    // SAFETY: the node's fields, committed and writable (VirtualQuery).
+    let (vtable, deps, input, output) = unsafe {
+        (
+            (node as *const usize).read(),
+            ((node + NODE_DEPS) as *const u32).read(),
+            ((node + NODE_INPUT) as *const usize).read(),
+            ((node + NODE_OUTPUT) as *const usize).read(),
+        )
+    };
+    // The class (the look node's vtable) and the place in its look block
+    // (`0x585c770`) before any write.
+    if vtable != base + NODE_VTABLE
+        || deps == 0
+        || output != node.wrapping_sub(NODE_IN_BLOCK)
+        || input != output + BLOCK_INPUT
+        || !mapped(output, 0x20, true)
+    {
+        return false;
+    }
+    let (Some(lr), Some(ud)) = (read_look(base, LOOK_LR_HANDLE), read_look(base, LOOK_UD_HANDLE)) else {
+        return false;
+    };
+    let lr_mouse = mouse_class(lr.key);
+    let ud_mouse = mouse_class(ud.key);
+    let mut w = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    if !lr_mouse && !ud_mouse {
+        w.pad_calls += 1;
+        return false;
+    }
+    if crate::vehicle::flight_mouse_active() {
+        // The flight mouse: `MOUSE_X/Y` are the aircraft's stick position
+        // (`crate::nativekbm`'s flight stick), not a look. The node gives no
+        // turn and no "looked" length (the title's code would turn the
+        // position into a steady turn): the camera follows the aircraft.
+        // SAFETY: the node's output and state fields, checked writable above
+        // (`mapped`); the camera's own thread.
+        unsafe {
+            (output as *mut [f32; 4]).write([0.0; 4]);
+            ((node + NODE_LAST_INPUT) as *mut [f32; 4]).write([0.0; 4]);
+            ((node + NODE_LENGTH) as *mut [f32; 4]).write([0.0; 4]);
+        }
+        w.flight_calls += 1;
+        return true;
+    }
+    if !lr_mouse || !ud_mouse {
+        // One axis from the pad: the PC reference takes the mouse branch for both.
+        w.mixed_calls += 1;
+    }
+    // One mapper update's value once per node.
+    let update = crate::nativekbm::mapper_updates();
+    let repeat = {
+        let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+        match taken.iter_mut().find(|(n, _)| *n == node) {
+            Some((_, at)) if *at == update => true,
+            Some((_, at)) => {
+                *at = update;
+                false
+            }
+            None => {
+                if taken.len() >= 32 {
+                    taken.remove(0);
                 }
+                taken.push((node, update));
+                false
             }
-            Err(e) => tracing::warn!("menu mouse: no map drag (no return stub: {e})"),
+        }
+    };
+    let (vx, vy) = (lr.value, ud.value);
+    let (h, p) = if repeat {
+        (0.0, 0.0)
+    } else {
+        let (tx, ty) = sensitivity(base);
+        let (h, p) = angles(vx, vy, tx, ty);
+        if h != 0.0 || p != 0.0 {
+            let (sx, sy) = (
+                if vx.abs() > 1e-6 { h / vx } else { 0.0 },
+                if vy.abs() > 1e-6 { p / vy } else { 0.0 },
+            );
+            larp_gpu::framewarp::mark_input_consumed([sx, sy]);
+        }
+        (h, p)
+    };
+    // The PC reference's `0x3f87a4`: `this+0x60 = sqrt(x² + y²)` around the mouse
+    // branch, the "looked" input length. Here the node's `+0x80`, from which
+    // `look_pull` stamps `[block + 0x90]` and sets `[block + 0x94]`.
+    let length = (vx * vx + vy * vy).sqrt();
+    let length = if length.is_finite() { length } else { 0.0 };
+    // SAFETY: the node's input vector and output (16 bytes each, the title's
+    // own `vmovaps` targets, checked writable) and its state fields (inside
+    // the node's 0x90 bytes, checked writable); the camera's own thread
+    // (the title calls the node from its camera update).
+    let (cx, cy) = unsafe {
+        let c = input as *const f32;
+        let (cx, cy) = (c.read(), c.add(1).read());
+        (output as *mut [f32; 4]).write([h, p, 0.0, 0.0]);
+        ((node + NODE_LAST_INPUT) as *mut [f32; 4]).write([0.0; 4]);
+        ((node + NODE_LENGTH) as *mut [f32; 4]).write([length, 0.0, 0.0, 0.0]);
+        (cx, cy)
+    };
+    if length > 0.0 {
+        w.length_calls += 1;
+        w.max_length = w.max_length.max(length);
+    }
+    if repeat {
+        w.repeat_calls += 1;
+    } else {
+        w.mouse_calls += 1;
+        w.out_h += f64::from(h);
+        w.out_p += f64::from(p);
+    }
+    if !w.nodes.contains(&node) && w.nodes.len() < 16 {
+        w.nodes.push(node);
+    }
+    w.last_block = output;
+    let gap = (cx - vx.clamp(-1.0, 1.0)).abs().max((cy - vy.clamp(-1.0, 1.0)).abs());
+    if gap > w.channel_gap {
+        w.channel_gap = gap;
+    }
+    drop(w);
+    EVER_MOUSE.store(true, Ordering::Relaxed);
+    if !FIRST_MOUSE.swap(true, Ordering::Relaxed) {
+        tracing::info!(
+            node = format_args!("{node:#x}"),
+            block = format_args!("{output:#x}"),
+            lr_source = %param_label(lr.param()),
+            lr_key = format_args!("{:#010x}", lr.key),
+            lr_value = lr.value,
+            ud_source = %param_label(ud.param()),
+            ud_key = format_args!("{:#010x}", ud.key),
+            ud_value = ud.value,
+            channel_x = cx,
+            channel_y = cy,
+            heading = h,
+            pitch = p,
+            frame = larp_gpu::frame::current(),
+            "mouse look: first look input from the mouse: the node takes the PC reference mouse formula (no curve, no frame time, no damping)"
+        );
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// The follow camera's auto-center: the PC reference's mouse window put back.
+// ---------------------------------------------------------------------------
+
+type LookTestFn = unsafe extern "C" fn(usize, usize) -> u8;
+type TimerFn = unsafe extern "C" fn(usize);
+
+/// The PC reference's `0x3b6aac` second test (`cam+0x384`, `0x3fbda0`): the last real
+/// mouse motion ([`LAST_MOUSE_US`]) is less than `hold_us` old (0 = never).
+fn within_hold(now_us: u64, last_mouse_us: u64, hold_us: u64) -> bool {
+    last_mouse_us != 0 && now_us >= last_mouse_us && now_us - last_mouse_us < hold_us
+}
+
+/// When the mouse last really moved (non-zero counts sent as `MOUSE_X/Y`,
+/// [`note_sent`]; 0 = never), in [`now_us`]. The PC reference stamps each update whose
+/// look source is of the keyboard/mouse class; here the source with value 0
+/// is only the last device used (a key held to walk or drive kept the camera
+/// held for ever), so only real motion
+/// stamps (on foot, in vehicles and in flight).
+static LAST_MOUSE_US: AtomicU64 = AtomicU64::new(0);
+/// The mouse counts of the last real motion (for the hold's log).
+static LAST_MOTION_COUNTS: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Set by the look test inside one `0xb69a10` call: the mouse holds the
+    /// camera this update.
+    static HELD_THIS_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[derive(Default)]
+struct FollowWindow {
+    tests: u64,
+    /// The title said "looking" by itself (`[block + 0x94]`, `+0x8c` or the actions).
+    title_looked: u64,
+    /// The look source was the mouse class this update.
+    mouse_source: u64,
+    /// Held by the mouse window only (source no longer the mouse).
+    window_only: u64,
+    /// The title would have let the camera recenter; the mouse held it.
+    held: u64,
+    /// The weight `[+0x17c]` the title wrote below 1 and we set to 1.
+    weight_raised: u64,
+    min_title_weight: f32,
+    /// Neither: the title's own auto-center ran.
+    free: u64,
+    /// Tests with the flight mouse on (no hold, the title's auto-center).
+    flight: u64,
+    /// The look source of the keyboard/mouse class without real mouse
+    /// motion, where the title would recenter: not held (the old rule held).
+    keyboard_ignored: u64,
+    /// Hold turned on (real motion) / off (no motion for the hold time).
+    hold_on: u64,
+    hold_off: u64,
+    cfg_mode: &'static str,
+    last_block: usize,
+    last_follow: usize,
+}
+
+static FOLLOW_WINDOW: LazyLock<Mutex<FollowWindow>> = LazyLock::new(|| Mutex::new(FollowWindow::default()));
+static FIRST_HOLD: AtomicBool = AtomicBool::new(false);
+/// The hold state of the last test, to log the release once.
+static WAS_HELD: AtomicBool = AtomicBool::new(false);
+/// The next time a hold ON / OFF line may be logged ([`now_us`]).
+static NEXT_HOLD_ON_LOG_US: AtomicU64 = AtomicU64::new(0);
+static NEXT_HOLD_OFF_LOG_US: AtomicU64 = AtomicU64::new(0);
+
+/// The look source of `INPUT_LOOK_LR` or `_UD` is the keyboard, mouse or
+/// cursor class (the PC reference's `0x4162b0`: one axis is enough).
+fn look_source_is_mouse(base: usize) -> (bool, Option<Look>) {
+    let lr = read_look(base, LOOK_LR_HANDLE);
+    let ud = read_look(base, LOOK_UD_HANDLE);
+    let mouse = lr.is_some_and(|l| mouse_class(l.key)) || ud.is_some_and(|l| mouse_class(l.key));
+    (mouse, lr)
+}
+
+/// In place of `LOOK_TEST` (`rcx` = look block, `rdx` = camera settings).
+unsafe extern "C" fn look_test_hook(block: usize, cfg: usize) -> u8 {
+    let original = ORIGINAL_LOOK_TEST.load(Ordering::Acquire);
+    // SAFETY: the detour stored the copy before the hook could be reached;
+    // the title's own arguments.
+    let looked = unsafe { std::mem::transmute::<usize, LookTestFn>(original)(block, cfg) } & 1 != 0;
+    let _timed = crate::memcheck::timed(crate::memcheck::Hook::MouseLook);
+    let base = BASE.load(Ordering::Acquire);
+    let now = now_us();
+    let (mouse, lr) = look_source_is_mouse(base);
+    // The flight mouse (`crate::vehicle::flight_mouse_active`): the mouse is
+    // the aircraft's stick, not a look. No hold, and with the look source of
+    // the keyboard/mouse class not the title's "looking" either (its look
+    // actions carry the stick's position there): the title's own auto-center
+    // puts the camera back behind the aircraft. A pad look stays the title's.
+    if crate::vehicle::flight_mouse_active() {
+        HELD_THIS_CALL.with(|c| c.set(false));
+        WAS_HELD.store(false, Ordering::Relaxed);
+        let looked_now = looked && !mouse;
+        let mut w = FOLLOW_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        if w.tests == 0 {
+            w.min_title_weight = FOLLOW_FREE;
+        }
+        w.tests += 1;
+        w.flight += 1;
+        w.title_looked += u64::from(looked);
+        w.mouse_source += u64::from(mouse);
+        w.free += u64::from(!looked_now);
+        w.last_block = block;
+        return u8::from(looked_now);
+    }
+    // The hold: only real mouse motion in the last `HOLD_US` (stamped by
+    // `note_sent`), not the class of the look source (a key as the last
+    // device used is "keyboard ignored": the title's auto-center runs).
+    let last_motion = LAST_MOUSE_US.load(Ordering::Relaxed);
+    let held = within_hold(now, last_motion, *HOLD_US);
+    let keyboard_ignored = mouse && !held;
+    HELD_THIS_CALL.with(|c| c.set(held));
+    let cfg_bytes = if cfg == 0 { None } else { crate::memcheck::read::<[u8; 0x48]>(cfg) };
+    let cfg_mode = if let Some(c) = cfg_bytes {
+        let (actions, length) = (c[CFG_READS_ACTIONS], c[CFG_READS_LENGTH]);
+        match (actions, length) {
+            (1, _) => "the ped's look actions (cfg+0x41)",
+            (_, 0) => "[block+0x94] looked now (cfg+0x40 = 0)",
+            _ => "[block+0x8c] input length (cfg+0x40)",
+        }
+    } else {
+        "settings not readable"
+    };
+    {
+        let mut w = FOLLOW_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        if w.tests == 0 {
+            w.min_title_weight = FOLLOW_FREE;
+        }
+        w.tests += 1;
+        w.title_looked += u64::from(looked);
+        w.mouse_source += u64::from(mouse);
+        w.window_only += u64::from(held && !mouse);
+        w.keyboard_ignored += u64::from(keyboard_ignored && !looked);
+        w.held += u64::from(held && !looked);
+        w.free += u64::from(!held && !looked);
+        w.cfg_mode = cfg_mode;
+        w.last_block = block;
+    }
+    let was_held = WAS_HELD.swap(held, Ordering::Relaxed);
+    if held != was_held {
+        let mut w = FOLLOW_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        if held {
+            w.hold_on += 1;
+        } else {
+            w.hold_off += 1;
         }
     }
-    let fwui = same(FWUI_GET_BOUNDS, &FWUI_GET_BOUNDS_PROLOGUE)
-        && same(FWUI_IS_FOCUSABLE_1, &FWUI_IS_FOCUSABLE_1_PROLOGUE)
-        && same(FWUI_IS_FOCUSABLE_2, &FWUI_IS_FOCUSABLE_2_PROLOGUE)
-        && same(FWUI_DYN_LIST_WIDGET, &FWUI_DYN_LIST_WIDGET_PROLOGUE)
-        && same(FWUI_LIST_ITEM_ID0, &FWUI_LIST_ITEM_ID0_PROLOGUE)
-        && same(FWUI_CTRL_PROCESS_FOCUS, &FWUI_CTRL_PROCESS_FOCUS_PROLOGUE)
-        && same(FWUI_CTRL_SET_TARGET, &FWUI_CTRL_SET_TARGET_PROLOGUE)
-        && same(FWUI_MGR_PROCESS_FOCUS, &FWUI_MGR_PROCESS_FOCUS_PROLOGUE)
-        && same(FWUI_MGR_SET_TARGET, &FWUI_MGR_SET_TARGET_PROLOGUE);
-    if !fwui {
-        tracing::warn!("menu mouse: no hover-to-select (the menus' code is not as expected)");
-    } else {
-        match unsafe { callhook::hook_entry(base + UI_SCREENS_LOOP, &UI_SCREENS_LOOP_PROLOGUE, ui_screens_before) } {
-            Ok(()) => tracing::info!("menu mouse: hover-to-select on the title's menus hooked"),
-            Err(e) => tracing::warn!("menu mouse: no hover-to-select ({e})"),
+    // The ON/OFF lines, at most one of each kind every 2 s (the summary counts them all).
+    let log_now = |next: &AtomicU64| {
+        let at = next.load(Ordering::Relaxed);
+        if now >= at {
+            next.store(now + 2_000_000, Ordering::Relaxed);
+            true
+        } else {
+            false
         }
+    };
+    if held && !was_held && log_now(&NEXT_HOLD_ON_LOG_US) {
+        tracing::info!(
+            reason = "real mouse motion",
+            counts = LAST_MOTION_COUNTS.load(Ordering::Relaxed),
+            since_motion_ms = now.saturating_sub(last_motion) / 1000,
+            lr_source = %lr.map_or_else(|| "no action".to_owned(), |l| param_label(l.param())),
+            title_looked = looked,
+            hold_ms = *HOLD_US / 1000,
+            frame = larp_gpu::frame::current(),
+            "mouse look: hold ON: the mouse moved, the follow camera stays where the player put it (until hold_ms without motion)"
+        );
+    }
+    if !held && was_held && log_now(&NEXT_HOLD_OFF_LOG_US) {
+        let reason = if mouse {
+            "no mouse motion (a keyboard/mouse class source without motion is ignored)"
+        } else {
+            "no mouse motion (pad source)"
+        };
+        tracing::info!(
+            reason,
+            since_motion_ms = now.saturating_sub(last_motion) / 1000,
+            lr_source = %lr.map_or_else(|| "no action".to_owned(), |l| param_label(l.param())),
+            hold_ms = *HOLD_US / 1000,
+            frame = larp_gpu::frame::current(),
+            "mouse look: hold OFF: no real mouse motion for hold_ms, the title's own auto-center (its delay, then its follow speed) is back"
+        );
+    }
+    if held && !FIRST_HOLD.swap(true, Ordering::Relaxed) {
+        let (time, flag, length_sq) = if mapped(block, 0x98, false) {
+            // SAFETY: committed, readable (VirtualQuery).
+            unsafe {
+                (
+                    ((block + BLOCK_LOOK_TIME) as *const u32).read(),
+                    ((block + BLOCK_LOOKED) as *const u8).read(),
+                    ((block + BLOCK_LENGTH_SQ) as *const f32).read(),
+                )
+            }
+        } else {
+            (0, 0, 0.0)
+        };
+        tracing::info!(
+            block = format_args!("{block:#x}"),
+            cfg = format_args!("{cfg:#x}"),
+            cfg_mode,
+            title_looked = looked,
+            mouse_source = mouse,
+            lr_source = %lr.map_or_else(|| "no action".to_owned(), |l| param_label(l.param())),
+            block_last_look_ms = time,
+            block_looked_now = flag,
+            block_length_sq = length_sq,
+            hold_ms = *HOLD_US / 1000,
+            frame = larp_gpu::frame::current(),
+            "mouse look: the follow camera's auto-center is held by the mouse (the PC reference 0x3fbda0/0x3b6aac at 0xb69ce0): the camera stays where the player left it"
+        );
+    }
+    u8::from(looked || held)
+}
+
+/// In place of `TIMER` (`rcx` = the follow helper).
+unsafe extern "C" fn timer_hook(follow: usize) {
+    HELD_THIS_CALL.with(|c| c.set(false));
+    let original = ORIGINAL_TIMER.load(Ordering::Acquire);
+    // SAFETY: the detour stored the copy before the hook could be reached.
+    unsafe { std::mem::transmute::<usize, TimerFn>(original)(follow) };
+    if !HELD_THIS_CALL.with(|c| c.replace(false)) {
+        return;
+    }
+    let _timed = crate::memcheck::timed(crate::memcheck::Hook::MouseLook);
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || !mapped(follow, FOLLOW_SIZE, true) {
+        return;
+    }
+    // SAFETY: committed and writable for the helper's 0x188 bytes
+    // (VirtualQuery); the class is checked before the write, which happens
+    // on the camera's own thread right after the title's update of it.
+    unsafe {
+        if (follow as *const usize).read() != base + FOLLOW_VTABLE {
+            return;
+        }
+        let block = ((follow + FOLLOW_BLOCK) as *const usize).read();
+        let weight = (follow + FOLLOW_WEIGHT) as *mut f32;
+        let title = weight.read();
+        let raised = title < FOLLOW_FREE;
+        if raised {
+            weight.write(FOLLOW_FREE);
+        }
+        let mut w = FOLLOW_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        if raised {
+            w.weight_raised += 1;
+        }
+        w.min_title_weight = w.min_title_weight.min(title);
+        w.last_follow = follow;
+        w.last_block = block;
+    }
+}
+
+/// The follow camera's ~5 s summary (from [`tick`]).
+fn follow_summary() {
+    if !FOLLOW_LIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let w = std::mem::take(&mut *FOLLOW_WINDOW.lock().unwrap_or_else(|e| e.into_inner()));
+    let (time, flag) = if mapped(w.last_block, 0x98, false) {
+        // SAFETY: committed, readable (VirtualQuery).
+        unsafe { (((w.last_block + BLOCK_LOOK_TIME) as *const u32).read(), ((w.last_block + BLOCK_LOOKED) as *const u8).read()) }
+    } else {
+        (0, 0)
+    };
+    let (weight, recenter_at) = if mapped(w.last_follow, FOLLOW_SIZE, false) {
+        // SAFETY: committed, readable (VirtualQuery).
+        unsafe {
+            (
+                ((w.last_follow + FOLLOW_WEIGHT) as *const f32).read(),
+                ((w.last_follow + FOLLOW_RECENTER_AT) as *const u32).read(),
+            )
+        }
+    } else {
+        (0.0, 0)
+    };
+    tracing::info!(
+        frame = larp_gpu::frame::current(),
+        tests = w.tests,
+        title_looked = w.title_looked,
+        mouse_source = w.mouse_source,
+        window_only = w.window_only,
+        held_by_mouse = w.held,
+        weight_raised = w.weight_raised,
+        min_title_weight = w.min_title_weight,
+        title_free = w.free,
+        flight_mouse = w.flight,
+        keyboard_ignored = w.keyboard_ignored,
+        hold_on = w.hold_on,
+        hold_off = w.hold_off,
+        cfg_mode = w.cfg_mode,
+        block_last_look_ms = time,
+        block_looked_now = flag,
+        follow_weight = weight,
+        recenter_after_ms = recenter_at,
+        hold_ms = *HOLD_US / 1000,
+        "mouse look: follow camera auto-center, the last ~5 s (held_by_mouse = updates the title would have recentered and real mouse motion kept the camera free; keyboard_ignored = a keyboard/mouse class source without motion, not held; title_free = the title's own auto-center ran)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// What the device sent, and the summary (from the mapper's tick).
+// ---------------------------------------------------------------------------
+
+static SENT_X: AtomicI64 = AtomicI64::new(0);
+static SENT_Y: AtomicI64 = AtomicI64::new(0);
+static SENT_UPDATES: AtomicU64 = AtomicU64::new(0);
+static SENT_EVENTS: AtomicU64 = AtomicU64::new(0);
+static SENT_ZEROS: AtomicU64 = AtomicU64::new(0);
+static MAX_VALUE_BITS: AtomicU64 = AtomicU64::new(0);
+static NEXT_SUMMARY_US: AtomicU64 = AtomicU64::new(0);
+static NEVER_MOUSE_SUMMARIES: AtomicU64 = AtomicU64::new(0);
+
+/// `crate::nativekbm` sent this mapper update's counts (`events`: how many
+/// `MOUSE_X/Y` events went out, `zero`: one of them was the 0 after motion).
+pub(crate) fn note_sent(dx: i32, dy: i32, events: u32, zero: bool) {
+    SENT_UPDATES.fetch_add(1, Ordering::Relaxed);
+    if dx != 0 || dy != 0 {
+        // Real motion: the follow camera's hold window starts again (look_test_hook).
+        LAST_MOUSE_US.store(now_us().max(1), Ordering::Relaxed);
+        LAST_MOTION_COUNTS.store(u64::from(dx.unsigned_abs() + dy.unsigned_abs()), Ordering::Relaxed);
+    }
+    SENT_X.fetch_add(i64::from(dx), Ordering::Relaxed);
+    SENT_Y.fetch_add(i64::from(dy), Ordering::Relaxed);
+    SENT_EVENTS.fetch_add(u64::from(events), Ordering::Relaxed);
+    if zero {
+        SENT_ZEROS.fetch_add(1, Ordering::Relaxed);
+    }
+    let v = (dx.unsigned_abs().max(dy.unsigned_abs()) as f32 * UNIT).to_bits() as u64;
+    MAX_VALUE_BITS.fetch_max(v, Ordering::Relaxed);
+}
+
+/// Each mapper update (`crate::nativekbm`'s tick): the summary every ~5 s.
+pub(crate) fn tick() {
+    if !active() {
+        return;
+    }
+    let now = now_us();
+    let next = NEXT_SUMMARY_US.load(Ordering::Relaxed);
+    if next == 0 {
+        NEXT_SUMMARY_US.store(now + SUMMARY_EVERY_US, Ordering::Relaxed);
+        return;
+    }
+    if now < next {
+        return;
+    }
+    NEXT_SUMMARY_US.store(now + SUMMARY_EVERY_US, Ordering::Relaxed);
+    let base = BASE.load(Ordering::Acquire);
+    let lr = read_look(base, LOOK_LR_HANDLE);
+    let ud = read_look(base, LOOK_UD_HANDLE);
+    let w = std::mem::take(&mut *WINDOW.lock().unwrap_or_else(|e| e.into_inner()));
+    let (zoom, mult) = if w.last_block != 0 {
+        // SAFETY: the block the node last wrote (the look block: `+0x20`,
+        // `+0x30` are the title's multipliers after the node).
+        unsafe {
+            let b = w.last_block as *const f32;
+            ([b.add(12).read(), b.add(13).read()], [b.add(8).read(), b.add(9).read()])
+        }
+    } else {
+        ([0.0; 2], [0.0; 2])
+    };
+    let sent_x = SENT_X.swap(0, Ordering::Relaxed);
+    let sent_y = SENT_Y.swap(0, Ordering::Relaxed);
+    let label = |l: Option<Look>| l.map_or_else(|| "no action".to_owned(), |l| param_label(l.param()));
+    tracing::info!(
+        frame = larp_gpu::frame::current(),
+        counts_x = sent_x,
+        counts_y = sent_y,
+        updates = SENT_UPDATES.swap(0, Ordering::Relaxed),
+        events = SENT_EVENTS.swap(0, Ordering::Relaxed),
+        zeros = SENT_ZEROS.swap(0, Ordering::Relaxed),
+        max_value = f32::from_bits(MAX_VALUE_BITS.swap(0, Ordering::Relaxed) as u32),
+        angle_x_rad = w.out_h,
+        angle_y_rad = w.out_p,
+        angle_x_deg = w.out_h.to_degrees(),
+        angle_y_deg = w.out_p.to_degrees(),
+        mouse_calls = w.mouse_calls,
+        pad_calls = w.pad_calls,
+        mixed_calls = w.mixed_calls,
+        repeat_calls = w.repeat_calls,
+        flight_calls = w.flight_calls,
+        nodes = w.nodes.len(),
+        lr_source = %label(lr),
+        ud_source = %label(ud),
+        lr_value = lr.map_or(0.0, |l| l.value),
+        ud_value = ud.map_or(0.0, |l| l.value),
+        channel_gap = w.channel_gap,
+        length_calls = w.length_calls,
+        max_length = w.max_length,
+        zoom_x = zoom[0],
+        zoom_y = zoom[1],
+        mult_x = mult[0],
+        mult_y = mult[1],
+        sens = %APPLIED.lock().unwrap_or_else(|e| e.into_inner()).map_or("none yet".to_owned(), |a| format!(
+            "{} {}: {}/{} t {:.2}/{:.2} ({})",
+            if a.first_person { "first person" } else { "third person" },
+            if a.aiming { "aim" } else { "look" },
+            a.value_x,
+            a.value_y,
+            a.tx,
+            a.ty,
+            a.source
+        )),
+        "mouse look: the last ~5 s (counts sent as MOUSE_X/Y, angle the node gave, current source of INPUT_LOOK_LR/UD)"
+    );
+    follow_summary();
+    if (sent_x != 0 || sent_y != 0) && !EVER_MOUSE.load(Ordering::Relaxed) {
+        let n = NEVER_MOUSE_SUMMARIES.fetch_add(1, Ordering::Relaxed) + 1;
+        if n >= NEVER_MOUSE_AFTER && n <= NEVER_MOUSE_AFTER + 3 {
+            tracing::warn!(
+                summaries = n,
+                lr_source = %label(lr),
+                lr_key = format_args!("{:#010x}", lr.map_or(0, |l| l.key)),
+                ud_source = %label(ud),
+                "mouse look: mouse counts were sent but INPUT_LOOK_LR/UD never had MOUSE_X/Y as their source (mapping missing, context off, or the camera does not read these actions)"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Install.
+// ---------------------------------------------------------------------------
+
+fn image_size(base: usize) -> usize {
+    // SAFETY: a mapped image keeps its headers.
+    unsafe {
+        let nt = base + ((base + 0x3c) as *const u32).read_unaligned() as usize;
+        ((nt + 0x50) as *const u32).read_unaligned() as usize
+    }
+}
+
+fn bytes_match(base: usize, rva: usize, expected: &[u8]) -> bool {
+    if rva.saturating_add(expected.len()) > image_size(base) {
+        return false;
+    }
+    // SAFETY: inside the mapped image, whose headers gave its size.
+    unsafe { std::slice::from_raw_parts((base + rva) as *const u8, expected.len()) == expected }
+}
+
+/// Places the follow camera's mouse window (the look test and the timer),
+/// both or none, after the node detour.
+///
+/// # Safety
+/// `base` is the mapped title image and no title thread runs yet.
+unsafe fn install_follow(base: usize) {
+    let checks: [(&str, usize, &[u8]); 3] = [
+        ("b69ce0 (follow camera look test)", LOOK_TEST, &LOOK_TEST_CODE),
+        ("b69ab0 (its call in the auto-center timer)", LOOK_TEST_CALL, &LOOK_TEST_CALL_CODE),
+        ("b69a10 (auto-center timer)", TIMER, &TIMER_CODE),
+    ];
+    if let Some(&(what, rva, _)) = checks.iter().find(|&&(_, rva, code)| !bytes_match(base, rva, code)) {
+        tracing::warn!(
+            at = format_args!("{:#x}", PREFERRED + rva),
+            function = what,
+            "mouse look: not build 1.0.2.1's code: the follow camera keeps recentering behind the player with the mouse"
+        );
+        return;
+    }
+    if [NODE_VTABLE, FOLLOW_VTABLE].iter().any(|&vt| vt + 8 > image_size(base)) {
+        tracing::warn!("mouse look: the image is too small for build 1.0.2.1: no follow camera hook");
+        return;
+    }
+    LazyLock::force(&HOLD_US);
+    // SAFETY: the caller's promise; both prologues are whole instructions
+    // without branches or RIP-relative operands, at the functions' entries.
+    let placed = unsafe {
+        larp_loader::detour(base + LOOK_TEST, &LOOK_TEST_PROLOGUE, &[], look_test_hook as *const () as usize, &ORIGINAL_LOOK_TEST)
+            .and_then(|()| {
+                larp_loader::detour(base + TIMER, &TIMER_PROLOGUE, &[], timer_hook as *const () as usize, &ORIGINAL_TIMER)
+            })
+    };
+    match placed {
+        Ok(()) => {
+            FOLLOW_LIVE.store(true, Ordering::Release);
+            tracing::info!(
+                look_test = format_args!("{:#x}", PREFERRED + LOOK_TEST),
+                timer = format_args!("{:#x}", PREFERRED + TIMER),
+                hold_ms = *HOLD_US / 1000,
+                "mouse look: follow camera mouse window placed (the PC reference 0x3fbda0/0x3b6aac): while INPUT_LOOK_LR/UD come from the mouse, and hold_ms after, the auto-center does not pull the camera behind the player; with the pad the title's delay and follow speed stay"
+            );
+        }
+        Err(e) => {
+            // A half-placed pair: the look test alone only says "looking"
+            // (harmless); the timer alone does nothing without it.
+            tracing::warn!(error = %e, "mouse look: follow camera hook not placed (the camera keeps recentering with the mouse)");
+        }
+    }
+}
+
+/// Places the node detour when `LARP_NATIVE_MOUSE_LOOK=1`, the switches it
+/// needs are on and every byte used is build 1.0.2.1's.
+///
+/// # Safety
+/// `base` is the mapped title image and no title thread runs yet.
+pub unsafe fn install(base: usize) {
+    if !*WANTED {
+        return;
+    }
+    // What it needs (the device, its mouse, the menu mappings, the direct
+    // camera off) is checked by `crate::input_gates`, which warns.
+    let checks: [(&str, usize, &[u8]); 4] = [
+        ("a050a0 (look node update)", NODE_UPDATE, &NODE_CODE),
+        ("4db8640 (action value)", ACTION_VALUE, &ACTION_VALUE_CODE),
+        ("3000fd4 (action reader refs)", READER_REF, &READER_REF_CODE),
+        ("36ac1b0 (look handle refs)", LOOK_REF, &LOOK_REF_CODE),
+    ];
+    if let Some(&(what, rva, _)) = checks.iter().find(|&&(_, rva, code)| !bytes_match(base, rva, code)) {
+        tracing::warn!(
+            at = format_args!("{:#x}", PREFERRED + rva),
+            function = what,
+            "mouse look: not build 1.0.2.1's code: no mouse branch (the mouse stays on the right stick)"
+        );
+        return;
+    }
+    if [ACTIONS + 8, LOOK_UD_HANDLE + 4, READ_OPTIONS + 4].iter().any(|&end| end > image_size(base)) {
+        tracing::warn!("mouse look: the image is too small for build 1.0.2.1: no hook");
+        return;
+    }
+    BASE.store(base, Ordering::Release);
+    LazyLock::force(&SENS);
+    // SAFETY: the caller's promise; the prologue is whole instructions
+    // without branches or RIP-relative operands, at the function's entry.
+    match unsafe {
+        larp_loader::detour(base + NODE_UPDATE, &NODE_PROLOGUE, &[], node_hook as *const () as usize, &ORIGINAL_NODE)
+    } {
+        Ok(()) => {
+            LIVE.store(true, Ordering::Release);
+            let aim = bytes_match(base, AIM_REF, &AIM_REF_CODE) && AIM_HANDLE + 4 <= image_size(base);
+            let view = bytes_match(base, VIEW_STATE, &VIEW_STATE_CODE);
+            AIM_OK.store(aim, Ordering::Release);
+            VIEW_OK.store(view, Ordering::Release);
+            if !aim || !view {
+                tracing::warn!(
+                    aim_action = aim,
+                    view_state = view,
+                    "mouse look: INPUT_AIM (1b3dfc0) or the view state (5073c20) is not build 1.0.2.1's: the look pair / third person is used"
+                );
+            }
+            let (ix, iy) = *INVERT;
+            let sens = SENS.map(|(sx, sy)| (sx, sy, rad_per_count((sx * SLIDER_STEP).clamp(0.0, 1.0), (sy * SLIDER_STEP).clamp(0.0, 1.0))));
+            tracing::info!(
+                at = format_args!("{:#x}", PREFERRED + NODE_UPDATE),
+                unit = UNIT,
+                sens_override = ?sens,
+                invert_x = ix,
+                invert_y = iy,
+                aim_action = aim,
+                view_state = view,
+                "mouse look: hook placed on the look node (LARP_NATIVE_MOUSE_LOOK=1): INPUT_LOOK_LR/UD <- MOUSE_X/Y, the mouse branch of the PC reference when the source is the mouse; the right stick no longer gets the mouse; sensitivity from the title's settings (mouse sens)"
+            );
+            // SAFETY: the caller's promise (no title thread yet).
+            unsafe { install_follow(base) };
+            // SAFETY: the caller's promise (no title thread yet).
+            unsafe { crate::mousesens::install(base) };
+        }
+        Err(e) => tracing::warn!(error = %e, "mouse look: node hook not placed (the mouse stays on the right stick)"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicPair, MouseOwner, mouse_owner, rect_inside, registered_raw_devices, share_latched, window_class};
+    use super::*;
 
     #[test]
-    fn slow_camera_ticks_still_receive_recent_motion() {
-        let motion = super::LookMotion::new();
-        let mut last = 1_000_000;
-        // Frame intervals reported in #824, followed by an ordinary frame.
-        for interval in [103_700, 109_300, 105_700, 110_800, 131_200, 33_300] {
-            let now = last + interval;
-            motion.add(2, -3, last + 1_000);
-            motion.add(-7, 9, now - 2_500);
-            assert_eq!(motion.take(last, now), Some((-5, 6)));
-            assert_eq!(motion.take(now, now + 1), Some((0, 0)));
-            last = now;
-        }
-    }
-
-    #[test]
-    fn stale_motion_and_camera_transitions_do_not_jump() {
-        let motion = super::LookMotion::new();
-        motion.add(10, 30, 1_000);
-        motion.add(0, 0, 115_000); // button-only report cannot refresh motion
-        assert_eq!(motion.take(500, 120_000), None);
-        motion.add(-1, 2, 130_000);
-        assert_eq!(motion.take(120_000, 135_000), Some((-1, 2)));
-
-        // Motion during a long cutscene must not leak into the next camera.
-        let resume = 135_000 + super::MINIGAME_LOCK_US;
-        motion.add(30, -7, resume - 1);
-        assert_eq!(motion.take(135_000, resume), None);
-        motion.add(5, 6, resume + 1);
-        motion.clear();
-        assert_eq!(motion.take(resume, resume + 40_000), Some((0, 0)));
+    fn hold_window_is_the_pc_references() {
+        let hold = HOLD_MS * 1000;
+        // Never on the mouse: the title's auto-center.
+        assert!(!within_hold(10_000_000, 0, hold));
+        // Mouse this update and up to the window.
+        assert!(within_hold(10_000_000, 10_000_000, hold));
+        assert!(within_hold(10_000_000 + hold - 1, 10_000_000, hold));
+        // The window ran out.
+        assert!(!within_hold(10_000_000 + hold, 10_000_000, hold));
+        // A stamp from the future (another thread) is not a hold.
+        assert!(!within_hold(5, 10, hold));
     }
 
     #[test]
-    fn mouse_owner_tells_ours_from_another_window_or_none() {
-        use windows_sys::Win32::UI::Input::RAWINPUTDEVICE;
-        let dev = |usage: u16, hwnd: usize| RAWINPUTDEVICE {
-            usUsagePage: 0x01,
-            usUsage: usage,
-            dwFlags: 0,
-            hwndTarget: hwnd as *mut std::ffi::c_void,
-        };
-        let ours = 0x1230 as *mut std::ffi::c_void;
-        assert_eq!(mouse_owner(&[], ours), MouseOwner::Unregistered);
-        // Another device class (the keyboard, usage 6) elsewhere does not matter.
-        assert_eq!(mouse_owner(&[dev(0x06, 0x9990), dev(0x02, 0x1230)], ours), MouseOwner::Ours);
-        assert_eq!(mouse_owner(&[dev(0x06, 0x1230)], ours), MouseOwner::Unregistered);
-        assert_eq!(mouse_owner(&[dev(0x02, 0x4560)], ours), MouseOwner::Other(0x4560));
-        assert_eq!(mouse_owner(&[dev(0x02, 0)], ours), MouseOwner::Other(0));
-    }
-
-    /// Raw-input registration is process-wide: the live tests take turns.
-    static RAW_INPUT_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// A message-only window of a system class (destroy with `DestroyWindow`).
-    fn message_window() -> *mut std::ffi::c_void {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
-        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        // SAFETY: a NUL-terminated system class name; no parent but the message root.
-        let hwnd = unsafe {
-            CreateWindowExW(
-                0,
-                class.as_ptr(),
-                std::ptr::null(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                HWND_MESSAGE,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-            )
-        };
-        assert!(!hwnd.is_null());
-        hwnd
-    }
-
-    /// Registers (or with `RIDEV_REMOVE` and no window, removes) the mouse.
-    fn register_mouse(hwnd: *mut std::ffi::c_void, flags: u32) -> bool {
-        use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
-        let rid = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x02, dwFlags: flags, hwndTarget: hwnd };
-        // SAFETY: one entry, for a window of this process (or none to remove).
-        unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
-    }
-
-    /// The real API, as the raw-input thread sees it: the last registration of
-    /// the mouse wins and the process's registration list names the new target.
-    #[test]
-    fn raw_mouse_registration_follows_the_last_window() {
-        use windows_sys::Win32::UI::Input::{RIDEV_INPUTSINK, RIDEV_REMOVE};
-        use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
-        let _serial = RAW_INPUT_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let (ours, theirs) = (message_window(), message_window());
-        assert!(register_mouse(ours, RIDEV_INPUTSINK));
-        assert_eq!(mouse_owner(&registered_raw_devices().unwrap(), ours), MouseOwner::Ours);
-        assert!(register_mouse(theirs, RIDEV_INPUTSINK));
-        assert_eq!(mouse_owner(&registered_raw_devices().unwrap(), ours), MouseOwner::Other(theirs as usize));
-        assert!(window_class(theirs as usize).eq_ignore_ascii_case("static"));
-        assert!(register_mouse(std::ptr::null_mut(), RIDEV_REMOVE));
-        assert_eq!(mouse_owner(&registered_raw_devices().unwrap(), ours), MouseOwner::Unregistered);
-        // SAFETY: the windows made above, on this thread.
-        unsafe {
-            DestroyWindow(ours);
-            DestroyWindow(theirs);
-        }
-    }
-
-    /// End to end: the real `vodka-raw-mouse` thread notices a later
-    /// registration of the mouse and clears `RAW_THREAD_ACTIVE` so the game
-    /// window path can take over.
-    #[test]
-    fn raw_thread_hands_over_when_another_component_takes_the_mouse() {
-        use std::sync::atomic::Ordering;
-        use windows_sys::Win32::UI::Input::{RIDEV_INPUTSINK, RIDEV_REMOVE};
-        use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
-        if !super::raw_thread_enabled() {
-            return;
-        }
-        let _serial = RAW_INPUT_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        super::start_raw_input_thread();
-        assert!(super::RAW_THREAD_ACTIVE.load(Ordering::Acquire), "raw-input thread did not start");
-        let theirs = message_window();
-        assert!(register_mouse(theirs, RIDEV_INPUTSINK));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while super::RAW_THREAD_ACTIVE.load(Ordering::Acquire) {
-            assert!(std::time::Instant::now() < deadline, "raw-input thread kept RAW_THREAD_ACTIVE");
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        // It did not take the mouse back.
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        assert_eq!(mouse_owner(&registered_raw_devices().unwrap(), theirs), MouseOwner::Ours);
-        assert!(!super::RAW_THREAD_ACTIVE.load(Ordering::Acquire));
-        assert!(register_mouse(std::ptr::null_mut(), RIDEV_REMOVE));
-        // SAFETY: the window made above, on this thread.
-        unsafe { DestroyWindow(theirs) };
+    fn mouse_class_is_the_pc_references_0x4162b0() {
+        assert!(mouse_class(0x100a << 8)); // MOUSE_X
+        assert!(mouse_class(0x2001 << 8)); // CURSOR_Y
+        assert!(mouse_class(0x0d << 8)); // KEY_RETURN (keyboard)
+        assert!(!mouse_class(0x3000 << 8)); // PAD_*
     }
 
     #[test]
-    fn rect_inside_clips_partially_scrolled_rows_with_slack() {
-        let clip = Some([100.0, 200.0, 400.0, 300.0]);
-        assert!(rect_inside([100.0, 200.0, 400.0, 40.0], clip));
-        assert!(rect_inside([99.0, 198.5, 401.5, 40.0], clip)); // within 2 px slack
-        assert!(!rect_inside([100.0, 190.0, 400.0, 40.0], clip)); // clipped at top edge
-        assert!(!rect_inside([100.0, 470.0, 400.0, 40.0], clip)); // clipped at bottom edge
-        assert!(rect_inside([100.0, 190.0, 400.0, 40.0], None));
-    }
-
-    #[test]
-    fn atomic_pair_accumulates_and_drains_signed_deltas_without_carry_leak() {
-        let pair = AtomicPair::new();
-        assert_eq!(pair.take(), (0, 0));
-        // Negative dx must not borrow from dy, and negative dy must preserve sign.
-        pair.add(-12, 7);
-        pair.add(-3, -20);
-        pair.add(5, 1);
-        assert_eq!(pair.take(), (-10, -12));
-        assert_eq!(pair.take(), (0, 0));
-        pair.add(42, -99);
-        pair.clear();
-        assert_eq!(pair.take(), (0, 0));
-    }
-
-    #[test]
-    fn share_latched_shares_across_blending_cameras_in_same_engine_tick() {
-        // Same block never reuses latch (next frame of same camera drains fresh delta).
-        assert!(!share_latched(0x1000, 0x1000, 10_000, 10_500, 500, 500));
-        // Different block within 1.5 ms shares even without engine_ms.
-        assert!(share_latched(0x1000, 0x2000, 10_000, 11_000, 0, 0));
-        // Different block > 1.5 ms later in the SAME engine tick shares.
-        assert!(share_latched(0x1000, 0x2000, 10_000, 18_000, 500, 500));
-        // Different block in a NEW engine tick (> 1.5 ms later) drains fresh delta.
-        assert!(!share_latched(0x1000, 0x2000, 10_000, 43_333, 500, 533));
-        // Stale (> 50 ms) never shares even if engine clock paused.
-        assert!(!share_latched(0x1000, 0x2000, 10_000, 70_000, 500, 500));
-    }
-
-    #[test]
-    fn tick_lock_is_locked_only_when_every_block_of_a_tick_is() {
-        // 30 fps ticks (33.333 ms) with the engine clock in step: (µs, ms).
-        let tick = |n: u64| (10_000 + n * 33_333, 500 + (n as u32) * 33);
-        for live_first in [true, false] {
-            let mut lock = super::TickLock::NEW;
-            for n in 0..6 {
-                let (us, ms) = tick(n);
-                // A live block and an idle (locked) second one, both orders:
-                // never locked, so the mouse stays on the look.
-                let order = if live_first { [false, true] } else { [true, false] };
-                for (k, block_locked) in order.into_iter().enumerate() {
-                    let at = us + 2_000 * k as u64;
-                    assert!(!lock.record(at, ms, block_locked), "tick {n}, live first {live_first}");
-                }
-            }
-        }
-
-        let mut lock = super::TickLock::NEW;
-        let (us, ms) = tick(0);
-        assert!(!lock.record(us, ms, false));
-        // Only locked blocks from here on: known once their first tick ends.
-        let (us, ms) = tick(1);
-        assert!(!lock.record(us, ms, true));
-        assert!(!lock.record(us + 3_000, ms, true));
-        for n in 2..5 {
-            let (us, ms) = tick(n);
-            assert!(lock.record(us, ms, true));
-            assert!(lock.record(us + 3_000, ms, true));
-        }
-        // A block that takes the mouse again unlocks at once, in its tick.
-        let (us, ms) = tick(5);
-        assert!(lock.record(us, ms, true));
-        assert!(!lock.record(us + 3_000, ms, false));
-        let (us, ms) = tick(6);
-        assert!(!lock.record(us, ms, true));
-    }
-
-    #[test]
-    fn tick_lock_handles_missing_and_paused_engine_clocks() {
-        let mut lock = super::TickLock::NEW;
-        assert!(!lock.record(1, 0, false));
-        assert!(!lock.record(1_499, 0, true));
-        assert!(!lock.record(2_000, 0, true));
-        assert!(lock.record(4_000, 0, true));
-        assert!(!lock.record(6_000, 42, false));
-        assert!(!lock.record(10_000, 42, true));
-        assert!(!lock.record(56_000, 42, true));
-        assert!(lock.record(106_000, 42, true));
+    fn node_sits_in_its_block() {
+        // `0x585c770`: node +0x340, its input pointer the block's +0x10, and
+        // `look_pull` reads the length at block +0x3c0 = node +0x80.
+        assert_eq!(NODE_IN_BLOCK + NODE_LENGTH, 0x3c0);
+        assert!(NODE_LENGTH + 0x10 <= NODE_SIZE);
+        assert!(FOLLOW_RECENTER_AT + 4 <= FOLLOW_SIZE);
     }
 }

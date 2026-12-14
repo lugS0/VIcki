@@ -38,6 +38,34 @@ pub use menu::{
     input_with_keys,
 };
 
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn is_open() -> bool {
+    MENU_OPEN.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_menu_open(open: bool) {
+    MENU_OPEN.store(open, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn set_menu_open_for_test(open: bool) {
+    set_menu_open(open);
+}
+
+/// Reads `native_kbm` from `settings.ini` before `input_gates`
+/// caches `LARP_NATIVE_KBM`. Defaults to `None` (Native PC KBM on).
+pub fn native_kbm_setting(path: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let f = file::File::parse(&text);
+    let raw = f.entries().find(|e| e.key == "native_kbm")?.value;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Some(true),
+        "off" | "false" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
 type Pick = Option<usize>;
@@ -400,6 +428,24 @@ fn save_choice(
         None => file::File::parse(&file.text()),
     };
     pending.set(def.key, value, def.page);
+    save(path, previous.as_deref(), &pending.text())?;
+    *file = pending;
+    Ok(())
+}
+
+pub(in crate::settings) fn save_raw_choice(
+    path: &Path,
+    file: &mut file::File,
+    key: &str,
+    value: &str,
+    page: larp_game::settings::Page,
+) -> std::io::Result<()> {
+    let previous = read_settings(path)?;
+    let mut pending = match &previous {
+        Some(text) => file::File::parse(text),
+        None => file::File::parse(&file.text()),
+    };
+    pending.set(key, value, page);
     save(path, previous.as_deref(), &pending.text())?;
     *file = pending;
     Ok(())

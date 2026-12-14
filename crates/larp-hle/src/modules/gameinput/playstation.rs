@@ -2110,8 +2110,8 @@ mod host {
                             touchpad_mode,
                             &packets,
                             click_held,
-                            crate::mouselook::map_active(),
-                            false, // VODKA: no F10 settings overlay
+                            crate::mapmouse::is_map_active(),
+                            crate::settings::is_open(),
                             now,
                         );
                         if out.click_as_menu {

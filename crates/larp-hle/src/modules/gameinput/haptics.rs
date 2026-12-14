@@ -60,6 +60,22 @@ const GROUP_CHANNELS: usize = 0x7d0;
 const GROUP_OUTPUT: usize = 0x7b0;
 const GROUP_SENDS: usize = 0x7cc;
 
+/// Audio mixer submix creation & `effectRoute == 6` (`PadSpeaker`) routing (build 1.0.2.1):
+/// `InitPadHapticsSubmix` (`0x145cb2fd0`) creates `"PadHaptics"`; we create an isolated
+/// `"PadSpeaker"` group right after it, and redirect `ROUTE_SUBMIX_CALL_SITE` (`0x144de6ab3`)
+/// so voices with `voice+0x52e == 6` route to `"PadSpeaker"` only while a USB DualSense's
+/// internal speaker is ready (falling back to the Xbox `EFFECT_ROUTE_FRONT_END` main-speaker
+/// path in all other cases).
+const INIT_PAD_HAPTICS_SUBMIX: usize = 0x5cb_2fd0;
+const INIT_PAD_HAPTICS_PROLOGUE: [u8; 6] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x38];
+const CREATE_MIX_GROUP: usize = 0x180_e380;
+const GET_MIX_GROUP_INDEX: usize = 0x4ee_f150;
+const REGISTER_ISOLATED_GROUP: usize = 0x58f_baa0;
+const MANAGER_ISOLATED_COUNT: usize = 0x12d0;
+const ROUTE_SUBMIX_CALL_SITE: usize = 0x4de_6ab3;
+const GET_TARGET_SUBMIX: usize = 0x4de_7250;
+const VOICE_EFFECT_ROUTE_OFFSET: usize = 0x52e;
+
 /// Samples per channel in a mixer frame.
 const FRAME: usize = 256;
 /// The mixer's and the controller's rate.
@@ -72,10 +88,43 @@ const DEFAULT_GAIN_DB: f32 = 8.0;
 
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
 static TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+static INIT_SUBMIX_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static PAD_SPEAKER_GROUP_PTR: AtomicUsize = AtomicUsize::new(0);
+static PAD_SPEAKER_GROUP_ID: AtomicU32 = AtomicU32::new(0xffff);
 static HOOKED: AtomicBool = AtomicBool::new(false);
 static PLAYER_STARTED: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static PLAYING_USB: AtomicBool = AtomicBool::new(false);
 static LIVE_DISABLED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the 4-channel USB WASAPI `PadHaptics` stream is currently running.
+#[cfg(windows)]
+pub(super) fn is_playing_usb() -> bool {
+    PLAYING_USB.load(Ordering::Acquire) && ACTIVE.load(Ordering::Acquire)
+}
+
+/// Whether controller-speaker audio (`effectRoute == 6`) should route to the USB
+/// DualSense's internal mono speaker (`PadSpeaker`) rather than the PC main speakers.
+#[cfg(windows)]
+pub(super) fn speaker_usb_active() -> bool {
+    is_playing_usb()
+        && super::playstation::dualsense_usb_speaker_ready()
+        && PAD_SPEAKER_GROUP_ID.load(Ordering::Acquire) < 0xffff
+}
+
+fn resolve_pad_speaker_submix(
+    default_group: i32,
+    route: u32,
+    raw_voice_route: u8,
+    speaker_active: bool,
+    pad_speaker_id: u32,
+) -> i32 {
+    if speaker_active && route == 2 && raw_voice_route == 6 && pad_speaker_id < 0xffff {
+        pad_speaker_id as i32
+    } else {
+        default_group
+    }
+}
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static LOG: AtomicBool = AtomicBool::new(false);
 static DESCRIBED: AtomicBool = AtomicBool::new(false);
@@ -180,22 +229,57 @@ impl Ring {
     }
 }
 
-static RING_STATE: Mutex<Option<Ring>> = Mutex::new(None);
+struct Rings {
+    actuators: Ring,
+    speaker: Ring,
+}
 
-fn lock() -> std::sync::MutexGuard<'static, Option<Ring>> {
+impl Rings {
+    fn new(capacity: usize) -> Self {
+        Self {
+            actuators: Ring::new(capacity),
+            speaker: Ring::new(capacity),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.actuators.clear();
+        self.speaker.clear();
+    }
+}
+
+static RING_STATE: Mutex<Option<Rings>> = Mutex::new(None);
+
+fn lock() -> std::sync::MutexGuard<'static, Option<Rings>> {
     RING_STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Writes `frames` (stereo, before gain) into `out`, an interleaved buffer of
-/// `channels` channels, on channels 3 and 4; every other channel is zero.
-fn interleave(frames: &[[f32; 2]], gain: f32, channels: usize, out: &mut [f32]) {
+/// Writes `actuators` onto channels 3 and 4 (with `actuator_gain`) and, when
+/// `speaker_on` is `true`, mixes `speaker` to mono onto channels 1 and 2; when
+/// `speaker_on` is `false`, channels 1 and 2 stay `0.0` so nothing leaks to a
+/// plugged-in 3.5 mm headset.
+fn interleave_4ch(
+    actuators: &[[f32; 2]],
+    speaker: &[[f32; 2]],
+    actuator_gain: f32,
+    speaker_on: bool,
+    channels: usize,
+    out: &mut [f32],
+) {
     out.fill(0.0);
     if channels < 4 {
         return;
     }
-    for (frame, o) in frames.iter().zip(out.chunks_exact_mut(channels)) {
-        o[2] = (frame[0] * gain).clamp(-1.0, 1.0);
-        o[3] = (frame[1] * gain).clamp(-1.0, 1.0);
+    for (i, o) in out.chunks_exact_mut(channels).enumerate() {
+        if speaker_on && let Some(&[sl, sr]) = speaker.get(i) {
+            let mono = ((sl + sr) * 0.5).clamp(-1.0, 1.0);
+            o[0] = mono;
+            o[1] = mono;
+        }
+        if let Some(&[al, ar]) = actuators.get(i) {
+            o[2] = (al * actuator_gain).clamp(-1.0, 1.0);
+            o[3] = (ar * actuator_gain).clamp(-1.0, 1.0);
+        }
     }
 }
 
@@ -257,7 +341,12 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
         // SAFETY: the title's group, on its mixer thread, after the frame's mix and effects.
         unsafe {
             if pad_haptics_group(base) == Some(group) {
-                take(group, feedback);
+                take(group, false, feedback);
+            } else {
+                let spk = PAD_SPEAKER_GROUP_PTR.load(Ordering::Relaxed);
+                if spk != 0 && spk == group && speaker_usb_active() {
+                    take(group, true, feedback);
+                }
             }
         }
     }
@@ -266,16 +355,16 @@ unsafe extern "system" fn output_step(group: usize) -> usize {
     unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> usize>(original)(group) }
 }
 
-/// Copies the group's frame into the ring.
+/// Copies the group's frame into the actuator or speaker ring.
 ///
 /// # Safety
-/// `group` is the title's `PadHaptics` group, during its output step.
-unsafe fn take(group: usize, feedback: super::Feedback) {
+/// `group` is the title's `PadHaptics` or `PadSpeaker` group, during its output step.
+unsafe fn take(group: usize, is_speaker: bool, feedback: super::Feedback) {
     // SAFETY: fields of the title's group; its buffers hold FRAME floats each.
     unsafe {
         let channels = std::ptr::read_volatile((group + GROUP_CHANNELS) as *const u32) as usize;
         let buffers = (group + GROUP_BUFFERS) as *const *const f32;
-        if LOG.load(Ordering::Relaxed) && !DESCRIBED.swap(true, Ordering::Relaxed) {
+        if !is_speaker && LOG.load(Ordering::Relaxed) && !DESCRIBED.swap(true, Ordering::Relaxed) {
             tracing::info!(
                 group = format_args!("{group:#x}"),
                 channels,
@@ -297,11 +386,161 @@ unsafe fn take(group: usize, feedback: super::Feedback) {
         }
         let left = std::slice::from_raw_parts(left, FRAME);
         let right = std::slice::from_raw_parts(right, FRAME);
-        if let Some(ring) = lock().as_mut()
+        if let Some(rings) = lock().as_mut()
             && feedback.allows()
         {
+            let ring = if is_speaker {
+                &mut rings.speaker
+            } else {
+                &mut rings.actuators
+            };
             ring.push(left, right);
         }
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn init_pad_haptics_submix_hook() {
+    let orig = INIT_SUBMIX_ORIGINAL.load(Ordering::Acquire);
+    if orig != 0 {
+        // SAFETY: displaced original `InitPadHapticsSubmix`.
+        unsafe { std::mem::transmute::<usize, unsafe extern "system" fn()>(orig)() };
+    }
+    let base = IMAGE.load(Ordering::Acquire);
+    if base == 0 {
+        return;
+    }
+    // SAFETY: audio mixer globals are initialized by `InitPadHapticsSubmix` on startup.
+    unsafe {
+        let manager = std::ptr::read_volatile((base + MANAGER) as *const usize);
+        if manager == 0 {
+            return;
+        }
+        let create: unsafe extern "system" fn(usize, *const u8, u32, u8, u8, i32) -> usize =
+            std::mem::transmute(base + CREATE_MIX_GROUP);
+        let group = create(manager, c"PadSpeaker".as_ptr().cast(), 2, 1, 0, -1);
+        let groups = std::ptr::read_volatile((manager + GROUPS) as *const usize);
+        let count = std::ptr::read_volatile((manager + GROUP_COUNT) as *const u32);
+        if group == 0 || groups == 0 {
+            return;
+        }
+        let get_index: unsafe extern "system" fn(usize, usize) -> u32 =
+            std::mem::transmute(base + GET_MIX_GROUP_INDEX);
+        let id = get_index(groups, group) & 0xffff;
+        if id >= count || groups + (id as usize) * GROUP_SIZE != group {
+            tracing::warn!(id, count, "haptics: PadSpeaker mix group index mismatch");
+            return;
+        }
+        let iso_count = std::ptr::read_volatile((manager + MANAGER_ISOLATED_COUNT) as *const i32);
+        if !(0..18).contains(&iso_count) {
+            tracing::warn!(iso_count, "haptics: isolated mix group pool full; PadSpeaker skipped");
+            return;
+        }
+        let register: unsafe extern "system" fn(usize, usize) =
+            std::mem::transmute(base + REGISTER_ISOLATED_GROUP);
+        register(manager, group);
+        PAD_SPEAKER_GROUP_PTR.store(group, Ordering::Release);
+        PAD_SPEAKER_GROUP_ID.store(id, Ordering::Release);
+        tracing::info!(
+            id,
+            group = format_args!("{group:#x}"),
+            "haptics: PadSpeaker mix group created for USB DualSense internal speaker"
+        );
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn route_submix_hook(
+    engine: usize,
+    route: u32,
+    flag: u8,
+    voice: usize,
+) -> i32 {
+    let base = IMAGE.load(Ordering::Relaxed);
+    // SAFETY: `GET_TARGET_SUBMIX` is the title's original `0x144de7250`.
+    let default_group = unsafe {
+        let f: unsafe extern "system" fn(usize, u32, u8) -> i32 =
+            std::mem::transmute(base + GET_TARGET_SUBMIX);
+        f(engine, route, flag)
+    };
+    if route != 2 || voice == 0 || !speaker_usb_active() {
+        return default_group;
+    }
+    // SAFETY: `voice` (`rbx` at `0x144de6ab3`) is the live voice being routed.
+    let raw_route = unsafe { std::ptr::read_volatile((voice + VOICE_EFFECT_ROUTE_OFFSET) as *const u8) };
+    resolve_pad_speaker_submix(
+        default_group,
+        route,
+        raw_route,
+        true,
+        PAD_SPEAKER_GROUP_ID.load(Ordering::Relaxed),
+    )
+}
+
+#[cfg(windows)]
+unsafe fn install_pad_speaker_hooks(base: usize, size: usize) {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{
+        PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, VirtualProtect,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    if INIT_PAD_HAPTICS_SUBMIX + INIT_PAD_HAPTICS_PROLOGUE.len() > size
+        || ROUTE_SUBMIX_CALL_SITE + 5 > size
+    {
+        return;
+    }
+    let site = base + ROUTE_SUBMIX_CALL_SITE;
+    let target = base + GET_TARGET_SUBMIX;
+    // SAFETY: mapped image before title execution.
+    let found_call = unsafe { std::slice::from_raw_parts(site as *const u8, 5) };
+    if !larp_loader::callhook::is_call_to(found_call, site, target) {
+        tracing::debug!("haptics: PadSpeaker route site does not match expected call");
+        return;
+    }
+    if let Err(err) = unsafe {
+        larp_loader::detour(
+            base + INIT_PAD_HAPTICS_SUBMIX,
+            &INIT_PAD_HAPTICS_PROLOGUE,
+            &[],
+            init_pad_haptics_submix_hook as *const () as usize,
+            &INIT_SUBMIX_ORIGINAL,
+        )
+    } {
+        tracing::debug!(error = %err, "haptics: PadSpeaker init detour skipped");
+        return;
+    }
+    let Ok(page) = larp_loader::alloc_near(site, 0) else {
+        tracing::warn!("haptics: no relay page near PadSpeaker route site");
+        return;
+    };
+    // 15-byte relay: `mov r9, rbx; mov rax, route_submix_hook; jmp rax`
+    let mut relay = [0u8; 15];
+    relay[0..3].copy_from_slice(&[0x49, 0x89, 0xD9]); // mov r9, rbx
+    relay[3..5].copy_from_slice(&[0x48, 0xB8]); // mov rax, imm64
+    relay[5..13].copy_from_slice(&(route_submix_hook as *const () as usize as u64).to_le_bytes());
+    relay[13..15].copy_from_slice(&[0xFF, 0xE0]); // jmp rax
+    let rel = page as isize - (site as isize + 5);
+    let Ok(rel32) = i32::try_from(rel) else {
+        tracing::warn!("haptics: PadSpeaker relay out of rel32 range");
+        return;
+    };
+    // SAFETY: `page` is freshly allocated 4 KiB memory, and `site` is mapped code.
+    unsafe {
+        std::ptr::copy_nonoverlapping(relay.as_ptr(), page, relay.len());
+        let mut old = 0;
+        if VirtualProtect(page.cast(), 4096, PAGE_EXECUTE_READ, &mut old) == 0 {
+            return;
+        }
+        FlushInstructionCache(GetCurrentProcess(), page.cast(), relay.len());
+        let mut call = [0xE8u8; 5];
+        call[1..5].copy_from_slice(&rel32.to_le_bytes());
+        if VirtualProtect(site as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return;
+        }
+        std::ptr::copy_nonoverlapping(call.as_ptr(), site as *mut u8, 5);
+        VirtualProtect(site as *const _, 5, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), site as *const _, 5);
     }
 }
 
@@ -313,7 +552,7 @@ fn start_player() {
     if STOPPING.load(Ordering::Acquire) || PLAYER_STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    *lock() = Some(Ring::new(RING));
+    *lock() = Some(Rings::new(RING));
     ACTIVE.store(true, Ordering::Release);
     if let Err(e) = std::thread::Builder::new()
         .name("larp-haptics".into())
@@ -365,12 +604,12 @@ fn wait_for_retry(since_seq: u64, timeout: std::time::Duration) {
     });
 }
 
-/// Called by [`super::playstation`] when a PlayStation pad connects after
-/// launch so USB PadHaptics starts automatically even if the pad was asleep or
+/// Called by [`super::playstation`] when a USB DualSense connects after launch
+/// so USB PadHaptics & internal speaker streaming starts automatically even if
 /// unplugged at startup, and wakes an already-running player thread immediately
 /// on USB replug instead of waiting out the 3-second retry sleep.
 #[cfg(windows)]
-pub(super) fn on_playstation_connected() {
+pub(super) fn on_dualsense_usb_connected() {
     if HOOKED.load(Ordering::Acquire)
         && !STOPPING.load(Ordering::Acquire)
         && !LIVE_DISABLED.load(Ordering::Acquire)
@@ -422,7 +661,7 @@ pub(super) fn set_live_mode(mode: &str) -> bool {
         }
         HapticsSetting::Auto => {
             LIVE_DISABLED.store(false, Ordering::Release);
-            if super::playstation::present() {
+            if super::playstation::dualsense_usb_present() {
                 if PLAYER_STARTED.load(Ordering::Acquire) {
                     ACTIVE.store(true, Ordering::Release);
                 } else {
@@ -453,6 +692,7 @@ pub(super) fn clear_pending() {
 pub(super) fn stop() {
     STOPPING.store(true, Ordering::Release);
     ACTIVE.store(false, Ordering::Release);
+    PLAYING_USB.store(false, Ordering::Release);
     clear_pending();
     wake_player();
 }
@@ -598,11 +838,13 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
     HOOKED.store(true, Ordering::Release);
     #[cfg(feature = "diagnostics")]
     cadence::on_hook(Ok(()));
-    if setting == HapticsSetting::ForceOn || super::playstation::present() {
+    // SAFETY: mapped image before title execution.
+    unsafe { install_pad_speaker_hooks(base, size) };
+    if setting == HapticsSetting::ForceOn || super::playstation::dualsense_usb_present() {
         start_player();
     } else {
         tracing::info!(
-            "haptics: mixer hook ready in standby (will start automatically when a PlayStation pad connects; LARP_DS_HAPTICS=0 disables)"
+            "haptics: mixer hook ready in standby (will start automatically when a USB DualSense connects; LARP_DS_HAPTICS=0 disables)"
         );
     }
 }
@@ -611,7 +853,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
 #[cfg(windows)]
 mod player {
     use super::super::Feedback;
-    use super::{BACKLOG, GAIN, LOG, RATE, STOPPING, interleave, lock};
+    use super::{BACKLOG, GAIN, LOG, RATE, STOPPING, interleave_4ch, lock};
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
@@ -641,6 +883,23 @@ mod player {
     const EXTENSIBLE_TAG: u16 = 0xfffe;
     /// `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`.
     const FLOAT_SUBTYPE: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+    /// `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`.
+    const STREAMFLAGS_AUTOCONVERT: u32 = 0x8800_0000;
+
+    #[repr(C, packed)]
+    struct WaveFormatExtensible {
+        format: windows::Win32::Media::Audio::WAVEFORMATEX,
+        valid_bits_per_sample: u16,
+        channel_mask: u32,
+        sub_format: GUID,
+    }
+
+    struct PlayingGuard;
+    impl Drop for PlayingGuard {
+        fn drop(&mut self) {
+            super::PLAYING_USB.store(false, Ordering::Release);
+        }
+    }
 
     pub fn run() {
         // SAFETY: COM on this thread of ours.
@@ -765,7 +1024,7 @@ mod player {
                 return Ok(());
             }
             let f = *format;
-            let float = f.wFormatTag == FLOAT_TAG
+            let mut float = f.wFormatTag == FLOAT_TAG
                 || (f.wFormatTag == EXTENSIBLE_TAG && f.cbSize >= 22 && {
                     // WAVEFORMATEXTENSIBLE: SubFormat after the 18-byte header and 6 more bytes.
                     let sub = (format as *const u8)
@@ -775,11 +1034,56 @@ mod player {
                     sub == FLOAT_SUBTYPE
                 });
             let channels = usize::from(f.nChannels);
-            let rate = f.nSamplesPerSec;
-            let bits = f.wBitsPerSample;
-            let result =
-                client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER_HNS, 0, format, None);
-            CoTaskMemFree(Some(format as *const _));
+            let mut rate = f.nSamplesPerSec;
+            let mut bits = f.wBitsPerSample;
+            let native_ok = (float && bits == 32 || !float && bits == 16) && rate == RATE;
+            let result = if native_ok {
+                let res = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER_HNS, 0, format, None);
+                CoTaskMemFree(Some(format as *const _));
+                res
+            } else {
+                let channel_mask = if f.wFormatTag == EXTENSIBLE_TAG && f.cbSize >= 22 {
+                    (format as *const u8).add(20).cast::<u32>().read_unaligned()
+                } else if channels >= 4 {
+                    0x33 // SPEAKER_FRONT_LEFT | FRONT_RIGHT | BACK_LEFT | BACK_RIGHT
+                } else {
+                    0
+                };
+                let block_align = (channels as u16) * 4;
+                let desired = WaveFormatExtensible {
+                    format: windows::Win32::Media::Audio::WAVEFORMATEX {
+                        wFormatTag: EXTENSIBLE_TAG,
+                        nChannels: f.nChannels,
+                        nSamplesPerSec: RATE,
+                        nAvgBytesPerSec: RATE * u32::from(block_align),
+                        nBlockAlign: block_align,
+                        wBitsPerSample: 32,
+                        cbSize: 22,
+                    },
+                    valid_bits_per_sample: 32,
+                    channel_mask,
+                    sub_format: FLOAT_SUBTYPE,
+                };
+                let auto_res = client.Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    STREAMFLAGS_AUTOCONVERT,
+                    BUFFER_HNS,
+                    0,
+                    &desired.format,
+                    None,
+                );
+                if auto_res.is_ok() {
+                    CoTaskMemFree(Some(format as *const _));
+                    float = true;
+                    rate = RATE;
+                    bits = 32;
+                    auto_res
+                } else {
+                    let res = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER_HNS, 0, format, None);
+                    CoTaskMemFree(Some(format as *const _));
+                    res
+                }
+            };
             result?;
             if !(float && bits == 32 || !float && bits == 16) {
                 tracing::warn!(
@@ -798,6 +1102,8 @@ mod player {
             let size = client.GetBufferSize()?;
             let render: IAudioRenderClient = client.GetService()?;
             client.Start()?;
+            let _playing = PlayingGuard;
+            super::PLAYING_USB.store(true, Ordering::Release);
             let mut applied = Feedback::default();
             tracing::info!(
                 name,
@@ -805,10 +1111,11 @@ mod player {
                 rate,
                 bits,
                 buffer = size,
-                "haptics: playing on the controller's channels 3 and 4"
+                "haptics: playing on DualSense USB (ch 1-2 internal speaker, ch 3-4 actuators)"
             );
             let target = TARGET_FRAMES.min(size);
-            let mut frames = vec![[0f32; 2]; size as usize];
+            let mut act_frames = vec![[0f32; 2]; size as usize];
+            let mut spk_frames = vec![[0f32; 2]; size as usize];
             let mut mixed = vec![0f32; size as usize * channels];
             let mut logged = Instant::now();
             let (mut played, mut starved) = (0u64, 0u64);
@@ -830,7 +1137,7 @@ mod player {
                     }
                     applied = now;
                 }
-                if !applied.enabled() {
+                if !applied.enabled() || !super::ACTIVE.load(Ordering::Acquire) {
                     continue;
                 }
                 let padding = client.GetCurrentPadding()?;
@@ -838,28 +1145,43 @@ mod player {
                     continue;
                 }
                 let want = (target - padding) as usize;
-                let (got, stats) = {
+                let spk_on = super::speaker_usb_active();
+                let (got_act, got_spk, stats) = {
                     let mut guard = lock();
-                    let Some(ring) = guard.as_mut() else {
+                    let Some(rings) = guard.as_mut() else {
                         return Ok(());
                     };
-                    ring.trim(BACKLOG);
-                    let got = ring.pop_into(&mut frames[..want]);
-                    let stats = (ring.frames, ring.dropped, ring.peak);
+                    rings.actuators.trim(BACKLOG);
+                    let got_act = rings.actuators.pop_into(&mut act_frames[..want]);
+                    let got_spk = if spk_on {
+                        rings.speaker.trim(BACKLOG);
+                        rings.speaker.pop_into(&mut spk_frames[..want])
+                    } else {
+                        rings.speaker.clear();
+                        0
+                    };
+                    let stats = (
+                        rings.actuators.frames,
+                        rings.actuators.dropped,
+                        rings.actuators.peak,
+                    );
                     if LOG.load(Ordering::Relaxed) && logged.elapsed() >= Duration::from_secs(5) {
-                        ring.frames = 0;
-                        ring.dropped = 0;
-                        ring.peak = 0.0;
+                        rings.actuators.frames = 0;
+                        rings.actuators.dropped = 0;
+                        rings.actuators.peak = 0.0;
                     }
-                    (got, stats)
+                    (got_act, got_spk, stats)
                 };
+                let got = got_act.max(got_spk);
                 // Nothing to play: let the endpoint run dry (it plays silence)
                 // rather than add latency ahead of the next haptic sound.
                 if got > 0 && applied.allows() {
+                    act_frames[got_act..got].fill([0.0, 0.0]);
+                    spk_frames[got_spk..got].fill([0.0, 0.0]);
                     let data = render.GetBuffer(got as u32)?;
                     let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
                     let out = &mut mixed[..got * channels];
-                    interleave(&frames[..got], gain, channels, out);
+                    interleave_4ch(&act_frames[..got], &spk_frames[..got], gain, spk_on, channels, out);
                     if float {
                         std::ptr::copy_nonoverlapping(out.as_ptr(), data.cast::<f32>(), out.len());
                     } else {
@@ -948,9 +1270,10 @@ mod tests {
         let original = Feedback::current();
         let motors = original.motors(10, 20);
         assert_eq!(motors.speeds(), (10, 20));
-        let mut ring = Ring::new(8);
-        ring.push(&[1.0], &[1.0]);
-        *lock() = Some(ring);
+        let mut rings = Rings::new(8);
+        rings.actuators.push(&[1.0], &[1.0]);
+        rings.speaker.push(&[1.0], &[1.0]);
+        *lock() = Some(rings);
         playstation::set_live_trigger_intensity("strong");
         playstation::set_levels(original, 1.0, 1.0);
         let active = playstation::triggers();
@@ -958,7 +1281,11 @@ mod tests {
 
         apply(0);
         assert_eq!(motors.speeds(), (0, 0));
-        assert_eq!(lock().as_ref().unwrap().len, 0);
+        {
+            let guard = lock();
+            let r = guard.as_ref().unwrap();
+            assert_eq!((r.actuators.len, r.speaker.len), (0, 0));
+        }
         assert_eq!(playstation::triggers(), playstation::Triggers::default());
         playstation::set_levels(Feedback::current(), 1.0, 1.0);
         apply(1);
@@ -996,12 +1323,43 @@ mod tests {
     #[test]
     fn interleaves_on_channels_3_and_4() {
         let mut out = [9.0f32; 8];
-        interleave(&[[0.1, -0.2], [0.5, 0.9]], 2.0, 4, &mut out);
+        interleave_4ch(&[[0.1, -0.2], [0.5, 0.9]], &[], 2.0, false, 4, &mut out);
         assert_eq!(out, [0.0, 0.0, 0.2, -0.4, 0.0, 0.0, 1.0, 1.0]);
         // Fewer than 4 channels: nothing is played.
         let mut out = [9.0f32; 4];
-        interleave(&[[0.1, 0.2], [0.3, 0.4]], 1.0, 2, &mut out);
+        interleave_4ch(&[[0.1, 0.2], [0.3, 0.4]], &[], 1.0, false, 2, &mut out);
         assert_eq!(out, [0.0; 4]);
+    }
+
+    #[test]
+    fn interleaves_speaker_on_channels_1_2_only_when_internal_speaker_active() {
+        let mut out = [9.0f32; 8];
+        interleave_4ch(
+            &[[0.25, -0.25], [0.0, 0.0]],
+            &[[0.4, 0.2], [-0.6, -0.2]],
+            1.0,
+            true,
+            4,
+            &mut out,
+        );
+        assert_eq!(out, [0.3, 0.3, 0.25, -0.25, -0.4, -0.4, 0.0, 0.0]);
+
+        // When speaker_on is false (e.g. 3.5 mm headset plugged), channels 1 & 2 must be 0.0.
+        interleave_4ch(
+            &[[0.25, -0.25], [0.0, 0.0]],
+            &[[0.4, 0.2], [-0.6, -0.2]],
+            1.0,
+            false,
+            4,
+            &mut out,
+        );
+        assert_eq!(out, [0.0, 0.0, 0.25, -0.25, 0.0, 0.0, 0.0, 0.0]);
+
+        // Voice routing fallback: only route==2 && raw_voice_route==6 && speaker_active overrides.
+        assert_eq!(resolve_pad_speaker_submix(0, 2, 6, true, 42), 42);
+        assert_eq!(resolve_pad_speaker_submix(0, 2, 6, false, 42), 0);
+        assert_eq!(resolve_pad_speaker_submix(0, 2, 2, true, 42), 0);
+        assert_eq!(resolve_pad_speaker_submix(7, 4, 6, true, 42), 7);
     }
 
     #[cfg(windows)]

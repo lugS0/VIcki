@@ -171,6 +171,30 @@ pub(super) fn env_flag(name: &str) -> bool {
 /// [`present`] at startup and updated dynamically by the HID scan/reader
 /// threads when pads connect or disconnect after launch).
 static CONNECTED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DUALSENSE_CONNECTED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DUALSENSE_USB_SPEAKER_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOOKS_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn connected_now() -> bool {
+    CONNECTED_NOW.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(super) fn dualsense_usb_speaker_ready() -> bool {
+    #[cfg(windows)]
+    {
+        mode() != Mode::Off
+            && !RELEASING.load(std::sync::atomic::Ordering::Acquire)
+            && DUALSENSE_USB_SPEAKER_READY.load(std::sync::atomic::Ordering::Acquire)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub(super) fn hooks_installed() -> bool {
+    HOOKS_INSTALLED.load(std::sync::atomic::Ordering::Acquire)
+}
 
 /// Set when the process is exiting so every open pad sends a trigger release
 /// (`0x05`) and motor stop `(0, 0)` before termination.
@@ -220,8 +244,18 @@ pub(super) fn enabled() -> bool {
 }
 
 #[cfg(windows)]
+pub(super) fn dualsense_hooks_active() -> bool {
+    use std::sync::atomic::Ordering;
+    match trigger_setting() {
+        TriggerSetting::Off => false,
+        TriggerSetting::ForceOn | TriggerSetting::Test | TriggerSetting::Demo => true,
+        TriggerSetting::Auto => mode() != Mode::Off && DUALSENSE_CONNECTED_NOW.load(Ordering::Acquire),
+    }
+}
+
+#[cfg(windows)]
 fn sync_active_hooks() {
-    let active = enabled();
+    let active = dualsense_hooks_active();
     larp_loader::vehicle_notch::set_active(active);
     larp_loader::ps5_rumble::set_active(active);
 }
@@ -596,11 +630,19 @@ pub(super) fn install_hook() {
         return;
     }
     CONNECTED_NOW.store(present(), Ordering::Release);
+    DUALSENSE_CONNECTED_NOW.store(
+        mode() != Mode::Off
+            && hid_paths()
+                .iter()
+                .any(|p| in_path(&String::from_utf16_lossy(p)) == Some(Sony::DualSense)),
+        Ordering::Release,
+    );
+    HOOKS_INSTALLED.store(true, Ordering::Release);
     if !hooks_enabled() {
         tracing::debug!("adaptive triggers: disabled (LARP_DS_TRIGGERS=0 or LARP_DUALSENSE=0)");
         return;
     }
-    let active = enabled();
+    let active = dualsense_hooks_active();
     let Some(base) = crate::runtime::main_image() else {
         return;
     };
@@ -952,6 +994,52 @@ pub(super) fn rumble_report(
     rumble_report_with_lightbar(pad, bluetooth, length, low, high, triggers, None)
 }
 
+/// Arbitration between HID dual-motor rumble (`0x01 | 0x02`) and USB
+/// 4-channel `PadHaptics` audio on DualSense:
+/// - Over Bluetooth or when USB `PadHaptics` is not playing: always `0x03`.
+/// - Over USB while `PadHaptics` is playing:
+///   - `next_motors != (0, 0)` -> `0x03` (active PS5-split rumble jolt)
+///   - `prev_motors != (0, 0)` -> `0x01` (stop legacy rumble, clear `HAPTICS_SELECT` so audio resumes)
+///   - idle `(0, 0) -> (0, 0)` -> `0x00` (trigger/lightbar packets never claim/mute audio actuators)
+pub(super) fn dualsense_motor_flags(
+    bluetooth: bool,
+    usb_haptics_playing: bool,
+    prev_motors: (u16, u16),
+    next_motors: (u16, u16),
+) -> u8 {
+    if bluetooth || !usb_haptics_playing {
+        return 0x03;
+    }
+    if next_motors != (0, 0) {
+        0x03
+    } else if prev_motors != (0, 0) {
+        0x01
+    } else {
+        0x00
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DualSenseAudio {
+    Unchanged,
+    /// Route right USB channel to internal mono speaker, mute 3.5 mm headphone DAC,
+    /// set nominal 100 (`0x64`) speaker volume and +6 dB speaker preamp (`0x02`).
+    InternalSpeaker,
+    /// Restore default audio routing (`audio_control = 0x00`) for 3.5 mm headphone jack.
+    ResetHeadphonePath,
+}
+
+/// Returns `Some(true)` if a 3.5 mm headphone or headset mic plug is inserted
+/// in the DualSense jack (`DS_STATUS1_HP_DETECT | DS_STATUS1_MIC_DETECT = 0x03`),
+/// `Some(false)` when unplugged, or `None` for short/other reports.
+pub(super) fn dualsense_jack_plugged(report: &[u8], bluetooth: bool) -> Option<bool> {
+    if bluetooth {
+        (report.first() == Some(&0x31) && report.len() >= 56).then(|| report[55] & 0x03 != 0)
+    } else {
+        (report.first() == Some(&0x01) && report.len() >= 55).then(|| report[54] & 0x03 != 0)
+    }
+}
+
 pub(super) fn rumble_report_with_lightbar(
     pad: Sony,
     bluetooth: bool,
@@ -961,8 +1049,47 @@ pub(super) fn rumble_report_with_lightbar(
     triggers: Triggers,
     lightbar: Option<[u8; 3]>,
 ) -> Vec<u8> {
+    rumble_report_with_options(pad, bluetooth, length, low, high, triggers, lightbar, 0x03)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rumble_report_with_options(
+    pad: Sony,
+    bluetooth: bool,
+    length: usize,
+    low: u16,
+    high: u16,
+    triggers: Triggers,
+    lightbar: Option<[u8; 3]>,
+    ds_motor_flags: u8,
+) -> Vec<u8> {
+    rumble_report_with_audio(
+        pad,
+        bluetooth,
+        length,
+        low,
+        high,
+        triggers,
+        lightbar,
+        ds_motor_flags,
+        DualSenseAudio::Unchanged,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rumble_report_with_audio(
+    pad: Sony,
+    bluetooth: bool,
+    length: usize,
+    low: u16,
+    high: u16,
+    triggers: Triggers,
+    lightbar: Option<[u8; 3]>,
+    ds_motor_flags: u8,
+    audio: DualSenseAudio,
+) -> Vec<u8> {
     let (low, high) = ((low >> 8) as u8, (high >> 8) as u8);
-    let min_usb = if pad == Sony::DualSense && lightbar.is_some() {
+    let min_usb = if pad == Sony::DualSense && (lightbar.is_some() || audio != DualSenseAudio::Unchanged) {
         48
     } else {
         32
@@ -993,7 +1120,7 @@ pub(super) fn rumble_report_with_lightbar(
     // DualSense: compatible vibration and haptics select, plus the triggers
     // that carry an effect. DualShock 4: motors, plus RGB light bar when set.
     r[common] = match pad {
-        Sony::DualSense => 0x03,
+        Sony::DualSense => ds_motor_flags,
         Sony::DualShock4 => 0x01,
     };
     let motors = match pad {
@@ -1011,6 +1138,24 @@ pub(super) fn rumble_report_with_lightbar(
             if triggers.left[0] != 0 {
                 r[common] |= 0x08;
                 r[common + 21..common + 32].copy_from_slice(&triggers.left);
+            }
+            if !bluetooth {
+                match audio {
+                    DualSenseAudio::InternalSpeaker if r.len() > common + 37 => {
+                        r[common] |= 0x20 | 0x80; // SPEAKER_VOLUME_ENABLE | AUDIO_CONTROL_ENABLE
+                        r[common + 1] |= 0x80; // AUDIO_CONTROL2_ENABLE
+                        r[common + 5] = 0x64; // speaker_volume = 100
+                        r[common + 7] = 0x30; // OUTPUT_PATH_SEL = 0x3 (right ch -> mono speaker, mute HP)
+                        r[common + 37] = 0x02; // SP_PREAMP_GAIN = 0x2 (+6 dB speaker preamp)
+                    }
+                    DualSenseAudio::ResetHeadphonePath if r.len() > common + 7 => {
+                        r[common] |= 0x80; // AUDIO_CONTROL_ENABLE
+                        r[common + 7] = 0x00; // default headphone path
+                    }
+                    DualSenseAudio::Unchanged
+                    | DualSenseAudio::InternalSpeaker
+                    | DualSenseAudio::ResetHeadphonePath => {}
+                }
             }
             if let Some([red, green, blue]) = lightbar
                 && r.len() > common + 46
@@ -1142,6 +1287,19 @@ pub(super) fn present() -> bool {
     mode() != Mode::Off && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
 }
 
+pub(super) fn dualsense_usb_in_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    !lower.contains("{00001124-") && in_path(&lower) == Some(Sony::DualSense)
+}
+
+#[cfg(windows)]
+pub(super) fn dualsense_usb_present() -> bool {
+    mode() != Mode::Off
+        && hid_paths()
+            .iter()
+            .any(|path| dualsense_usb_in_path(&String::from_utf16_lossy(path)))
+}
+
 /// The PlayStation pad a HID device path names by its vendor and product
 /// id: `vid_054c&pid_0ce6` on USB, `vid&0002054c_pid&0ce6` on Bluetooth.
 pub(super) fn in_path(path: &str) -> Option<Sony> {
@@ -1216,9 +1374,10 @@ mod host {
 
     use super::super::Motors;
     use super::{
-        CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
-        clear_effects, dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks,
-        release_report, resolve_trigger_transition, rumble_report_with_lightbar, serial_mac,
+        CONNECTED_NOW, DONGLE, DUALSENSE_CONNECTED_NOW, DUALSENSE_USB_SPEAKER_READY,
+        DualSenseAudio, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
+        clear_effects, dongle_empty, dualsense_jack_plugged, effect_off, enabled, lightbar, mac,
+        parse, raw_clicks, release_report, resolve_trigger_transition, serial_mac,
         sync_active_hooks, triggers,
     };
 
@@ -1238,6 +1397,9 @@ mod host {
     struct Pad {
         /// This connection's: a pad that reconnects gets a new one.
         id: u64,
+        kind: Sony,
+        bluetooth: bool,
+        jack_plugged: bool,
         /// The open HID handle (`HANDLE` as `usize`); valid while listed in [`PADS`].
         handle: usize,
         path: Vec<u16>,
@@ -1320,9 +1482,23 @@ mod host {
     /// backend was ever initialized (does not start the scan thread). Cancels
     /// pending HID reads so each reader writes its release report immediately,
     /// and waits up to 250 ms for the writes to finish.
+    fn refresh_connection_flags(pads: &[Pad]) -> bool {
+        let any = !pads.is_empty();
+        let any_ds = pads.iter().any(|pad| pad.kind == Sony::DualSense);
+        let any_usb_speaker = pads
+            .iter()
+            .any(|pad| pad.kind == Sony::DualSense && !pad.bluetooth && !pad.jack_plugged);
+        CONNECTED_NOW.store(any, Ordering::Release);
+        DUALSENSE_CONNECTED_NOW.store(any_ds, Ordering::Release);
+        DUALSENSE_USB_SPEAKER_READY.store(any_usb_speaker, Ordering::Release);
+        any
+    }
+
     pub(in super::super) fn stop_rumble() -> bool {
         RELEASING.store(true, Ordering::Release);
         CONNECTED_NOW.store(false, Ordering::Release);
+        DUALSENSE_CONNECTED_NOW.store(false, Ordering::Release);
+        DUALSENSE_USB_SPEAKER_READY.store(false, Ordering::Release);
         sync_active_hooks();
         clear_effects();
         let deadline = Instant::now() + Duration::from_millis(250);
@@ -1364,8 +1540,7 @@ mod host {
         let any_open = {
             let mut pads = lock();
             pads.retain(|pad| pad.id != id);
-            let any = !pads.is_empty();
-            CONNECTED_NOW.store(any, Ordering::Release);
+            let any = refresh_connection_flags(&pads);
             RELEASED.notify_all();
             any
         };
@@ -1379,8 +1554,12 @@ mod host {
 
     #[cfg(test)]
     pub(super) fn insert_test_pad(id: u64, releasing: bool) {
-        lock().push(Pad {
+        let mut pads = lock();
+        pads.push(Pad {
             id,
+            kind: Sony::DualSense,
+            bluetooth: false,
+            jack_plugged: false,
             handle: 0,
             path: Vec::new(),
             mac: None,
@@ -1389,7 +1568,8 @@ mod host {
             rumble: super::super::Feedback::current().motors(0x8000, 0x4000),
             releasing,
         });
-        CONNECTED_NOW.store(true, Ordering::Release);
+        refresh_connection_flags(&pads);
+        drop(pads);
         sync_active_hooks();
     }
 
@@ -1405,6 +1585,9 @@ mod host {
             handle: 0,
             path: Vec::new(),
             mac: None,
+            kind: Sony::DualSense,
+            bluetooth: false,
+            jack_plugged: false,
             state,
             touch_pulse,
             rumble: Motors::default(),
@@ -1640,6 +1823,9 @@ mod host {
                         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                         pads.push(Pad {
                             id,
+                            kind: pad,
+                            bluetooth,
+                            jack_plugged: false,
                             handle: raw,
                             path: path.clone(),
                             mac,
@@ -1648,6 +1834,7 @@ mod host {
                             rumble: Motors::default(),
                             releasing: false,
                         });
+                        refresh_connection_flags(&pads);
                         id
                     })
                 }
@@ -1669,11 +1856,19 @@ mod host {
             tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad connected");
             let was_connected = CONNECTED_NOW.swap(true, Ordering::AcqRel);
             sync_active_hooks();
-            super::super::haptics::on_playstation_connected();
+            if pad == Sony::DualSense && !bluetooth {
+                super::super::haptics::on_dualsense_usb_connected();
+            }
             if !was_connected && enabled() {
-                tracing::info!(
-                    "PlayStation pad active: DualSense adaptive triggers, light bar, R2 notch, and PS5 rumble curve enabled"
-                );
+                if super::dualsense_hooks_active() {
+                    tracing::info!(
+                        "PlayStation pad active: DualSense adaptive triggers, light bar, R2 notch, and PS5 rumble curve enabled"
+                    );
+                } else {
+                    tracing::info!(
+                        "PlayStation pad active: DualShock 4 input, ERM rumble, touchpad, and light bar enabled"
+                    );
+                }
             }
             if let Err(error) = std::thread::Builder::new()
                 .name("PlayStation pad reader".into())
@@ -1688,8 +1883,11 @@ mod host {
         // If a paired-but-asleep Bluetooth pad was listed at startup without
         // answering, keep `CONNECTED_NOW` synced to actually open pads so Xbox
         // controllers keep their stock rumble curve while no PS pad is awake.
-        let any_open = !lock().is_empty();
-        if CONNECTED_NOW.swap(any_open, Ordering::AcqRel) != any_open {
+        let any_open = {
+            let pads = lock();
+            refresh_connection_flags(&pads)
+        };
+        if !any_open {
             sync_active_hooks();
         }
     }
@@ -1745,6 +1943,8 @@ mod host {
             right: [0xFF; 11],
         };
         let mut sent_lightbar: Option<[u8; 3]> = None;
+        let mut sent_internal_speaker: Option<bool> = None;
+        let mut local_jack_plugged = false;
         let mut write_failed = false;
         // Clear any leftover adaptive-trigger resistance from a previous
         // session before the title sets new effects (#1285).
@@ -1760,15 +1960,40 @@ mod host {
             let wanted_triggers = triggers();
             let lightbar = lightbar();
             let need_lightbar = lightbar.is_some() && lightbar != sent_lightbar;
-            if (wanted != sent || wanted_triggers != sent_triggers || need_lightbar)
+            let want_internal_speaker = kind == Sony::DualSense
+                && !bluetooth
+                && !local_jack_plugged
+                && super::super::haptics::is_playing_usb();
+            let audio_update = if kind == Sony::DualSense && !bluetooth {
+                match (sent_internal_speaker, want_internal_speaker) {
+                    (Some(true), true) | (None | Some(false), false) => DualSenseAudio::Unchanged,
+                    (_, true) => DualSenseAudio::InternalSpeaker,
+                    (Some(true), false) => DualSenseAudio::ResetHeadphonePath,
+                }
+            } else {
+                DualSenseAudio::Unchanged
+            };
+            if (wanted != sent
+                || wanted_triggers != sent_triggers
+                || need_lightbar
+                || audio_update != DualSenseAudio::Unchanged)
                 && reports.output > 0
                 && !wrote.is_null()
             {
                 let outgoing_triggers = resolve_trigger_transition(sent_triggers, wanted_triggers);
+                let motor_flags = super::dualsense_motor_flags(
+                    bluetooth,
+                    super::super::haptics::is_playing_usb(),
+                    sent,
+                    wanted,
+                );
                 sent = wanted;
                 sent_triggers = wanted_triggers;
                 sent_lightbar = lightbar;
-                let report = rumble_report_with_lightbar(
+                if audio_update != DualSenseAudio::Unchanged {
+                    sent_internal_speaker = Some(want_internal_speaker);
+                }
+                let report = super::rumble_report_with_audio(
                     kind,
                     bluetooth,
                     reports.output,
@@ -1776,6 +2001,8 @@ mod host {
                     wanted.1,
                     outgoing_triggers,
                     lightbar,
+                    motor_flags,
+                    audio_update,
                 );
                 if !write(handle, wrote, &report) && !write_failed && !RELEASING.load(Ordering::Acquire)
                 {
@@ -1854,6 +2081,18 @@ mod host {
                 }
             }
             let report = &reports.input[..got as usize];
+            if kind == Sony::DualSense
+                && !bluetooth
+                && let Some(plugged) = dualsense_jack_plugged(report, false)
+                && plugged != local_jack_plugged
+            {
+                local_jack_plugged = plugged;
+                let mut pads = lock();
+                if let Some(pad) = pads.iter_mut().find(|pad| pad.id == id) {
+                    pad.jack_plugged = plugged;
+                }
+                refresh_connection_flags(&pads);
+            }
             // The adapter without a pad: nothing held, and no pad listed.
             let mut pulse_update: Option<Option<(u32, Instant)>> = None;
             let state = if dongle && dongle_empty(report) {
@@ -1906,8 +2145,24 @@ mod host {
                 pad.releasing = true;
             }
             if reports.output > 0 && !wrote.is_null() {
-                let report =
-                    release_report(kind, bluetooth, reports.output, sent_lightbar.is_some());
+                let report = if sent_internal_speaker == Some(true) {
+                    super::rumble_report_with_audio(
+                        kind,
+                        bluetooth,
+                        reports.output,
+                        0,
+                        0,
+                        Triggers {
+                            left: effect_off(),
+                            right: effect_off(),
+                        },
+                        sent_lightbar.is_some().then_some(super::LIGHTBAR_DEFAULT),
+                        0x03,
+                        DualSenseAudio::ResetHeadphonePath,
+                    )
+                } else {
+                    release_report(kind, bluetooth, reports.output, sent_lightbar.is_some())
+                };
                 let _ = write(handle, wrote, &report);
             }
         }
@@ -1948,7 +2203,22 @@ mod host {
             left: effect_off(),
             right: effect_off(),
         };
-        let report = rumble_report_with_lightbar(kind, bluetooth, output_len, 0, 0, off, None);
+        let motor_flags = super::dualsense_motor_flags(
+            bluetooth,
+            super::super::haptics::is_playing_usb(),
+            (0, 0),
+            (0, 0),
+        );
+        let report = super::rumble_report_with_options(
+            kind,
+            bluetooth,
+            output_len,
+            0,
+            0,
+            off,
+            None,
+            motor_flags,
+        );
         if !write(handle, wrote, &report) {
             tracing::debug!(
                 pad = kind.name(),
@@ -2860,5 +3130,93 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(8));
         }
+    }
+
+    #[test]
+    fn usb_haptics_arbitration_clears_motor_override_when_motors_are_idle() {
+        // Bluetooth or inactive USB haptics always keeps 0x03.
+        assert_eq!(dualsense_motor_flags(true, true, (0, 0), (0, 0)), 0x03);
+        assert_eq!(dualsense_motor_flags(false, false, (0, 0), (0, 0)), 0x03);
+
+        // USB haptics playing + idle motors: leave 0x01|0x02 clear so trigger/lightbar
+        // packets never claim or mute the 4-channel USB voice-coil actuators.
+        let idle_flags = dualsense_motor_flags(false, true, (0, 0), (0, 0));
+        assert_eq!(idle_flags, 0x00);
+        let trig = Triggers {
+            right: title_presets::resistance(title_presets::RIFLE_SHOTGUN_SNIPER),
+            left: [0; 11],
+        };
+        let pkt = rumble_report_with_options(
+            Sony::DualSense,
+            false,
+            48,
+            0,
+            0,
+            trig,
+            Some(title_presets::LIGHTBAR_RED),
+            idle_flags,
+        );
+        // Right trigger bit (0x04) set, motor bits (0x01 | 0x02) clear.
+        assert_eq!(pkt[1], 0x04);
+
+        // Active rumble jolt sets 0x03; stopping rumble sets 0x01 (COMPATIBLE_VIBRATION)
+        // with HAPTICS_SELECT (0x02) cleared to hand actuators back to audio.
+        assert_eq!(dualsense_motor_flags(false, true, (0, 0), (0x4000, 0)), 0x03);
+        assert_eq!(dualsense_motor_flags(false, true, (0x4000, 0), (0, 0)), 0x01);
+    }
+
+    #[test]
+    fn dualsense_jack_detection_and_internal_speaker_report_bytes() {
+        let mut usb = vec![0u8; 64];
+        usb[0] = 0x01;
+        assert_eq!(dualsense_jack_plugged(&usb, false), Some(false));
+        usb[54] = 0x01; // HP_DETECT
+        assert_eq!(dualsense_jack_plugged(&usb, false), Some(true));
+        usb[54] = 0x02; // MIC_DETECT
+        assert_eq!(dualsense_jack_plugged(&usb, false), Some(true));
+        usb[54] = 0x04; // unrelated mic-mute bit
+        assert_eq!(dualsense_jack_plugged(&usb, false), Some(false));
+        assert_eq!(dualsense_jack_plugged(&usb[..54], false), None);
+
+        let mut bt = vec![0u8; 78];
+        bt[0] = 0x31;
+        assert_eq!(dualsense_jack_plugged(&bt, true), Some(false));
+        bt[55] = 0x03;
+        assert_eq!(dualsense_jack_plugged(&bt, true), Some(true));
+
+        let spk = rumble_report_with_audio(
+            Sony::DualSense,
+            false,
+            48,
+            0,
+            0,
+            Triggers::default(),
+            None,
+            0x00,
+            DualSenseAudio::InternalSpeaker,
+        );
+        assert_eq!(spk[1], 0x20 | 0x80);
+        assert_eq!(spk[2], 0x80);
+        assert_eq!(spk[6], 0x64);
+        assert_eq!(spk[8], 0x30);
+        assert_eq!(spk[38], 0x02);
+
+        let reset = rumble_report_with_audio(
+            Sony::DualSense,
+            false,
+            48,
+            0,
+            0,
+            Triggers::default(),
+            None,
+            0x00,
+            DualSenseAudio::ResetHeadphonePath,
+        );
+        assert_eq!(reset[1], 0x80);
+        assert_eq!(reset[8], 0x00);
+
+        assert!(dualsense_usb_in_path(r"\\?\hid#vid_054c&pid_0ce6#7&1234#0000"));
+        assert!(!dualsense_usb_in_path(r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6"));
+        assert!(!dualsense_usb_in_path(r"\\?\hid#vid_054c&pid_09cc#7&1234#0000"));
     }
 }

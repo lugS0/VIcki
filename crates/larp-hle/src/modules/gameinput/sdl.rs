@@ -25,9 +25,16 @@
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+static CONNECTED_ANY: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn any_connected() -> bool {
+    CONNECTED_ANY.load(Ordering::Relaxed)
+}
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -135,6 +142,8 @@ macro_rules! api {
     ($($field:ident: $name:literal => $ty:ty,)*) => {
         struct Api {
             $($field: $ty,)*
+            get_gamepad_vendor_for_id: Option<unsafe extern "C" fn(u32) -> u16>,
+            get_gamepad_product_for_id: Option<unsafe extern "C" fn(u32) -> u16>,
         }
 
         impl Api {
@@ -145,6 +154,12 @@ macro_rules! api {
                         // SAFETY: SDL's export of that name, of that signature.
                         unsafe { std::mem::transmute::<Export, $ty>(f) }
                     },)*
+                    get_gamepad_vendor_for_id: find(c"SDL_GetGamepadVendorForID").ok().map(|f| unsafe {
+                        std::mem::transmute::<Export, unsafe extern "C" fn(u32) -> u16>(f)
+                    }),
+                    get_gamepad_product_for_id: find(c"SDL_GetGamepadProductForID").ok().map(|f| unsafe {
+                        std::mem::transmute::<Export, unsafe extern "C" fn(u32) -> u16>(f)
+                    }),
                 })
             }
         }
@@ -517,6 +532,25 @@ impl Thread<'_> {
             if self.refused.contains(&id) || self.pads.iter().flatten().any(|p| p.id == id) {
                 continue;
             }
+            if ps_pads_to_hid()
+                && let (Some(get_vid), Some(get_pid)) = (
+                    self.api.get_gamepad_vendor_for_id,
+                    self.api.get_gamepad_product_for_id,
+                )
+            {
+                // SAFETY: SDL gamepad ID from `SDL_GetGamepads`.
+                let (vid, pid) = unsafe { (get_vid(id), get_pid(id)) };
+                if super::playstation::Sony::of(vid, pid).is_some() {
+                    tracing::debug!(
+                        id,
+                        vid = format_args!("{vid:#06x}"),
+                        pid = format_args!("{pid:#06x}"),
+                        "host pads: yielding Sony controller from SDL to native PlayStation HID"
+                    );
+                    self.refused.push(id);
+                    continue;
+                }
+            }
             let Some(slot) = self.pads.iter().position(Option::is_none) else {
                 return;
             };
@@ -552,6 +586,7 @@ impl Thread<'_> {
                 is_playstation,
             });
         }
+        CONNECTED_ANY.store(self.pads.iter().any(Option::is_some), Ordering::Relaxed);
     }
 
     /// The open pads' states into the snapshot.

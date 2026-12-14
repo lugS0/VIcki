@@ -190,6 +190,28 @@ pub fn xinput_connected() -> bool {
     }
 }
 
+static HOST_POLL_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lock-free O(1) check whether any host controller (XInput, SDL, or native
+/// PlayStation HID) is currently connected. Before the poll loop starts, probes
+/// XInput at most once via a process-wide `OnceLock` and checks PlayStation HID.
+pub fn any_host_pad_connected() -> bool {
+    if HOST_POLL_STARTED.load(Ordering::Acquire) {
+        return host::any_connected() || sdl::any_connected() || playstation::connected_now();
+    }
+    static STARTUP_XINPUT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let xinput = *STARTUP_XINPUT.get_or_init(xinput_connected);
+    #[cfg(windows)]
+    let ps = if playstation::hooks_installed() {
+        playstation::connected_now()
+    } else {
+        playstation::present()
+    };
+    #[cfg(not(windows))]
+    let ps = false;
+    xinput || ps
+}
+
 /// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,
 /// dynamic light bar and USB PadHaptics hooks (ported from larpcity/larp
 /// #1525/#1380/#1672). Call once the title is mapped, before it runs.
@@ -1643,6 +1665,7 @@ impl Hub {
         let mut auto = AutoHid::default();
         let mut reports = Vec::new();
         hub.poll(&mut auto, &mut reports);
+        HOST_POLL_STARTED.store(true, Ordering::Release);
         std::thread::spawn(move || {
             larp_tracy::thread_name("gameinput: poll");
             super::placement::title_thread();
@@ -2517,6 +2540,10 @@ mod host {
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
     /// Per host slot: a pad was there when it was last asked about.
     static CONNECTED: [std::sync::atomic::AtomicBool; PADS] = [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
+
+    pub(super) fn any_connected() -> bool {
+        CONNECTED.iter().any(|c| c.load(Ordering::Relaxed))
+    }
     /// A trigger pressed past this counts as down in the edge lines.
     const TRIGGER_DOWN: u8 = 128;
 
@@ -2667,13 +2694,17 @@ mod host {
         }
     }
 
-    fn key_states(held: impl Iterator<Item = u8>) -> Vec<KeyState> {
-        held.map(|vk| KeyState {
+    static SCAN_CODES: LazyLock<[u32; 256]> = LazyLock::new(|| {
+        std::array::from_fn(|vk| {
             // SAFETY: plain query.
-            scan_code: super::extended_scan_code(
-                vk,
-                unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
-            ),
+            unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX) }
+        })
+    });
+
+    fn key_states(held: impl Iterator<Item = u8>) -> Vec<KeyState> {
+        let scans = &*SCAN_CODES;
+        held.map(|vk| KeyState {
+            scan_code: super::extended_scan_code(vk, scans[usize::from(vk)]),
             virtual_key: vk,
             // shortcut: no characters (code point 0);
             // the title reads scan codes and virtual keys only.

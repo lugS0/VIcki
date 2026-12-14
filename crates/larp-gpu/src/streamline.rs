@@ -77,10 +77,14 @@ const BUFFER_MOTION_VECTORS: u32 = 1;
 const BUFFER_HUDLESS: u32 = 2;
 /// Streamline 2.14.16 sl_core_types.h, kBufferTypeBidirectionalDistortionField.
 const BUFFER_DISTORTION: u32 = 50;
+/// `kBufferTypeBackbuffer`: tagged with no resource to specify the backbuffer subrect.
+const BUFFER_BACKBUFFER: u32 = 53;
 
 /// `ResourceLifecycle::eOnlyValidNow`: Streamline copies the resource on
 /// the list it is tagged with.
 const ONLY_VALID_NOW: u32 = 0;
+/// `ResourceLifecycle::eValidUntilPresent`.
+const VALID_UNTIL_PRESENT: u32 = 1;
 
 /// `DLSSGFlags::eRetainResourcesWhenOff`.
 const RETAIN_RESOURCES_WHEN_OFF: u32 = 1 << 3;
@@ -1004,10 +1008,28 @@ pub(crate) struct Tag<'a> {
     pub extent: Extent,
 }
 
-/// Tags frame `frame`'s depth, motion vectors and (if there is one) its
-/// HUD-less picture on `list`, which runs before its present: Streamline
-/// copies each there.
-pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vectors: Tag, hudless: Option<Tag>, distortion: Option<Tag>) -> bool {
+fn resource_tag(resource: *mut Resource, kind: u32, lifecycle: u32, extent: Extent) -> ResourceTag {
+    ResourceTag {
+        base: Base::new(Guid(0x4c6a5aad, 0xb445, 0x496c, [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53]), 1),
+        resource,
+        kind,
+        lifecycle,
+        extent,
+    }
+}
+
+/// Tags frame `frame`'s depth, motion vectors, optional HUD-less picture,
+/// optional distortion field, and backbuffer extent on `list`, which runs
+/// before its present: Streamline copies each there.
+pub(crate) fn tag(
+    frame: u64,
+    list: &ID3D12GraphicsCommandList,
+    depth: Tag,
+    vectors: Tag,
+    hudless: Option<Tag>,
+    distortion: Option<Tag>,
+    backbuffer: Extent,
+) -> bool {
     let Some(api) = api() else { return false };
     let Some(token) = token(api, frame) else { return false };
     let resource = |t: &Tag| {
@@ -1038,22 +1060,21 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
         hudless.as_ref().map(|h| (resource(h), BUFFER_HUDLESS, h.extent)),
         distortion.as_ref().map(|d| (resource(d), BUFFER_DISTORTION, d.extent)),
     ];
-    let mut tags = std::array::from_fn::<ResourceTag, 4, _>(|_| ResourceTag {
-        base: Base::new(Guid(0x4c6a5aad, 0xb445, 0x496c, [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53]), 1),
-        resource: std::ptr::null_mut(),
-        kind: 0,
-        lifecycle: ONLY_VALID_NOW,
-        extent: Extent::default(),
+    let mut tags = std::array::from_fn::<ResourceTag, 5, _>(|_| {
+        resource_tag(std::ptr::null_mut(), 0, ONLY_VALID_NOW, Extent::default())
     });
     let mut count = 0usize;
     for (r, kind, extent) in inputs.iter_mut().flatten() {
-        tags[count] = ResourceTag {
-            base: Base::new(Guid(0x4c6a5aad, 0xb445, 0x496c, [0x87, 0xff, 0x1a, 0xf3, 0x84, 0x5b, 0xe6, 0x53]), 1),
-            resource: r,
-            kind: *kind,
-            lifecycle: ONLY_VALID_NOW,
-            extent: *extent,
-        };
+        tags[count] = resource_tag(r, *kind, ONLY_VALID_NOW, *extent);
+        count += 1;
+    }
+    if backbuffer.width != 0 && backbuffer.height != 0 {
+        tags[count] = resource_tag(
+            std::ptr::null_mut(),
+            BUFFER_BACKBUFFER,
+            VALID_UNTIL_PRESENT,
+            backbuffer,
+        );
         count += 1;
     }
     let viewport = viewport();
@@ -1349,5 +1370,26 @@ mod tests {
     fn dlssg_rearm_fails_without_streamline() {
         assert!(super::api().is_none());
         assert_eq!(super::dlssg_rearm(2), None);
+    }
+
+    #[test]
+    fn backbuffer_tag_carries_null_resource_and_extent() {
+        use super::{BUFFER_BACKBUFFER, Extent, VALID_UNTIL_PRESENT, resource_tag};
+        assert_eq!(BUFFER_BACKBUFFER, 53);
+        assert_eq!(VALID_UNTIL_PRESENT, 1);
+        let extent = Extent { top: 0, left: 0, width: 2560, height: 1440 };
+        let tag = resource_tag(
+            std::ptr::null_mut(),
+            BUFFER_BACKBUFFER,
+            VALID_UNTIL_PRESENT,
+            extent,
+        );
+        assert!(tag.resource.is_null());
+        assert_eq!(tag.kind, 53);
+        assert_eq!(tag.lifecycle, 1);
+        assert_eq!(
+            (tag.extent.top, tag.extent.left, tag.extent.width, tag.extent.height),
+            (0, 0, 2560, 1440)
+        );
     }
 }

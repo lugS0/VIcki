@@ -1481,11 +1481,15 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
         Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
-        None => inflate(source, out).or_else(|hr| {
-            // A failed recovery must not replace the original decoder HRESULT.
-            inflate_cache::recover(request, source, out)
-                .map_err(|why| fail_with_read(request, hr, &format!("zlib ({why})"), Some(source.len())))
-        }),
+        None => {
+            let n = inflate(source, out).or_else(|hr| {
+                // A failed recovery must not replace the original decoder HRESULT.
+                inflate_cache::recover(request, source, out)
+                    .map_err(|why| fail_with_read(request, hr, &format!("zlib ({why})"), Some(source.len())))
+            })?;
+            crate::exitgame::patch_inflated(&mut out[..n]);
+            Ok(n)
+        }
     }
 }
 

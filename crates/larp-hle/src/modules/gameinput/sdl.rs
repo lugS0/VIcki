@@ -25,8 +25,15 @@
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
+
+static CONNECTED_ANY: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn any_connected() -> bool {
+    CONNECTED_ANY.load(Ordering::Acquire)
+}
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -489,6 +496,7 @@ impl Thread<'_> {
         // SAFETY: SDL's call, on its thread.
         unsafe { (self.api.update_gamepads)() };
         self.plug();
+        CONNECTED_ANY.store(self.pads.iter().any(Option::is_some), Ordering::Release);
         self.read();
         self.rumble();
     }

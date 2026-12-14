@@ -171,6 +171,15 @@ pub(super) fn env_flag(name: &str) -> bool {
 /// [`present`] at startup and updated dynamically by the HID scan/reader
 /// threads when pads connect or disconnect after launch).
 static CONNECTED_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOOKS_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn connected_now() -> bool {
+    CONNECTED_NOW.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(super) fn hooks_installed() -> bool {
+    HOOKS_INSTALLED.load(std::sync::atomic::Ordering::Acquire)
+}
 
 /// Set when the process is exiting so every open pad sends a trigger release
 /// (`0x05`) and motor stop `(0, 0)` before termination.
@@ -596,6 +605,7 @@ pub(super) fn install_hook() {
         return;
     }
     CONNECTED_NOW.store(present(), Ordering::Release);
+    HOOKS_INSTALLED.store(true, Ordering::Release);
     if !hooks_enabled() {
         tracing::debug!("adaptive triggers: disabled (LARP_DS_TRIGGERS=0 or LARP_DUALSENSE=0)");
         return;
@@ -1871,8 +1881,8 @@ mod host {
                             touchpad_mode,
                             &packets,
                             click_held,
-                            crate::mouselook::map_active(),
-                            false, // VODKA: no F10 settings overlay
+                            crate::mapmouse::is_map_active(),
+                            crate::settings::is_open(),
                             now,
                         );
                         if out.click_as_menu {

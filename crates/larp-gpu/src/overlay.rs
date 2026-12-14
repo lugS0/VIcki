@@ -19,7 +19,7 @@ mod font;
 pub mod perf;
 
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,9 +185,79 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
-/// Whether a panel is to be drawn.
+/// Whether a panel or mouse pointer is to be drawn.
 pub(crate) fn shown() -> bool {
-    SHOWN.load(Ordering::Acquire)
+    SHOWN.load(Ordering::Acquire) || pointer_now().is_some()
+}
+
+/// Where the layer is to draw a mouse pointer now, as a share of the
+/// window's client area (`[0, 1)` across and down), or none: asked at each
+/// present. It must answer at once and take no lock a thread waiting on
+/// the present could hold.
+pub type PointerSource = fn() -> Option<[f32; 2]>;
+
+static POINTER_SOURCE: AtomicUsize = AtomicUsize::new(0);
+
+/// From the next present on, draws an arrow (the Windows arrow's shape,
+/// its tip where `source` says) over the frame whenever `source` gives a
+/// place: over the panels, blended by its outline's alpha.
+pub fn set_pointer_source(source: PointerSource) {
+    POINTER_SOURCE.store(source as usize, Ordering::Release);
+}
+
+fn pointer_now() -> Option<[f32; 2]> {
+    let source = POINTER_SOURCE.load(Ordering::Acquire);
+    if source == 0 {
+        return None;
+    }
+    // SAFETY: only `set_pointer_source` stores here, a `PointerSource`.
+    let source = unsafe { std::mem::transmute::<usize, PointerSource>(source) };
+    source().filter(|p| p.iter().all(|v| v.is_finite()))
+}
+
+const ARROW: [&str; 19] = [
+    "B",
+    "BB",
+    "BWB",
+    "BWWB",
+    "BWWWB",
+    "BWWWWB",
+    "BWWWWWB",
+    "BWWWWWWB",
+    "BWWWWWWWB",
+    "BWWWWWWWWB",
+    "BWWWWWWWWWB",
+    "BWWWWWWBBBBB",
+    "BWWWBWWB",
+    "BWWBBWWB",
+    "BWB  BWWB",
+    "BB   BWWB",
+    "B     BWWB",
+    "      BWWB",
+    "       BB",
+];
+
+fn arrow(scale: u32) -> (u32, u32, Vec<[u8; 4]>) {
+    let scale = scale.max(1);
+    let w = ARROW.iter().map(|r| r.len()).max().unwrap_or(1) as u32 * scale;
+    let h = ARROW.len() as u32 * scale;
+    let mut pixels = vec![[0u8; 4]; (w * h) as usize];
+    for (y, row) in ARROW.iter().enumerate() {
+        for (x, c) in row.bytes().enumerate() {
+            let colour = match c {
+                b'B' => [0, 0, 0, 255],
+                b'W' => [255, 255, 255, 255],
+                _ => continue,
+            };
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    let (px, py) = (x as u32 * scale + dx, y as u32 * scale + dy);
+                    pixels[(py * w + px) as usize] = colour;
+                }
+            }
+        }
+    }
+    (w, h, pixels)
 }
 
 /// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
@@ -948,12 +1018,238 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
-        let buffers: Vec<ID3D12Resource> = PLACES
+        let pointer = super::pointer_now();
+        let mut buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
             .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
+        if let Some(at) = pointer
+            && let Some(buffer) = record_pointer(host, list, back, format, width, height, at)
+        {
+            buffers.push(buffer);
+        }
         (!buffers.is_empty()).then_some(buffers)
+    }
+
+    struct PointerDrawn {
+        output: (u32, u32, i32),
+        buffer: ID3D12Resource,
+        size: (u32, u32),
+        pitch: u32,
+    }
+
+    static POINTER: Mutex<Option<PointerDrawn>> = Mutex::new(None);
+
+    fn pointer_scale(back_height: u32) -> u32 {
+        let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
+        let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
+        (dpi as f32 / 96.0 * stretch).round().clamp(1.0, 8.0) as u32
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_pointer(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        width: u32,
+        height: u32,
+        at: [f32; 2],
+    ) -> Option<ID3D12Resource> {
+        if width == 0 || height == 0 || !blend::ready(host, format) {
+            return None;
+        }
+        let output = (width, height, format.0);
+        let mut drawn = POINTER.lock().unwrap_or_else(|e| e.into_inner());
+        if drawn.as_ref().is_none_or(|d| d.output != output) {
+            let scale = pointer_scale(height);
+            let (w, h, rgba) = super::arrow(scale);
+            let pitch = w * 4;
+            let (resource, data) =
+                host.upload_buffer(crate::hostmem::Pool::Upload, u64::from(pitch) * u64::from(h))?;
+            // SAFETY: the new buffer, mapped, holds the arrow's rows; nothing reads it yet.
+            unsafe { std::ptr::copy_nonoverlapping(rgba.as_ptr().cast::<u8>(), data, rgba.len() * 4) };
+            *drawn = Some(PointerDrawn { output, buffer: resource, size: (w, h), pitch });
+        }
+        let d = drawn.as_ref()?;
+        let x = ((at[0].clamp(0.0, 1.0) * width as f32) as u32).min(width - 1);
+        let y = ((at[1].clamp(0.0, 1.0) * height as f32) as u32).min(height - 1);
+        blend::draw(host, list, back, format, (width, height), &d.buffer, d.pitch, (x, y), d.size)
+            .then(|| d.buffer.clone())
+    }
+
+    mod blend {
+        use std::sync::{Mutex, OnceLock};
+
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        use windows::core::s;
+
+        use crate::host::{Host, transition};
+
+        const SOURCE: &str = r#"
+#define RS "RootConstants(num32BitConstants=8, b0), SRV(t0)"
+cbuffer Set : register(b0) { uint left; uint top; uint pitch; uint linear_light; uint wide; uint high; uint pq; float paper_white; };
+ByteAddressBuffer picture : register(t0);
+static const float PQ_M1 = 0.1593017578125, PQ_M2 = 78.84375;
+static const float PQ_C1 = 0.8359375, PQ_C2 = 18.8515625, PQ_C3 = 18.6875;
+static const float3x3 BT709_TO_BT2020 = {
+    0.6274039, 0.3292830, 0.0433131,
+    0.0690973, 0.9195404, 0.0113623,
+    0.0163914, 0.0880133, 0.8955953,
+};
+[RootSignature(RS)]
+float4 corner(uint i : SV_VertexID) : SV_Position {
+    return float4(float(i & 1) * 4.0 - 1.0, float(i >> 1) * 4.0 - 1.0, 0.0, 1.0);
+}
+[RootSignature(RS)]
+float4 shade(float4 at : SV_Position) : SV_Target {
+    uint2 p = uint2(clamp(int2(at.xy) - int2(left, top), int2(0, 0), int2(wide, high) - 1));
+    uint word = picture.Load(p.y * pitch + p.x * 4);
+    float4 c = float4(word & 255, (word >> 8) & 255, (word >> 16) & 255, word >> 24) / 255.0;
+    if (linear_light != 0) {
+        float3 lo = c.rgb / 12.92;
+        float3 hi = pow((c.rgb + 0.055) / 1.055, 2.4);
+        c.rgb = lerp(hi, lo, step(c.rgb, 0.04045));
+    }
+    if (pq != 0) {
+        c.rgb = mul(BT709_TO_BT2020, pow(c.rgb, 2.2)) * (paper_white / 10000.0);
+        float3 q = pow(saturate(c.rgb), PQ_M1);
+        c.rgb = pow((PQ_C1 + PQ_C2 * q) / (1 + PQ_C3 * q), PQ_M2);
+    }
+    return c;
+}
+"#;
+
+        struct Pass {
+            root: ID3D12RootSignature,
+            vs: Vec<u8>,
+            ps: Vec<u8>,
+            made: Mutex<Vec<(i32, Option<ID3D12PipelineState>)>>,
+        }
+        unsafe impl Send for Pass {}
+        unsafe impl Sync for Pass {}
+
+        fn pass(host: &Host) -> Option<&'static Pass> {
+            static PASS: OnceLock<Option<Pass>> = OnceLock::new();
+            PASS.get_or_init(|| {
+                let made = || -> windows::core::Result<Pass> {
+                    let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
+                    let ps = crate::host::compile(SOURCE, s!("shade"), s!("ps_5_1"))?;
+                    let root: ID3D12RootSignature = unsafe { host.device.CreateRootSignature(0, &ps[..])? };
+                    Ok(Pass { root, vs, ps, made: Mutex::default() })
+                };
+                made().ok()
+            })
+            .as_ref()
+        }
+
+        fn pipeline(host: &Host, pass: &Pass, format: DXGI_FORMAT) -> Option<ID3D12PipelineState> {
+            let mut made = pass.made.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, p)) = made.iter().find(|m| m.0 == format.0) {
+                return p.clone();
+            }
+            let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() };
+            let mut blend = D3D12_BLEND_DESC::default();
+            blend.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D12_BLEND_SRC_ALPHA,
+                DestBlend: D3D12_BLEND_INV_SRC_ALPHA,
+                BlendOp: D3D12_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D12_BLEND_ZERO,
+                DestBlendAlpha: D3D12_BLEND_ONE,
+                BlendOpAlpha: D3D12_BLEND_OP_ADD,
+                RenderTargetWriteMask: 0x7,
+                ..Default::default()
+            };
+            let mut formats = [DXGI_FORMAT(0); 8];
+            formats[0] = format;
+            let p = unsafe {
+                let desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&pass.root),
+                    VS: code(&pass.vs[..]),
+                    PS: code(&pass.ps[..]),
+                    BlendState: blend,
+                    SampleMask: u32::MAX,
+                    RasterizerState: D3D12_RASTERIZER_DESC {
+                        FillMode: D3D12_FILL_MODE_SOLID,
+                        CullMode: D3D12_CULL_MODE_NONE,
+                        DepthClipEnable: true.into(),
+                        ..Default::default()
+                    },
+                    PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+                    NumRenderTargets: 1,
+                    RTVFormats: formats,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    ..Default::default()
+                };
+                host.device.CreateGraphicsPipelineState::<ID3D12PipelineState>(&desc)
+            }
+            .ok();
+            made.push((format.0, p.clone()));
+            p
+        }
+
+        fn takes(format: DXGI_FORMAT) -> bool {
+            [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
+                .contains(&format)
+        }
+
+        pub(super) fn ready(host: &Host, format: DXGI_FORMAT) -> bool {
+            takes(format) && pass(host).is_some_and(|p| pipeline(host, p, format).is_some())
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn draw(
+            host: &Host,
+            list: &ID3D12GraphicsCommandList,
+            back: &ID3D12Resource,
+            format: DXGI_FORMAT,
+            (width, height): (u32, u32),
+            picture: &ID3D12Resource,
+            pitch: u32,
+            at: (u32, u32),
+            size: (u32, u32),
+        ) -> bool {
+            if !takes(format) || at.0 >= width || at.1 >= height {
+                return false;
+            }
+            let Some(pass) = pass(host) else { return false };
+            let Some(pipeline) = pipeline(host, pass, format) else { return false };
+            let rtv = host.rtv(0, Some(back), None);
+            let linear = u32::from(format == DXGI_FORMAT_R16G16B16A16_FLOAT);
+            let pq = u32::from(format == DXGI_FORMAT_R10G10B10A2_UNORM && crate::hdr::hdr_active());
+            let words = [at.0, at.1, pitch, linear, size.0.max(1), size.1.max(1), pq, crate::hdr::paper_white().to_bits()];
+            let rect = RECT {
+                left: at.0 as i32,
+                top: at.1 as i32,
+                right: (at.0 + size.0).min(width) as i32,
+                bottom: (at.1 + size.1).min(height) as i32,
+            };
+            unsafe {
+                list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+                list.SetGraphicsRootSignature(&pass.root);
+                list.SetPipelineState(&pipeline);
+                list.SetGraphicsRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+                list.SetGraphicsRootShaderResourceView(1, picture.GetGPUVirtualAddress());
+                list.OMSetRenderTargets(1, Some(&rtv), false, None);
+                list.RSSetViewports(&[D3D12_VIEWPORT {
+                    TopLeftX: 0.0,
+                    TopLeftY: 0.0,
+                    Width: width as f32,
+                    Height: height as f32,
+                    MinDepth: 0.0,
+                    MaxDepth: 1.0,
+                }]);
+                list.RSSetScissorRects(&[rect]);
+                list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
+                list.DrawInstanced(3, 1, 0, 0);
+                list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            }
+            true
+        }
     }
 
     /// [`record`] for the panel at `place`.

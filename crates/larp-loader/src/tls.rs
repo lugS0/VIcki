@@ -154,7 +154,7 @@ fn thunks(block: *mut u8, index: u32) -> Result<usize> {
 /// One writable page within `rel32` reach of `[base, base + size)`. Leaked:
 /// title code calls into it for the life of the process (these thunks, and
 /// the blocks of `crate::detour`).
-pub(crate) fn near(base: usize, size: usize) -> Result<*mut u8> {
+pub fn near(base: usize, size: usize) -> Result<*mut u8> {
     near_block(base, size, 4096)
 }
 

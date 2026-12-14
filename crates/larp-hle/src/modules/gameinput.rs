@@ -33,19 +33,17 @@ use crate::{HleExport, HleModule};
 
 mod feedback;
 mod haptics;
-pub(crate) mod menumouse;
-pub mod mnk;
+pub mod mouse;
 pub mod playstation;
 mod ps5_trigger;
 mod taps;
 mod touchpad;
 pub(crate) use feedback::set_feedback_strength;
 use feedback::{Feedback, Motors};
-pub(crate) use mnk::aim_settings;
 
 /// The F10 settings menu has the input.
 pub(crate) fn f10_open() -> bool {
-    mnk::MENU_OPEN.load(Ordering::Relaxed)
+    crate::settings::is_open()
 }
 mod script;
 mod sdl;
@@ -166,6 +164,80 @@ impl LastInput {
             _ => None,
         }
     }
+}
+
+/// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
+pub fn playstation_pad_present() -> bool {
+    #[cfg(windows)]
+    {
+        playstation::connected()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Whether PlayStation capacitive touchpad world-map navigation should keep
+/// the `mapmouse` camera hooks installed even under `LARP_CONTROLS=pad`.
+pub(crate) fn playstation_touchpad_map_enabled() -> bool {
+    playstation::touchpad_map_enabled()
+}
+
+/// Whether an XInput pad is in any of the four slots right now.
+pub fn xinput_pad_present() -> bool {
+    xinput_connected()
+}
+
+static HOST_POLL_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lock-free O(1) check whether any host controller (XInput, SDL, or native
+/// PlayStation HID) is currently connected.
+pub fn any_host_pad_connected() -> bool {
+    if HOST_POLL_STARTED.load(Ordering::Acquire) {
+        return host::any_connected() || sdl::any_connected() || playstation::connected_now();
+    }
+    static STARTUP_XINPUT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let xinput = *STARTUP_XINPUT.get_or_init(xinput_connected);
+    let ps = if playstation::hooks_installed() {
+        playstation::connected_now()
+    } else {
+        playstation_pad_present()
+    };
+    xinput || ps
+}
+
+struct PadActivity([AtomicU64; PADS]);
+
+impl PadActivity {
+    const fn new() -> Self { Self([const { AtomicU64::new(0) }; PADS]) }
+
+    fn observe(&self, slot: usize, pad: &PadState, now: u64) {
+        if pad.pressed() {
+            self.0[slot].store(now.saturating_add(300_000), Ordering::Relaxed);
+        }
+    }
+
+    fn gone(&self, slot: usize) { self.0[slot].store(0, Ordering::Relaxed); }
+
+    fn maps_keys(&self, mode: mouse::ControlsMode, ever_used: bool, now: u64) -> bool {
+        match mode {
+            mouse::ControlsMode::Auto => !self.0.iter().any(|until| now < until.load(Ordering::Relaxed)),
+            mouse::ControlsMode::Mnk => true,
+            mouse::ControlsMode::Pad => !ever_used,
+        }
+    }
+}
+
+static ACTIVITY: PadActivity = PadActivity::new();
+
+fn maps_keys() -> bool {
+    ACTIVITY.maps_keys(mouse::controls_mode(), HOST_PAD_USED.load(Ordering::Relaxed), now())
+}
+
+pub(crate) fn host_pad_recent() -> bool {
+    let now = now();
+    ACTIVITY.0.iter().any(|until| now < until.load(Ordering::Relaxed))
 }
 
 /// Returns `true` if any XInput controller (Xbox / XInput-compatible pad) is
@@ -541,10 +613,15 @@ fn menu_back_sources_remain_distinct() {
     assert_eq!(menu_back_buttons(&pads, None), menu::PAD_BACK << 2);
 }
 
+fn closing_key(vk: u8, closing: u32) -> bool {
+    (vk == 0x79 && closing & crate::settings::TOGGLE != 0)
+        || (vk == 0x1b && closing & crate::settings::BACK != 0)
+}
+
 // B is joined across devices. Leave it down if any visible source is a
 // fresh press, including a script sharing slot zero with a physical pad.
 fn filter_menu_input(pad: &mut PadState, keys: &mut Vec<KeyState>, back: u32, closing: u32) {
-    keys.retain(|key| key.virtual_key != 0x76 && !mnk::closing_key(key.virtual_key, closing));
+    keys.retain(|key| key.virtual_key != 0x76 && !closing_key(key.virtual_key, closing));
     if back != 0 && back & !closing == 0 {
         pad.buttons &= !B;
     }
@@ -557,9 +634,6 @@ fn menu_input(mut pad: PadState, mut keys: Vec<KeyState>, back: crate::settings:
     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
     let (taken, closing) = crate::settings::input_with_pad_ids(held, anything, &raw_vks, back.ids);
     filter_menu_input(&mut pad, &mut keys, back.held, closing);
-    mnk::CLOSING_INPUTS.store(closing, Ordering::Release);
-    mnk::MENU_OPEN.store(taken, Ordering::Release);
-    mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
     let holding = larp_gpu::pipeline::holding_input();
     larp_gpu::framewarp::set_menu_locked(taken || holding);
     if taken {
@@ -1569,6 +1643,7 @@ struct State {
     pending: Vec<Event>,
     /// Device callbacks running now: token and thread.
     running: Vec<(u64, ThreadId)>,
+    mapped: bool,
 }
 
 pub struct Hub {
@@ -1622,6 +1697,7 @@ impl Hub {
                 callbacks: Vec::new(),
                 pending: Vec::new(),
                 running: Vec::new(),
+                mapped: false,
             }),
             returned: Condvar::new(),
         }));
@@ -1692,7 +1768,9 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
+        HOST_POLL_STARTED.store(true, Ordering::Release);
         stats::poll_begins();
+        mouse::maybe_recapture_after_map();
         let mode = playstation::mode();
         let (mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
             let asked = Instant::now();
@@ -1726,10 +1804,19 @@ impl Hub {
         pads[0] = scripted;
         let hid = reports.first().copied();
         let hid_ps_pad = hid.map(|(_, pad)| pad);
+        let poll_now = now();
+        for (slot, pad) in pads.iter().enumerate() {
+            match pad {
+                Some(p) => ACTIVITY.observe(slot, p, poll_now),
+                None => ACTIVITY.gone(slot),
+            }
+        }
+        if hid_ps_pad.is_some_and(|p| p.pressed()) {
+            ACTIVITY.observe(0, &hid_ps_pad.unwrap(), poll_now);
+        }
         let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
         if let Some(input) = activity {
             note_input(input);
-            menumouse::on_pad_activity();
             if !HOST_PAD_USED.load(Ordering::Relaxed) {
                 HOST_PAD_USED.store(true, Ordering::Relaxed);
                 tracing::debug!(?input, "input: a pad is in use, keyboard fallback disabled");
@@ -1795,16 +1882,20 @@ impl State {
         // track releases, but a menu click must not start the world while
         // the layer compiles pipelines, even on the last poll of the hold.
         let holding = larp_gpu::pipeline::holding_input();
+        let menu_open = crate::settings::is_open();
         let (pad, keys) = if holding { (PadState::default(), Vec::new()) } else { (pad, keys) };
-        // The keyboard's and mouse's presses on the pad: from bindings.ini
-        // when it is on (`mnk`), with a host pad or without; else the fixed
-        // table's keys until a host pad has pressed something (with a pad
-        // in the user's hands the keyboard is a keyboard).
-        let (typed, retain_taps) = match mnk::sample(&keys, &mut self.taps) {
-            _ if holding => (PadState::default(), false),
-            Some(sample) => (sample.pad, sample.retain_taps),
-            None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
-            None => (fallback(&keys), false),
+        let mapped = !holding && !menu_open && maps_keys();
+        if std::mem::replace(&mut self.mapped, mapped) != mapped {
+            mouse::discard_motion();
+        }
+        let (typed, retain_taps) = if holding || menu_open {
+            (PadState::default(), false)
+        } else if mouse::mnk_enabled() {
+            (mouse::mnk_pad(&keys), mapped && mouse::mouse_captured())
+        } else if mapped && !HOST_PAD_USED.load(Ordering::Relaxed) {
+            (fallback(&keys), false)
+        } else {
+            (PadState::default(), false)
         };
         if !pad.pressed() && (!keys.is_empty() || typed.pressed()) {
             note_input(LastInput::KeyboardMouse);
@@ -1884,7 +1975,7 @@ type Out = *mut *const c_void;
 /// The DLL's only export (ordinal 1): the input object, static and shared.
 pub extern "system" fn GameInputCreate(out: *mut This) -> HRESULT {
     tracing::debug!("GameInputCreate: called");
-    larp_gpu::on_window_input(mnk::window_message);
+    larp_gpu::on_presenter_message(Some(mouse::handle_window_message));
     if out.is_null() {
         return E_INVALIDARG;
     }
@@ -2533,6 +2624,10 @@ mod host {
             stats::get_state(asked.elapsed(), false);
             connected.store(found, Ordering::Relaxed);
         }
+    }
+
+    pub(super) fn any_connected() -> bool {
+        CONNECTED.iter().any(|c| c.load(Ordering::Relaxed))
     }
 
     const BUTTONS: [(u16, u32); 14] = [

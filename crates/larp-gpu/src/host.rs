@@ -1081,7 +1081,7 @@ pub(crate) fn retire<T: 'static>(object: T) {
         }
     }
     RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
-    if crate::renderopt::release_held()
+    if crate::renderopt::reaper_enabled()
         && std::any::TypeId::of::<T>() == std::any::TypeId::of::<ID3D12Resource>()
     {
         drop_retired([Retired(Box::new(object))]);
@@ -1115,7 +1115,7 @@ fn drop_retired(objects: impl IntoIterator<Item = Retired>) {
         return;
     }
     invalidate_target_views();
-    if crate::renderopt::release_held() {
+    if crate::renderopt::reaper_enabled() {
         crate::renderopt::reap(objects.filter_map(|object| object.0.downcast::<ID3D12Resource>().ok().map(|r| *r)));
     } else {
         objects.for_each(drop);
@@ -1257,6 +1257,12 @@ pub(crate) fn log_removal_context() {
 /// detiling), then waiting for the GPU.
 static SUBMISSION_US: [std::sync::atomic::AtomicU64; 2] =
     [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+static LAST_GPU_WAIT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000);
+
+#[inline]
+pub(crate) fn last_gpu_wait_us() -> u64 {
+    LAST_GPU_WAIT_US.load(Ordering::Relaxed)
+}
 
 /// After submissions: shader-written ranges compared and copied back into
 /// title memory (microseconds, bytes that differed), since the last
@@ -15746,6 +15752,7 @@ impl Meter {
         let [cpu, gpu] = [0, 1].map(|i| {
             SUBMISSION_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames
         });
+        LAST_GPU_WAIT_US.store((gpu * 1000.0).max(0.0) as u64, Ordering::Relaxed);
         let prep = PREPARING.each_ref().map(|v| v.swap(0, Ordering::Relaxed));
         let back = COPY_BACK.each_ref().map(|v| v.swap(0, Ordering::Relaxed));
         if thresh != 0 {

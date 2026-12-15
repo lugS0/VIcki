@@ -1,8 +1,9 @@
-//! Opt-in `LARP_SUBMIT_AHEAD=1`: offloads the title's queue submissions and
-//! subsequent queue `Signal`/`Wait` calls onto a dedicated layer thread
-//! (`larp-submit-ahead`), preserving strict call order while letting the
-//! title's `ExecuteCommandLists` return as soon as host-side command lists are
-//! detached.
+//! `LARP_SUBMIT_AHEAD` (default on in runtime builds; set `0` / `off` / `false` / `no`
+//! to disable): offloads the title's queue submissions and subsequent queue `Signal`/`Wait`
+//! calls onto a dedicated layer thread (`larp-submit-ahead`), preserving strict call order
+//! while letting the title's `ExecuteCommandLists` return as soon as host-side command lists
+//! are detached. Remained opt-in under `#[cfg(test)]` so queue unit tests keep exercising
+//! synchronous `submit_cut`.
 //!
 //! Ported from LarpCity PR #5706 (`LARP_SUBMIT_AHEAD`, GPL-3.0-or-later) and
 //! adapted to VODKA's queue (`VecDeque<Held>`, `WAITING_LEN` mirror,
@@ -49,24 +50,97 @@ use std::time::Instant;
 /// Maximum queued calls before the title thread waits for room (counted).
 const MOST_QUEUED: usize = 64;
 
-/// Whether an opt-in switch value enables the feature (`1`, `on`, `true`).
-fn opted_value(v: &str) -> bool {
-    let v = v.trim();
-    v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
+const DEFAULT_ON: bool = !cfg!(test);
+
+fn should_enable(raw: Option<&str>, default_on: bool) -> bool {
+    let Some(v) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return default_on;
+    };
+    if v == "0"
+        || v.eq_ignore_ascii_case("off")
+        || v.eq_ignore_ascii_case("false")
+        || v.eq_ignore_ascii_case("no")
+    {
+        return false;
+    }
+    if v == "1"
+        || v.eq_ignore_ascii_case("on")
+        || v.eq_ignore_ascii_case("true")
+        || v.eq_ignore_ascii_case("yes")
+    {
+        return true;
+    }
+    default_on
 }
 
-/// Whether `LARP_SUBMIT_AHEAD=1` is active (opt-in, default off).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubmitAheadCores {
+    All,
+    Fast,
+    SpareFast,
+}
+
+impl SubmitAheadCores {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Fast => "fast",
+            Self::SpareFast => "spare_fast",
+        }
+    }
+}
+
+fn resolve_cores(env_val: Option<&str>, spare_fast: usize) -> SubmitAheadCores {
+    let default = if spare_fast >= 8 {
+        SubmitAheadCores::SpareFast
+    } else {
+        SubmitAheadCores::Fast
+    };
+    match env_val
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "0" | "off" | "false" | "all" => SubmitAheadCores::All,
+        "1" | "on" | "true" | "fast" => SubmitAheadCores::Fast,
+        "spare" | "spare_fast" | "ccd1" => {
+            if spare_fast > 0 {
+                SubmitAheadCores::SpareFast
+            } else {
+                SubmitAheadCores::Fast
+            }
+        }
+        _ => default,
+    }
+}
+
+fn cores() -> SubmitAheadCores {
+    static CORES: OnceLock<SubmitAheadCores> = OnceLock::new();
+    *CORES.get_or_init(|| {
+        resolve_cores(
+            std::env::var("LARP_SUBMIT_AHEAD_CORES").ok().as_deref(),
+            crate::host::spare_fast_threads(),
+        )
+    })
+}
+
+/// Whether `LARP_SUBMIT_AHEAD` is active (default on in runtime builds, opt-in under tests).
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        if !std::env::var("LARP_SUBMIT_AHEAD").is_ok_and(|v| opted_value(&v)) {
+        let raw = std::env::var("LARP_SUBMIT_AHEAD").ok();
+        if !should_enable(raw.as_deref(), DEFAULT_ON) {
             return false;
         }
         if !crate::host::late() {
-            tracing::warn!("submit ahead (LARP_SUBMIT_AHEAD): requires late submission, and LARP_GPU_TIMING is set; off");
+            if should_enable(raw.as_deref(), false) {
+                tracing::warn!("submit ahead (LARP_SUBMIT_AHEAD): requires late submission, and LARP_GPU_TIMING is set; off");
+            }
             return false;
         }
         tracing::info!(
+            cores = cores().as_str(),
             "submit ahead (LARP_SUBMIT_AHEAD=1): title queue calls run in order on larp-submit-ahead; \
              ExecuteCommandLists returns once host lists are detached"
         );
@@ -231,7 +305,12 @@ fn run(work: Work) {
 /// Worker loop for `larp-submit-ahead`: executes queued calls in strict FIFO order.
 fn worker() {
     WORKER.set(true);
-    crate::host::frame_thread();
+    match cores() {
+        SubmitAheadCores::SpareFast => crate::host::spare_fast_thread(),
+        SubmitAheadCores::Fast => crate::host::frame_thread(),
+        SubmitAheadCores::All => {}
+    }
+    crate::host::disable_thread_power_throttling();
     // Match the title's submit thread priority so queued submissions are not delayed behind bulk workers.
     // SAFETY: GetCurrentThread returns a valid pseudo-handle for this thread.
     unsafe {
@@ -312,21 +391,35 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drain, Work, opted_value, push, wait_all};
+    use super::{Drain, SubmitAheadCores, Work, push, resolve_cores, should_enable, wait_all};
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn opt_in_parsing_accepts_expected_values() {
-        assert!(opted_value("1"));
-        assert!(opted_value(" 1 "));
-        assert!(opted_value("on"));
-        assert!(opted_value("ON"));
-        assert!(opted_value("true"));
-        assert!(!opted_value("0"));
-        assert!(!opted_value("off"));
-        assert!(!opted_value("false"));
-        assert!(!opted_value(""));
-        assert!(!opted_value("2"));
+    fn enable_parsing_respects_default_and_explicit_overrides() {
+        for v in ["1", " 1 ", "on", "ON", "true", "yes"] {
+            assert!(should_enable(Some(v), false), "{v:?} should enable");
+            assert!(should_enable(Some(v), true), "{v:?} should stay enabled");
+        }
+        for v in ["0", " 0 ", "off", "OFF", "false", "no"] {
+            assert!(!should_enable(Some(v), false), "{v:?} should stay disabled");
+            assert!(!should_enable(Some(v), true), "{v:?} should disable");
+        }
+        assert!(!should_enable(None, false));
+        assert!(should_enable(None, true));
+        assert!(should_enable(Some(""), true));
+        assert!(should_enable(Some("2"), true));
+        assert!(!should_enable(Some("2"), false));
+    }
+
+    #[test]
+    fn submit_ahead_cores_defaults_to_spare_fast_ccd_when_available() {
+        assert_eq!(resolve_cores(None, 0), SubmitAheadCores::Fast);
+        assert_eq!(resolve_cores(None, 4), SubmitAheadCores::Fast);
+        assert_eq!(resolve_cores(None, 16), SubmitAheadCores::SpareFast);
+        assert_eq!(resolve_cores(Some("all"), 16), SubmitAheadCores::All);
+        assert_eq!(resolve_cores(Some("fast"), 16), SubmitAheadCores::Fast);
+        assert_eq!(resolve_cores(Some("spare"), 16), SubmitAheadCores::SpareFast);
+        assert_eq!(resolve_cores(Some("spare"), 0), SubmitAheadCores::Fast);
     }
 
     /// Calls run in strict FIFO order even past a full line, and `wait_all` waits for completion.

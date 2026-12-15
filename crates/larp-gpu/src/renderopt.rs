@@ -9,9 +9,28 @@ fn enabled(var: &str) -> bool {
     std::env::var(var).is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
 }
 
+fn default_on_value(raw: Option<&str>) -> bool {
+    let Some(v) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return true;
+    };
+    !(v == "0"
+        || v.eq_ignore_ascii_case("off")
+        || v.eq_ignore_ascii_case("false")
+        || v.eq_ignore_ascii_case("no"))
+}
+
 pub(crate) fn release_held() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| enabled("LARP_OPT_RELEASE_HELD"))
+    *ENABLED.get_or_init(|| {
+        let on = default_on_value(std::env::var("LARP_OPT_RELEASE_HELD").ok().as_deref());
+        tracing::info!(on, "perf: non-blocking speculative queue release (LARP_OPT_RELEASE_HELD)");
+        on
+    })
+}
+
+pub(crate) fn reaper_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| enabled("LARP_OPT_REAPER"))
 }
 
 // Streaming bursts can touch several thousand descriptors in one drain.
@@ -137,6 +156,17 @@ mod made_tests {
         drop(first);
         assert_eq!(made.lock(0).get(), 42);
         assert_eq!(made.lock(1).get(), 0);
+    }
+
+    #[test]
+    fn release_held_defaults_on_while_reaper_is_opt_in() {
+        assert!(super::default_on_value(None));
+        assert!(super::default_on_value(Some("1")));
+        assert!(!super::default_on_value(Some("0")));
+        assert!(!super::default_on_value(Some("off")));
+        assert!(!super::default_on_value(Some("false")));
+        assert!(!super::default_on_value(Some("no")));
+        assert!(!super::reaper_enabled());
     }
 }
 

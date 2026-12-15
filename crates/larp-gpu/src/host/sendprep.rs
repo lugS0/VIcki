@@ -24,20 +24,46 @@ const OFF: u8 = 0;
 const REPORT: u8 = 1;
 const LIVE: u8 = 2;
 
+const GPU_IDLE_THRESHOLD_US: u64 = 500;
+const CPU_BOUND_MIN_WEIGHT: u64 = 1024;
+
+/// `LARP_SEND_AS_PREPARED_ADAPTIVE` (default on): when GPU wait per frame is
+/// under `GPU_IDLE_THRESHOLD_US`, raise `min_weight` and cap `parts` to 2
+/// unless explicitly overridden by env vars.
+fn adaptive() -> bool {
+    static ADAPTIVE: OnceLock<bool> = OnceLock::new();
+    *ADAPTIVE.get_or_init(|| {
+        !matches!(
+            std::env::var("LARP_SEND_AS_PREPARED_ADAPTIVE")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    })
+}
+
 /// A call below this weight (steps and 64 KiB units of bytes) is not split.
 /// Defaults to 512 on <=12T CPUs to avoid over-splitting into 6-8 submits/frame
 /// while CPU-bound, and 256 on larger CPUs (`LARP_SEND_AS_PREPARED_MIN_WEIGHT`).
-fn min_weight() -> u64 {
-    static MIN: OnceLock<u64> = OnceLock::new();
+fn min_weight_config() -> (u64, bool) {
+    static MIN: OnceLock<(u64, bool)> = OnceLock::new();
     *MIN.get_or_init(|| {
-        std::env::var("LARP_SEND_AS_PREPARED_MIN_WEIGHT")
+        if let Some(v) = std::env::var("LARP_SEND_AS_PREPARED_MIN_WEIGHT")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or_else(|| {
-                let logical = crate::host::effective_frame_threads();
-                if logical <= 12 { 512 } else { 256 }
-            })
+        {
+            (v, true)
+        } else {
+            let logical = crate::host::effective_frame_threads();
+            (if logical <= 12 { 512 } else { 256 }, false)
+        }
     })
+}
+
+fn min_weight() -> u64 {
+    min_weight_config().0
 }
 
 /// Boundaries looked at and found not closed, at most, in one call.
@@ -58,6 +84,7 @@ fn mode() -> u8 {
                 mode = name(m),
                 parts = parts(),
                 min_weight = min_weight(),
+                adaptive = adaptive(),
                 "send as prepared: {}",
                 if m == REPORT {
                     "groups planned and timed, behaviour unchanged"
@@ -81,20 +108,48 @@ fn name(m: u8) -> &'static str {
 /// `LARP_SEND_AS_PREPARED_PARTS`: the most groups a call is split into.
 /// Defaults to 2 on <=12T CPUs (cuts extra ExecuteCommandLists overhead while
 /// still overlapping GPU work) and 3 on >12T CPUs.
-fn parts() -> usize {
-    static PARTS: OnceLock<usize> = OnceLock::new();
+fn parts_config() -> (usize, bool) {
+    static PARTS: OnceLock<(usize, bool)> = OnceLock::new();
     *PARTS.get_or_init(|| {
         let default = if crate::host::effective_frame_threads() <= 12 {
             2usize
         } else {
             3usize
         };
-        std::env::var("LARP_SEND_AS_PREPARED_PARTS")
+        if let Some(v) = std::env::var("LARP_SEND_AS_PREPARED_PARTS")
             .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(default)
-            .clamp(2, 3)
+            .and_then(|v| v.trim().parse::<usize>().ok())
+        {
+            (v.clamp(2, 3), true)
+        } else {
+            (default, false)
+        }
     })
+}
+
+fn parts() -> usize {
+    parts_config().0
+}
+
+fn effective_split_budget(
+    base_min_weight: u64,
+    base_parts: usize,
+    adaptive_on: bool,
+    min_explicit: bool,
+    parts_explicit: bool,
+    gpu_wait_us: u64,
+) -> (u64, usize) {
+    if adaptive_on && gpu_wait_us < GPU_IDLE_THRESHOLD_US {
+        let weight = if min_explicit {
+            base_min_weight
+        } else {
+            base_min_weight.max(CPU_BOUND_MIN_WEIGHT)
+        };
+        let groups = if parts_explicit { base_parts } else { 2 };
+        (weight, groups)
+    } else {
+        (base_min_weight, base_parts)
+    }
 }
 
 // The counters, since the start.
@@ -350,10 +405,10 @@ fn quick_weight(lists: &[This], threshold: u64) -> u64 {
 /// Plans the cuts of `lists` (the call's lists that run at once).
 #[cfg(test)]
 fn plan(lists: &[This]) -> Plan {
-    plan_with(lists, min_weight())
+    plan_with(lists, min_weight(), parts())
 }
 
-fn plan_with(lists: &[This], threshold: u64) -> Plan {
+fn plan_with(lists: &[This], threshold: u64, max_parts: usize) -> Plan {
     let mut seen = super::FastSet::<This>::default();
     if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
         add(CUT_TWICE, 1);
@@ -375,7 +430,7 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
     }).collect();
     // Check at the last planning step under host.submitted, after releasing
     // line and every deferred lock. Never hold the registry across submit.
-    let cuts = cut_bounds_with(&sums, parts(), threshold, || {
+    let cuts = cut_bounds_with(&sums, max_parts, threshold, || {
         crate::copyback::buffers::will_copy(&textures)
     });
     Plan { cuts, hosts: counts, summaries: sums }
@@ -497,14 +552,23 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         add(SMALL, 1);
         return false;
     }
-    let threshold = min_weight();
+    let (base_min, min_explicit) = min_weight_config();
+    let (base_parts, parts_explicit) = parts_config();
+    let (threshold, max_parts) = effective_split_budget(
+        base_min,
+        base_parts,
+        adaptive(),
+        min_explicit,
+        parts_explicit,
+        super::last_gpu_wait_us(),
+    );
     if quick_weight(lists, threshold) < threshold {
         add(SMALL, 1);
         return false;
     }
     let planning = Instant::now();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
-    let plan = plan_with(lists, threshold);
+    let plan = plan_with(lists, threshold, max_parts);
     add(PLAN_US, planning.elapsed().as_micros() as u64);
     let bounds = match plan.cuts {
         Cuts::Fallback => return false,
@@ -837,6 +901,15 @@ mod tests {
         }
         let read = Summary { reads: vec![(1, 35, 45, K_REFRESH), (0, 40, 50, K_HOST)], ..Summary::default() };
         assert_eq!(rest_reason(&prefix, &[read]), None);
+    }
+
+    #[test]
+    fn adaptive_budget_raises_threshold_and_caps_parts_when_gpu_is_idle() {
+        assert_eq!(effective_split_budget(256, 3, true, false, false, 0), (1024, 2));
+        assert_eq!(effective_split_budget(256, 3, true, false, false, 1200), (256, 3));
+        assert_eq!(effective_split_budget(128, 3, true, true, false, 0), (128, 2));
+        assert_eq!(effective_split_budget(256, 3, true, false, true, 0), (1024, 3));
+        assert_eq!(effective_split_budget(256, 3, false, false, false, 0), (256, 3));
     }
 }
 

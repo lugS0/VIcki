@@ -2,7 +2,7 @@ import { requiredSetupFailure, syncRunnerControls } from './runner-settings'
 import { actionbar, requestPlayAfterFocus, updateActionbar, updateTopbarLiveChip } from './actionbar'
 import { applyGraphicsPreset } from './graphics-presets'
 import { setPlayWhenDone } from './preparation'
-import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose, updateMenu } from './updates'
+import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose } from './updates'
 import { icons, pathsReady } from './controls'
 import { flashCopied, renderNotice, setNotice, updateSyncPill } from './feedback'
 import { setLanguage, t } from './i18n'
@@ -659,6 +659,18 @@ async function syncWindowMaxState(): Promise<void> {
   }
 }
 
+function versionInfoCard(): string {
+  const version = state.boot.appVersion
+  const build = state.boot.buildLabel || 'Custom'
+  const detail = state.boot.buildDetail && state.boot.buildDetail !== 'dev'
+    ? `VODKA v${version} · ${build} (${state.boot.buildDetail})`
+    : `VODKA v${version} · ${build}`
+  return `<div class="rail-update-btn is-static" id="rail-version-info" title="${esc(detail)}" aria-label="${esc(detail)}">
+    <bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi>
+    <span class="rail-update-label"><bdi dir="ltr">${esc(build)}</bdi></span>
+  </div>`
+}
+
 function mountShell(): void {
   state.tab = normalizeTab(state.tab)
   app.innerHTML = `
@@ -692,7 +704,7 @@ function mountShell(): void {
             ).join('')}
           </nav>
           <div class="rail-footer">
-            ${updateMenu()}
+            ${versionInfoCard()}
           </div>
         </aside>
 

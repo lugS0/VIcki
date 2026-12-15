@@ -1,4 +1,4 @@
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, path::{Path, PathBuf}, process::Command};
 
 include!("../../crates/larp-gpu/src/retired_shaders.rs");
 
@@ -47,15 +47,37 @@ fn emit_shipped_shaders() {
     fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
 }
 
+fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).current_dir(dir).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!val.is_empty()).then_some(val)
+}
+
 fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
+    println!("cargo:rerun-if-changed=../../.git/HEAD");
     // Release identity checked by scripts/build-release.ps1 (see apps/larp/build.rs).
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
     let id = env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
     println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
+    println!("cargo:rerun-if-env-changed=VODKA_BUILD_NUMBER");
+    let build_num = env::var("VODKA_BUILD_NUMBER")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| git_output(&manifest_dir, &["rev-list", "--count", "HEAD"]))
+        .unwrap_or_else(|| "dev".into());
+    println!("cargo:rustc-env=VODKA_BUILD_NUMBER={build_num}");
     println!("cargo:rerun-if-env-changed=VODKA_SOURCE_COMMIT");
-    let commit = env::var("VODKA_SOURCE_COMMIT").unwrap_or_else(|_| "dev".into());
+    let commit = env::var("VODKA_SOURCE_COMMIT")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| git_output(&manifest_dir, &["rev-parse", "--short=7", "HEAD"]))
+        .unwrap_or_else(|| "dev".into());
     println!("cargo:rustc-env=VODKA_SOURCE_COMMIT={commit}");
     emit_shipped_shaders();
     tauri_build::build();

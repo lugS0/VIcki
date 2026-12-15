@@ -149,11 +149,13 @@ impl Entry<'_> {
                 // A changed reread can succeed with a shorter stream. Replay
                 // only on final failure, or the bad stream can taint the tail
                 // of a successful request. Recovery copies only verified bytes.
-                return recover(request, source, out).or_else(|why| {
+                let n = recover(request, source, out).or_else(|why| {
                     super::inflate(source, out).map_err(|hr| {
                         super::fail_with_read(request, hr, &format!("zlib ({why})"), Some(source.len()))
                     })
-                });
+                })?;
+                crate::exitgame::patch_inflated(&mut out[..n]);
+                return Ok(n);
             }
         };
         out[..bytes.len()].copy_from_slice(bytes);
@@ -189,6 +191,7 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
                 return Ok(Entry::Replay(compressed));
             };
             data.truncate(n);
+            crate::exitgame::patch_inflated(&mut data);
             Ok(Entry::Uncached(data))
         })());
     }
@@ -227,6 +230,7 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
             return Ok(Entry::Replay(compressed));
         };
         data.truncate(n);
+        crate::exitgame::patch_inflated(&mut data);
 
         let decoded = Arc::new(data);
         bucket
@@ -852,5 +856,59 @@ pub(super) mod tests {
         }
         assert_ne!(original, other);
         assert_ne!(original, key(2));
+    }
+
+    #[test]
+    fn exit_game_binding_is_patched_on_cached_and_uncached_zlib_reads() {
+        const EXIT_BINDING: &[u8] = b"\xfd\xff\x28\x00\x00\x00pause_menu.DataProvider.ExitGameVisible\x00\
+\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x0e\x00\x00\x00\x00\x00\x00\x00\
+\xfd\xff\x16\x00\x00\x00PREFAB_List_Item_Exit";
+
+        let mut payload = vec![b'x'; 4200];
+        payload[64..64 + EXIT_BINDING.len()].copy_from_slice(EXIT_BINDING);
+        let len = payload.len() as u16;
+        let nlen = !len;
+        let (mut s1, mut s2) = (1u32, 0u32);
+        for &b in &payload {
+            s1 = (s1 + u32::from(b)) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        let adler = (s2 << 16) | s1;
+
+        let mut compressed = Vec::with_capacity(7 + payload.len() + 4);
+        compressed.extend_from_slice(&[0x78, 0x01, 0x01]);
+        compressed.extend_from_slice(&len.to_le_bytes());
+        compressed.extend_from_slice(&nlen.to_le_bytes());
+        compressed.extend_from_slice(&payload);
+        compressed.extend_from_slice(&adler.to_be_bytes());
+
+        let req = Request {
+            options: ZLIB | MEMORY_SOURCE,
+            source: compressed.as_ptr().cast(),
+            offset: 0,
+            source_size: compressed.len() as u32,
+            destination_size: payload.len() as u32,
+            intermediate_size: 0,
+            destination: std::ptr::null_mut(),
+            _page_offset: 0,
+            tag: 0,
+            name: std::ptr::null(),
+        };
+
+        let Entry::Uncached(uncached) = serve_with_limit(&req, 0).unwrap().unwrap() else {
+            panic!("expected uncached entry when limit is 0");
+        };
+        assert!(uncached.windows(15).any(|w| w == b"SavingAvailable"));
+        assert!(!uncached.windows(15).any(|w| w == b"ExitGameVisible"));
+
+        let Entry::Decoded(first) = serve_with_limit(&req, MIB).unwrap().unwrap() else {
+            panic!("expected cached decoded entry");
+        };
+        let Entry::Decoded(hit) = serve_with_limit(&req, MIB).unwrap().unwrap() else {
+            panic!("expected cache hit");
+        };
+        assert!(Arc::ptr_eq(&first, &hit));
+        assert!(first.windows(15).any(|w| w == b"SavingAvailable"));
+        assert!(!first.windows(15).any(|w| w == b"ExitGameVisible"));
     }
 }

@@ -387,6 +387,13 @@ html[dir="rtl"] .nav-item {
   color: var(--fg);
 }
 
+.rail-update-btn.is-static,
+.rail-update-btn.is-static:hover {
+  background: var(--raise);
+  color: var(--fg-muted);
+  cursor: default;
+}
+
 .rail-update-btn.has-update {
   border: 0;
   background: var(--accent);

@@ -70,6 +70,8 @@ struct Bootstrap {
     platform: platform::Capabilities,
     first_run: bool,
     app_version: String,
+    build_label: String,
+    build_detail: String,
     system_language: Option<String>,
     config: Config,
     config_path: PathBuf,
@@ -92,6 +94,47 @@ fn load_bootstrap(state: &Launcher) -> Reply<Bootstrap> {
     load_when_available(state, || {})
 }
 
+/// Read VODKA's embedded `VODKA-BUILD-ID:...;` stamp from disk without executing it.
+fn inspect_vodka_binary(exe_path: &Path) -> (Option<String>, Option<String>) {
+    use std::io::Read;
+    const PREFIX: &[u8] = b"VODKA-BUILD-ID:";
+    const MAX_BYTES: u64 = 128 * 1024 * 1024;
+    let Ok(file) = std::fs::File::open(exe_path) else {
+        return (None, None);
+    };
+    let Ok(meta) = file.metadata() else {
+        return (None, None);
+    };
+    if !meta.is_file() || meta.len() > MAX_BYTES {
+        return (None, None);
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != meta.len() {
+        return (None, None);
+    }
+    for (offset, _) in bytes.iter().enumerate().filter(|(_, b)| **b == b'V') {
+        let Some(tail) = bytes[offset..].strip_prefix(PREFIX) else {
+            continue;
+        };
+        let Some(end) = tail.iter().take(65).position(|b| *b == b';') else {
+            continue;
+        };
+        let raw = &tail[..end];
+        if !raw.is_empty() && raw.iter().all(|b| b.is_ascii_graphic()) {
+            let stamp = String::from_utf8_lossy(raw).into_owned();
+            let detected_ver = stamp
+                .strip_prefix('v')
+                .and_then(|s| s.split_once('-'))
+                .map(|(v, _)| v)
+                .filter(|v| !v.is_empty() && v.contains('.') && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+                .map(str::to_owned);
+            let clean_stamp = (stamp != "dev").then_some(stamp);
+            return (detected_ver, clean_stamp);
+        }
+    }
+    (None, None)
+}
+
 fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootstrap> {
     // A reload during an update must not persist migrations. If the update
     // fails, resume bootstrap after rollback instead of leaving an unwired UI.
@@ -109,10 +152,32 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
         Ok(config) => (config, None),
         Err(error) => (Config::initial(&state.base), Some(format!("{error:#}"))),
     };
+    let vodka_candidate = if !config.paths.larp_exe.as_os_str().is_empty() {
+        config.paths.larp_exe.clone()
+    } else {
+        state.base.join("vodka.exe")
+    };
+    let (detected_ver, detected_stamp) = inspect_vodka_binary(&vodka_candidate);
+    let build_num = env!("VODKA_BUILD_NUMBER");
+    let build_label = if build_num != "dev" && !build_num.is_empty() {
+        format!("Build #{build_num}")
+    } else {
+        "Custom Build".to_owned()
+    };
+    let build_detail = detected_stamp.unwrap_or_else(|| {
+        let id = env!("VODKA_BUILD_ID");
+        if id != "dev" && !id.is_empty() {
+            id.to_owned()
+        } else {
+            env!("VODKA_SOURCE_COMMIT").to_owned()
+        }
+    });
     Ok(Bootstrap {
         platform: platform::capabilities(&state.base, &config),
         first_run: first_run && notice.is_none(),
-        app_version: updater::CURRENT_VERSION.to_owned(),
+        app_version: detected_ver.unwrap_or_else(|| updater::CURRENT_VERSION.to_owned()),
+        build_label,
+        build_detail,
         system_language: config::system_language(),
         config,
         config_path,

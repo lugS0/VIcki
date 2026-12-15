@@ -1345,5 +1345,7 @@ export default {
   "You're up to date": "Du bist auf dem neuesten Stand",
   "Your settings, saves and shader cache are kept.": "Deine Einstellungen, Spielstände und der Shader-Cache bleiben erhalten.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} FG (2×)",
-  "{0} · {1} video memory": "{0} · {1} Grafikspeicher"
+  "{0} · {1} video memory": "{0} · {1} Grafikspeicher",
+  "Fast Ray-Tracing Builds (Experimental)": "Schnelle Raytracing-Builds (Experimentell)",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Speichert Raytracing-Größenabfragen zwischen, bündelt CPU-Deskriptorlesevorgänge und nutzt schnelle BVH-Builds für dynamische Objekte."
 } satisfies Record<string, string>

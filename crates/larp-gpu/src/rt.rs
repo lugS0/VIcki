@@ -107,8 +107,83 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Interface, PCSTR, s};
 
 use crate::askwhy::{Ask, Who};
-use crate::host::{HostList, host, transition};
+use crate::host::{FastMap, HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
+
+const PREFER_FAST_TRACE: u32 =
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+const PREFER_FAST_BUILD: u32 =
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+
+fn rt_env_parse_bool(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Some(true),
+        "0" | "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn rt_fast_master() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = rt_env_parse_bool(std::env::var("LARP_RT_FAST_BUILD").ok().as_deref()).unwrap_or(false);
+        if on {
+            tracing::info!("opt-in fast ray-tracing builds enabled (LARP_RT_FAST_BUILD)");
+        }
+        on
+    })
+}
+
+#[inline]
+fn rt_fast_cpu() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = rt_env_parse_bool(std::env::var("LARP_RT_FAST_CPU").ok().as_deref())
+            .unwrap_or_else(rt_fast_master);
+        if on {
+            tracing::info!("opt-in RT CPU descriptor batching and prebuild cache enabled");
+        }
+        on
+    })
+}
+
+#[inline]
+fn fast_build_tlas() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = rt_env_parse_bool(std::env::var("LARP_RT_FAST_BUILD_TLAS").ok().as_deref())
+            .unwrap_or_else(rt_fast_master);
+        if on {
+            tracing::info!("opt-in PREFER_FAST_BUILD enabled for top-level RT structures");
+        }
+        on
+    })
+}
+
+#[inline]
+fn fast_build_dynamic_blas() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = rt_env_parse_bool(std::env::var("LARP_RT_FAST_BUILD_DYNAMIC_BLAS").ok().as_deref())
+            .unwrap_or_else(rt_fast_master);
+        if on {
+            tracing::info!("opt-in PREFER_FAST_BUILD enabled for dynamic bottom-level RT structures");
+        }
+        on
+    })
+}
+
+#[inline]
+fn effective_flags(top: bool, raw_flags: u32, fast_tlas: bool, fast_dynamic_blas: bool) -> u32 {
+    let flags = raw_flags & 0x3F;
+    let force_fast = (top && fast_tlas)
+        || (!top && fast_dynamic_blas && flags & (ALLOW_UPDATE | PERFORM_UPDATE) != 0);
+    if force_fast {
+        (flags & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD
+    } else {
+        flags
+    }
+}
 
 /// The pool's size, `LARP_RT_POSITIONS_MB` (MiB, 1 to 4095: a pool offset is a dword),
 /// default [`POOL_MB`]. The triangles alive are not known before a run counts them; the report
@@ -3085,16 +3160,51 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     }
     let Some(ready) = ready() else { return };
     C[C_CALL_BUILDS].fetch_add(1, Ordering::Relaxed);
-    // Every description's scratch address (+0x28): each build's range ends where the next of
-    // the call begins.
-    let scratches: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
+    let fast_cpu = rt_fast_cpu();
+    let (raw_descs, scratches): (Option<Vec<[u64; 10]>>, Vec<u64>) = if fast_cpu {
+        let mut raws = Vec::with_capacity(count as usize);
+        let mut sc = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let d = descs as u64 + i * 80;
+            let raw = read::<[u64; 10]>(d).unwrap_or_else(|| {
+                [
+                    read::<u64>(d).unwrap_or(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    read::<u64>(d + 0x28).unwrap_or(0),
+                    read::<u64>(d + 0x30).unwrap_or(0),
+                    read::<u64>(d + 0x38).unwrap_or(0),
+                    0,
+                    0,
+                ]
+            });
+            sc.push(raw[5]);
+            raws.push(raw);
+        }
+        (Some(raws), sc)
+    } else {
+        // Every description's scratch address (+0x28): each build's range ends where the next of
+        // the call begins.
+        let sc: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
+        (None, sc)
+    };
     let ordered_scratches = ordered_scratch_addresses(&scratches);
     let amd = larp_shader::emit::host_is_amd();
     let mut jobs = Vec::new();
     for i in 0..count {
         let d = descs as u64 + i * 80;
-        let Some(dest) = read::<u64>(d).filter(|&a| a != 0) else { continue };
-        let posts = post_asks(d);
+        let (dest, posts) = if let Some(ref raws) = raw_descs {
+            let raw = raws[i as usize];
+            if raw[0] == 0 {
+                continue;
+            }
+            (raw[0], post_asks_parts(raw[6] as u32, raw[7]))
+        } else {
+            let Some(dest) = read::<u64>(d).filter(|&a| a != 0) else { continue };
+            (dest, post_asks(d))
+        };
         if let Some(mut job) = job(dest, d + 8) {
             job.posts = posts;
             size_job(ready, &mut job);
@@ -3206,9 +3316,23 @@ fn scratch_range(sorted: &[u64], at: u64, left: u64) -> u64 {
 /// type said once).
 fn post_asks(d: u64) -> Vec<u64> {
     let (Some(n), Some(at)) = (read::<u32>(d + 0x30), read::<u64>(d + 0x38)) else { return Vec::new() };
+    post_asks_parts(n, at)
+}
+
+fn post_asks_parts(n: u32, at: u64) -> Vec<u64> {
+    if at == 0 || n == 0 {
+        return Vec::new();
+    }
     let mut asks = Vec::new();
+    let fast = rt_fast_cpu();
     for p in 0..u64::from(n.min(16)) {
-        let (Some(dest), Some(kind)) = (read::<u64>(at + p * 16), read::<u32>(at + p * 16 + 8)) else { continue };
+        let (dest, kind) = if fast {
+            let Some([dest, kind_and_pad]) = read::<[u64; 2]>(at + p * 16) else { continue };
+            (dest, kind_and_pad as u32)
+        } else {
+            let (Some(dest), Some(kind)) = (read::<u64>(at + p * 16), read::<u32>(at + p * 16 + 8)) else { continue };
+            (dest, kind)
+        };
         if dest == 0 {
             continue;
         }
@@ -3627,11 +3751,231 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
     Some(job)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct GeomShape {
+    flags: i32,
+    index_format: i32,
+    vertex_format: i32,
+    index_count: u32,
+    vertex_count: u32,
+    stride: u64,
+    presence: u8,
+}
+
+impl GeomShape {
+    #[inline]
+    fn from_desc(
+        desc: &D3D12_RAYTRACING_GEOMETRY_DESC,
+        force_transform: bool,
+        force_ib: bool,
+        force_vb: bool,
+    ) -> Self {
+        // SAFETY: triangle geometry descriptions (`describe` produces only `TRIANGLES`).
+        let t = unsafe { &desc.Anonymous.Triangles };
+        let presence = u8::from(force_transform || t.Transform3x4 != 0)
+            | (u8::from(force_ib || t.IndexBuffer != 0) << 1)
+            | (u8::from(force_vb || t.VertexBuffer.StartAddress != 0) << 2);
+        Self {
+            flags: desc.Flags.0,
+            index_format: t.IndexFormat.0,
+            vertex_format: t.VertexFormat.0,
+            index_count: t.IndexCount,
+            vertex_count: t.VertexCount,
+            stride: t.VertexBuffer.StrideInBytes,
+            presence,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum PrebuildKey {
+    Top { flags: u32, count: u32 },
+    Bottom1 { flags: u32, geom: GeomShape },
+    BottomN { flags: u32, geoms: Box<[GeomShape]> },
+}
+
+fn prebuild_key_for_job(job: &Job) -> PrebuildKey {
+    let flags = job.flags & !PERFORM_UPDATE;
+    if job.top {
+        return PrebuildKey::Top {
+            flags,
+            count: job.count,
+        };
+    }
+    if job.geometries.len() == 1 {
+        let geom = GeomShape::from_desc(
+            &job.geometries[0],
+            !job.transforms.is_empty(),
+            !job.decodes.is_empty(),
+            !job.positions.is_empty(),
+        );
+        return PrebuildKey::Bottom1 { flags, geom };
+    }
+    let mut geoms: Vec<GeomShape> = job
+        .geometries
+        .iter()
+        .map(|d| GeomShape::from_desc(d, false, false, false))
+        .collect();
+    for &(g, _, _) in &job.transforms {
+        geoms[g].presence |= 1;
+    }
+    for &(g, _, _, _, _) in &job.decodes {
+        geoms[g].presence |= 2;
+    }
+    for &(g, _, _, _) in &job.positions {
+        geoms[g].presence |= 4;
+    }
+    PrebuildKey::BottomN {
+        flags,
+        geoms: geoms.into_boxed_slice(),
+    }
+}
+
+fn prebuild_key_for_inputs(
+    top: bool,
+    flags: u32,
+    count: u32,
+    geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC],
+) -> PrebuildKey {
+    if top {
+        return PrebuildKey::Top { flags, count };
+    }
+    if geometries.len() == 1 {
+        return PrebuildKey::Bottom1 {
+            flags,
+            geom: GeomShape::from_desc(&geometries[0], false, false, false),
+        };
+    }
+    PrebuildKey::BottomN {
+        flags,
+        geoms: geometries
+            .iter()
+            .map(|d| GeomShape::from_desc(d, false, false, false))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    }
+}
+
+fn memoized_prebuild(
+    ready: &Ready,
+    key: PrebuildKey,
+    build_inputs: impl FnOnce() -> Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
+    top: bool,
+    flags: u32,
+    count: u32,
+) -> D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+    thread_local! {
+        static CACHE: std::cell::RefCell<(usize, FastMap<PrebuildKey, [u64; 3]>)> =
+            std::cell::RefCell::new((0, FastMap::default()));
+    }
+    let ready_id = ready as *const Ready as usize;
+    if let Some(hit) = CACHE.with_borrow_mut(|(id, map)| {
+        if *id != ready_id {
+            map.clear();
+            *id = ready_id;
+            return None;
+        }
+        map.get(&key).copied()
+    }) {
+        return D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO {
+            ResultDataMaxSizeInBytes: hit[0],
+            ScratchDataSizeInBytes: hit[1],
+            UpdateScratchDataSizeInBytes: hit[2],
+        };
+    }
+    let stand_in = ready.empty_gpu;
+    let geometries = build_inputs();
+    let instances = if top && count > 0 { stand_in } else { 0 };
+    let inputs = host_inputs(top, flags, count, &geometries, instances);
+    let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+    // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
+    unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+    CACHE.with_borrow_mut(|(id, map)| {
+        if *id != ready_id {
+            map.clear();
+            *id = ready_id;
+        }
+        if map.len() >= 8192 {
+            map.clear();
+        }
+        map.insert(
+            key,
+            [
+                info.ResultDataMaxSizeInBytes,
+                info.ScratchDataSizeInBytes,
+                info.UpdateScratchDataSizeInBytes,
+            ],
+        );
+    });
+    info
+}
+
+fn geom_signature_for_job(job: &Job) -> u64 {
+    if job.top || job.transforms.is_empty() {
+        return geom_signature(job.top, job.count, &job.geometries);
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    job.top.hash(&mut h);
+    job.count.hash(&mut h);
+    job.geometries.len().hash(&mut h);
+    for (idx, d) in job.geometries.iter().enumerate() {
+        d.Type.0.hash(&mut h);
+        d.Flags.0.hash(&mut h);
+        if d.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
+            // SAFETY: `d.Type` is `D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES`.
+            let t = unsafe { d.Anonymous.Triangles };
+            t.VertexFormat.0.hash(&mut h);
+            t.VertexCount.hash(&mut h);
+            t.IndexFormat.0.hash(&mut h);
+            t.IndexCount.hash(&mut h);
+            let has_transform =
+                t.Transform3x4 != 0 || job.transforms.iter().any(|&(g, _, _)| g == idx);
+            has_transform.hash(&mut h);
+        } else if d.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS {
+            // SAFETY: `d.Type` is `D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS`.
+            let a = unsafe { d.Anonymous.AABBs };
+            a.AABBCount.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// The host's sizes of `job` built in full (an update's scratch beside them), into
 /// [`Job::info`]: the prebuild of the inputs the build will take, with the addresses the
 /// build sets later (transforms, decoded indices and positions, the instances) present.
 fn size_job(ready: &Ready, job: &mut Job) {
     let stand_in = ready.empty_gpu;
+    if rt_fast_cpu() {
+        // Recording fills in GPU addresses but preserves the presence of each
+        // transform. Only presence, never the stand-in address, enters the hash.
+        job.geom_sig = geom_signature_for_job(job);
+        let key = prebuild_key_for_job(job);
+        let top = job.top;
+        let flags = job.flags & !PERFORM_UPDATE;
+        let count = job.count;
+        job.info = memoized_prebuild(
+            ready,
+            key,
+            || {
+                let mut geometries = job.geometries.clone();
+                for g in job.transforms.iter().map(|t| t.0) {
+                    geometries[g].Anonymous.Triangles.Transform3x4 = stand_in;
+                }
+                for g in job.decodes.iter().map(|d| d.0) {
+                    geometries[g].Anonymous.Triangles.IndexBuffer = stand_in;
+                }
+                for g in job.positions.iter().map(|p| p.0) {
+                    geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = stand_in;
+                }
+                geometries
+            },
+            top,
+            flags,
+            count,
+        );
+        return;
+    }
     let mut geometries = job.geometries.clone();
     for g in job.transforms.iter().map(|t| t.0) {
         geometries[g].Anonymous.Triangles.Transform3x4 = stand_in;
@@ -3701,16 +4045,40 @@ struct Header {
     descs: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct RawHeader {
+    kind: u32,
+    flags: u32,
+    count: u32,
+    layout: u32,
+    descs: u64,
+}
+
+const _: () = assert!(size_of::<RawHeader>() == 24);
+
 fn header(at: u64) -> Result<Header, Refusal> {
-    let (Some(kind), Some(flags), Some(count), Some(layout), Some(descs)) =
-        (read::<u32>(at), read::<u32>(at + 4), read::<u32>(at + 8), read::<u32>(at + 12), read::<u64>(at + 16))
-    else {
-        return Err(Refusal::Unreadable);
+    let (kind, flags, count, layout, descs) = if rt_fast_cpu() {
+        let raw = read::<RawHeader>(at).ok_or(Refusal::Unreadable)?;
+        (raw.kind, raw.flags, raw.count, raw.layout, raw.descs)
+    } else {
+        let (Some(kind), Some(flags), Some(count), Some(layout), Some(descs)) =
+            (read::<u32>(at), read::<u32>(at + 4), read::<u32>(at + 8), read::<u32>(at + 12), read::<u64>(at + 16))
+        else {
+            return Err(Refusal::Unreadable);
+        };
+        (kind, flags, count, layout, descs)
     };
     if count > 0 && layout != 0 {
         return Err(Refusal::Layout);
     }
-    Ok(Header { top: kind == 0, flags: flags & 0x3F, count, descs })
+    let top = kind == 0;
+    Ok(Header {
+        top,
+        flags: effective_flags(top, flags, fast_build_tlas(), fast_build_dynamic_blas()),
+        count,
+        descs,
+    })
 }
 
 /// A geometry description as the host builds it, from its 56 bytes alone ([`describe`]), and
@@ -3741,18 +4109,67 @@ struct Described {
 /// null and at nothing behind it: each address the build will have (a transform where the
 /// field is not 0, an index buffer where there is an index format, a vertex buffer where there
 /// are vertices) is `stand_in` here, the others 0.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct RawGeometry {
+    kind: u32,
+    flags: u32,
+    transform: u64,
+    index_format: u32,
+    vertex_format: u32,
+    indices: u32,
+    vertices: u32,
+    ib: u64,
+    vb: u64,
+    stride_word: u64,
+}
+
+const _: () = assert!(size_of::<RawGeometry>() == 56);
+
 fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
-    let r = |at: u64| read::<u32>(at).ok_or(Refusal::Unreadable);
-    let r64 = |at: u64| read::<u64>(at).ok_or(Refusal::Unreadable);
-    if r(g)? != 0 {
-        return Err(Refusal::Procedural);
-    }
-    let flags = r(g + 4)?;
-    let transform = r64(g + 8)?;
-    let (index_format, vertex_format) = (r(g + 16)?, r(g + 20)?);
-    let (indices, vertices) = (r(g + 24)?, r(g + 28)?);
-    let (ib, vb) = (r64(g + 32)?, r64(g + 40)?);
-    let stride_word = r64(g + 48)?;
+    let (flags, transform, index_format, vertex_format, indices, vertices, ib, vb, stride_word) =
+        if rt_fast_cpu() {
+            let raw = match read::<RawGeometry>(g) {
+                Some(raw) => raw,
+                None => {
+                    if read::<u32>(g).is_some_and(|k| k != 0) {
+                        return Err(Refusal::Procedural);
+                    }
+                    return Err(Refusal::Unreadable);
+                }
+            };
+            if raw.kind != 0 {
+                return Err(Refusal::Procedural);
+            }
+            (
+                raw.flags,
+                raw.transform,
+                raw.index_format,
+                raw.vertex_format,
+                raw.indices,
+                raw.vertices,
+                raw.ib,
+                raw.vb,
+                raw.stride_word,
+            )
+        } else {
+            let r = |at: u64| read::<u32>(at).ok_or(Refusal::Unreadable);
+            let r64 = |at: u64| read::<u64>(at).ok_or(Refusal::Unreadable);
+            if r(g)? != 0 {
+                return Err(Refusal::Procedural);
+            }
+            (
+                r(g + 4)?,
+                r64(g + 8)?,
+                r(g + 16)?,
+                r(g + 20)?,
+                r(g + 24)?,
+                r(g + 28)?,
+                r64(g + 32)?,
+                r64(g + 40)?,
+                r64(g + 48)?,
+            )
+        };
     // The console's stride is the low 15 bits; bit 15 swaps corners 0 and 2 of a packed
     // index buffer's triangles.
     let stride = stride_word & 0x7FFF;
@@ -4106,15 +4523,24 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
     let sized = header(inputs).and_then(|h| {
         let mut geometries = Vec::new();
         if !h.top {
+            if let Ok(n) = usize::try_from(h.count.min(MOST_GEOMETRIES)) {
+                geometries.reserve(n);
+            }
             for i in 0..u64::from(h.count.min(MOST_GEOMETRIES)) {
                 geometries.push(describe(h.descs + i * 56, stand_in)?.desc);
             }
         }
-        let instances = if h.top && h.count > 0 { stand_in } else { 0 };
-        let inputs = host_inputs(h.top, h.flags, h.count, &geometries, instances);
-        let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-        // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
-        unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+        let info = if rt_fast_cpu() {
+            let key = prebuild_key_for_inputs(h.top, h.flags, h.count, &geometries);
+            memoized_prebuild(ready, key, || geometries, h.top, h.flags, h.count)
+        } else {
+            let instances = if h.top && h.count > 0 { stand_in } else { 0 };
+            let inputs = host_inputs(h.top, h.flags, h.count, &geometries, instances);
+            let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+            // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
+            unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+            info
+        };
         Ok((h.top, h.top.then_some(h.count), info))
     });
     match sized {
@@ -7520,5 +7946,119 @@ mod triangles_shader_tests {
         let tlas_sig_11 = geom_signature(true, 11, &[]);
         assert!(update_compatible((true, true, 0x01, tlas_sig_10), true, 0x21, tlas_sig_10));
         assert!(!update_compatible((true, true, 0x01, tlas_sig_10), true, 0x21, tlas_sig_11));
+    }
+
+    #[test]
+    fn effective_flags_overrides_tlas_and_dynamic_blas_only_when_enabled() {
+        use super::{
+            ALLOW_COMPACTION, ALLOW_UPDATE, PERFORM_UPDATE, PREFER_FAST_BUILD, PREFER_FAST_TRACE,
+            effective_flags, rt_env_parse_bool,
+        };
+
+        assert_eq!(rt_env_parse_bool(Some("1")), Some(true));
+        assert_eq!(rt_env_parse_bool(Some(" on ")), Some(true));
+        assert_eq!(rt_env_parse_bool(Some("0")), Some(false));
+        assert_eq!(rt_env_parse_bool(Some("off")), Some(false));
+        assert_eq!(rt_env_parse_bool(None), None);
+
+        let dynamic_raw = ALLOW_UPDATE | ALLOW_COMPACTION | PREFER_FAST_TRACE | 0x80;
+        let static_raw = ALLOW_COMPACTION | PREFER_FAST_TRACE | 0x80;
+
+        assert_eq!(effective_flags(true, dynamic_raw, false, false), dynamic_raw & 0x3F);
+        assert_eq!(effective_flags(false, dynamic_raw, false, false), dynamic_raw & 0x3F);
+        assert_eq!(
+            effective_flags(true, dynamic_raw, true, false),
+            ((dynamic_raw & 0x3F) & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD
+        );
+        assert_eq!(effective_flags(false, dynamic_raw, true, false), dynamic_raw & 0x3F);
+        assert_eq!(
+            effective_flags(false, dynamic_raw, false, true),
+            ((dynamic_raw & 0x3F) & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD
+        );
+        let update_raw = PERFORM_UPDATE | PREFER_FAST_TRACE;
+        assert_eq!(
+            effective_flags(false, update_raw, false, true),
+            (update_raw & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD
+        );
+        assert_eq!(effective_flags(false, static_raw, false, true), static_raw & 0x3F);
+    }
+
+    #[test]
+    fn prebuild_key_ignores_addresses_and_tracks_presence_and_formats() {
+        let mut a = D3D12_RAYTRACING_GEOMETRY_DESC {
+            Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
+            Flags: D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE,
+            Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 {
+                Triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
+                    Transform3x4: 0x1000,
+                    IndexFormat: DXGI_FORMAT_R16_UINT,
+                    VertexFormat: DXGI_FORMAT_R32G32B32_FLOAT,
+                    IndexCount: 300,
+                    VertexCount: 100,
+                    IndexBuffer: 0x2000,
+                    VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
+                        StartAddress: 0x3000,
+                        StrideInBytes: 12,
+                    },
+                },
+            },
+        };
+        let k1 = super::GeomShape::from_desc(&a, false, false, false);
+        a.Anonymous.Triangles.Transform3x4 = 0x9000;
+        a.Anonymous.Triangles.IndexBuffer = 0xa000;
+        a.Anonymous.Triangles.VertexBuffer.StartAddress = 0xb000;
+        let k2 = super::GeomShape::from_desc(&a, false, false, false);
+        assert_eq!(k1, k2);
+        a.Anonymous.Triangles.Transform3x4 = 0;
+        let k3 = super::GeomShape::from_desc(&a, false, false, false);
+        assert_ne!(k1, k3);
+        let k4 = super::GeomShape::from_desc(&a, true, false, false);
+        assert_eq!(k1, k4);
+    }
+
+    #[test]
+    fn geom_signature_for_job_matches_patched_geometries() {
+        let geom0 = D3D12_RAYTRACING_GEOMETRY_DESC {
+            Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
+            Flags: D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE,
+            Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 {
+                Triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
+                    Transform3x4: 0,
+                    IndexFormat: DXGI_FORMAT_R16_UINT,
+                    VertexFormat: DXGI_FORMAT_R32G32B32_FLOAT,
+                    IndexCount: 300,
+                    VertexCount: 100,
+                    IndexBuffer: 0,
+                    VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE::default(),
+                },
+            },
+        };
+        let job = super::Job {
+            dest: 0x1000,
+            top: false,
+            flags: 0x05,
+            count: 1,
+            geometries: vec![geom0],
+            decodes: Vec::new(),
+            positions: Vec::new(),
+            transforms: vec![(0, 0x2000, [0u32; 12])],
+            instances: None,
+            array: None,
+            info: Default::default(),
+            geom_sig: 0,
+            placement: super::Placement::Slab,
+            scratch: None,
+            posts: Vec::new(),
+            #[cfg(feature = "diagnostics")]
+            described: Vec::new(),
+            #[cfg(feature = "diagnostics")]
+            sources: Vec::new(),
+        };
+        let mut patched = job.geometries.clone();
+        patched[0].Anonymous.Triangles.Transform3x4 = 0x9999;
+        assert_eq!(
+            super::geom_signature_for_job(&job),
+            geom_signature(job.top, job.count, &patched)
+        );
     }
 }

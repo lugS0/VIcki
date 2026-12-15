@@ -301,6 +301,129 @@ pub mod conv {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn fft_butterfly_block_avx2_fma(
+        are: &mut [f32],
+        aim: &mut [f32],
+        bre: &mut [f32],
+        bim: &mut [f32],
+        wr: &[f32],
+        wi: &[f32],
+    ) {
+        use std::arch::x86_64::{
+            _mm256_add_ps, _mm256_fmadd_ps, _mm256_fmsub_ps, _mm256_loadu_ps, _mm256_mul_ps,
+            _mm256_storeu_ps, _mm256_sub_ps,
+        };
+        let len = are
+            .len()
+            .min(aim.len())
+            .min(bre.len())
+            .min(bim.len())
+            .min(wr.len())
+            .min(wi.len());
+        let mut k = 0usize;
+        while k + 8 <= len {
+            // SAFETY: `k + 8 <= len` for all six slices; unaligned AVX2 loads/stores permit arbitrary alignment.
+            unsafe {
+                let ar = _mm256_loadu_ps(are.as_ptr().add(k));
+                let ai = _mm256_loadu_ps(aim.as_ptr().add(k));
+                let br = _mm256_loadu_ps(bre.as_ptr().add(k));
+                let bi = _mm256_loadu_ps(bim.as_ptr().add(k));
+                let cr = _mm256_loadu_ps(wr.as_ptr().add(k));
+                let ci = _mm256_loadu_ps(wi.as_ptr().add(k));
+                let tr = _mm256_fmsub_ps(br, cr, _mm256_mul_ps(bi, ci));
+                let ti = _mm256_fmadd_ps(br, ci, _mm256_mul_ps(bi, cr));
+                _mm256_storeu_ps(are.as_mut_ptr().add(k), _mm256_add_ps(ar, tr));
+                _mm256_storeu_ps(aim.as_mut_ptr().add(k), _mm256_add_ps(ai, ti));
+                _mm256_storeu_ps(bre.as_mut_ptr().add(k), _mm256_sub_ps(ar, tr));
+                _mm256_storeu_ps(bim.as_mut_ptr().add(k), _mm256_sub_ps(ai, ti));
+            }
+            k += 8;
+        }
+        if k < len {
+            fft_butterfly_block(
+                &mut are[k..len],
+                &mut aim[k..len],
+                &mut bre[k..len],
+                &mut bim[k..len],
+                &wr[k..len],
+                &wi[k..len],
+            );
+        }
+    }
+
+    fn accumulate_complex_mul_scalar(
+        acc_re: &mut [f32],
+        acc_im: &mut [f32],
+        xr: &[f32],
+        xi: &[f32],
+        ir: &[f32],
+        ii: &[f32],
+    ) {
+        let len = acc_re
+            .len()
+            .min(acc_im.len())
+            .min(xr.len())
+            .min(xi.len())
+            .min(ir.len())
+            .min(ii.len());
+        for b in 0..len {
+            let (xrv, xiv, irv, iiv) = (xr[b], xi[b], ir[b], ii[b]);
+            acc_re[b] += xrv * irv - xiv * iiv;
+            acc_im[b] += xrv * iiv + xiv * irv;
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn accumulate_complex_mul_avx2_fma(
+        acc_re: &mut [f32],
+        acc_im: &mut [f32],
+        xr: &[f32],
+        xi: &[f32],
+        ir: &[f32],
+        ii: &[f32],
+    ) {
+        use std::arch::x86_64::{_mm256_fmadd_ps, _mm256_fnmadd_ps, _mm256_loadu_ps, _mm256_storeu_ps};
+        let len = acc_re
+            .len()
+            .min(acc_im.len())
+            .min(xr.len())
+            .min(xi.len())
+            .min(ir.len())
+            .min(ii.len());
+        let mut b = 0usize;
+        while b + 8 <= len {
+            // SAFETY: `b + 8 <= len` for all six slices; unaligned AVX2 loads/stores permit arbitrary alignment.
+            unsafe {
+                let xrv = _mm256_loadu_ps(xr.as_ptr().add(b));
+                let xiv = _mm256_loadu_ps(xi.as_ptr().add(b));
+                let irv = _mm256_loadu_ps(ir.as_ptr().add(b));
+                let iiv = _mm256_loadu_ps(ii.as_ptr().add(b));
+                let mut are = _mm256_loadu_ps(acc_re.as_ptr().add(b));
+                let mut aim = _mm256_loadu_ps(acc_im.as_ptr().add(b));
+                are = _mm256_fmadd_ps(xrv, irv, are);
+                are = _mm256_fnmadd_ps(xiv, iiv, are);
+                aim = _mm256_fmadd_ps(xrv, iiv, aim);
+                aim = _mm256_fmadd_ps(xiv, irv, aim);
+                _mm256_storeu_ps(acc_re.as_mut_ptr().add(b), are);
+                _mm256_storeu_ps(acc_im.as_mut_ptr().add(b), aim);
+            }
+            b += 8;
+        }
+        if b < len {
+            accumulate_complex_mul_scalar(
+                &mut acc_re[b..len],
+                &mut acc_im[b..len],
+                &xr[b..len],
+                &xi[b..len],
+                &ir[b..len],
+                &ii[b..len],
+            );
+        }
+    }
+
     /// In-place radix-2 DIT FFT over split real/imaginary arrays (unnormalized for
     /// both forward and inverse) so butterfly stages auto-vectorize cleanly.
     fn fft(re: &mut [f32; N], im: &mut [f32; N], inverse: bool) {
@@ -341,11 +464,24 @@ pub mod conv {
             rc[3] = a1r - t1r;
             ic[3] = a1i - t1i;
         }
+        #[cfg(target_arch = "x86_64")]
+        let use_avx2_fma =
+            std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
         for stage in 2..FFT_LOG2 {
             let half = 1usize << stage;
             let step = half << 1;
             let wr = &tw_re[(half - 1)..(half - 1 + half)];
             let wi = &tw_im[(half - 1)..(half - 1 + half)];
+            #[cfg(target_arch = "x86_64")]
+            if use_avx2_fma && half >= 8 {
+                for (rc, ic) in re.chunks_exact_mut(step).zip(im.chunks_exact_mut(step)) {
+                    let (are, bre) = rc.split_at_mut(half);
+                    let (aim, bim) = ic.split_at_mut(half);
+                    // SAFETY: runtime AVX2 + FMA feature check succeeded above.
+                    unsafe { fft_butterfly_block_avx2_fma(are, aim, bre, bim, wr, wi) };
+                }
+                continue;
+            }
             for (rc, ic) in re.chunks_exact_mut(step).zip(im.chunks_exact_mut(step)) {
                 let (are, bre) = rc.split_at_mut(half);
                 let (aim, bim) = ic.split_at_mut(half);
@@ -422,6 +558,9 @@ pub mod conv {
             let acc_im = &mut self.fft_im[..BLOCK];
             acc_re.fill(0.0);
             acc_im.fill(0.0);
+            #[cfg(target_arch = "x86_64")]
+            let use_avx2_fma =
+                std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma");
             for (rr, ri, ir, ii) in [
                 (ring_re_first, ring_im_first, ir_re_first, ir_im_first),
                 (ring_re_second, ring_im_second, ir_re_second, ir_im_second),
@@ -433,11 +572,13 @@ pub mod conv {
                     .zip(ir.chunks_exact(BLOCK))
                     .zip(ii.chunks_exact(BLOCK))
                 {
-                    for b in 0..BLOCK {
-                        let (xr, xi, ir_v, ii_v) = (xr[b], xi[b], ir_p[b], ii_p[b]);
-                        acc_re[b] += xr * ir_v - xi * ii_v;
-                        acc_im[b] += xr * ii_v + xi * ir_v;
+                    #[cfg(target_arch = "x86_64")]
+                    if use_avx2_fma {
+                        // SAFETY: runtime AVX2 + FMA feature check succeeded above.
+                        unsafe { accumulate_complex_mul_avx2_fma(acc_re, acc_im, xr, xi, ir_p, ii_p) };
+                        continue;
                     }
+                    accumulate_complex_mul_scalar(acc_re, acc_im, xr, xi, ir_p, ii_p);
                 }
             }
 
@@ -494,6 +635,58 @@ pub mod conv {
                     (sample - expected * gain).abs() < 1e-5,
                     "block {i}, sample {j}"
                 );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn avx2_fma_dsp_kernels_match_scalar() {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+            let mut seed = 0x1234_5678_9abc_def0u64;
+            let mut next_f32 = || {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (((seed >> 33) as i32) as f32) / (i32::MAX as f32)
+            };
+
+            for len in [0usize, 1, 7, 8, 13, 16, 64, BLOCK] {
+                let mut ur_s: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let mut ui_s: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let mut vr_s: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let mut vi_s: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let wr: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let wi: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+
+                let (mut ur_v, mut ui_v, mut vr_v, mut vi_v) =
+                    (ur_s.clone(), ui_s.clone(), vr_s.clone(), vi_s.clone());
+                fft_butterfly_block(&mut ur_s, &mut ui_s, &mut vr_s, &mut vi_s, &wr, &wi);
+                // SAFETY: runtime AVX2 + FMA feature check succeeded above.
+                unsafe { fft_butterfly_block_avx2_fma(&mut ur_v, &mut ui_v, &mut vr_v, &mut vi_v, &wr, &wi) };
+                for i in 0..len {
+                    assert!((ur_s[i] - ur_v[i]).abs() < 1e-5, "ur len={len} i={i}");
+                    assert!((ui_s[i] - ui_v[i]).abs() < 1e-5, "ui len={len} i={i}");
+                    assert!((vr_s[i] - vr_v[i]).abs() < 1e-5, "vr len={len} i={i}");
+                    assert!((vi_s[i] - vi_v[i]).abs() < 1e-5, "vi len={len} i={i}");
+                }
+
+                let mut acc_re_s: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let mut acc_im_s: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let mut acc_re_v = acc_re_s.clone();
+                let mut acc_im_v = acc_im_s.clone();
+                let xr: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let xi: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let ir: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                let ii: Vec<f32> = (0..len).map(|_| next_f32()).collect();
+                accumulate_complex_mul_scalar(&mut acc_re_s, &mut acc_im_s, &xr, &xi, &ir, &ii);
+                // SAFETY: runtime AVX2 + FMA feature check succeeded above.
+                unsafe { accumulate_complex_mul_avx2_fma(&mut acc_re_v, &mut acc_im_v, &xr, &xi, &ir, &ii) };
+                for i in 0..len {
+                    assert!((acc_re_s[i] - acc_re_v[i]).abs() < 1e-5, "acc_re len={len} i={i}");
+                    assert!((acc_im_s[i] - acc_im_v[i]).abs() < 1e-5, "acc_im len={len} i={i}");
+                }
             }
         }
     }

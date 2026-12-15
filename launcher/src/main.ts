@@ -16,6 +16,14 @@ import {
   mouseButtonToToken,
   refreshBindings,
 } from './pages/keybinds'
+import {
+  handleNativeKeydown,
+  handleNativeKeymapChange,
+  handleNativeKeymapClick,
+  handleNativeKeymapInput,
+  handleNativeMousedown,
+  handleNativeWheel,
+} from './pages/native-keymap'
 import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pages/logs'
 import { changeMods, refreshMods, setMod } from './pages/mods'
 import {
@@ -122,6 +130,8 @@ function wireEvents(): void {
         if (state.changedOnly) drawSettingsTabContent()
         else syncSettingsCounts()
         await applyUiScale()
+        return
+      } else if (typeof handleNativeKeymapClick === 'function' && handleNativeKeymapClick(button)) {
         return
       } else if (handleBindingClick(button)) {
         return
@@ -234,6 +244,8 @@ function wireEvents(): void {
       refreshSettingsViewPreservingFocus()
     } else if (target.dataset.option) {
       handleLaunchInput(target, target.dataset.option as keyof LaunchOptions)
+    } else if (typeof handleNativeKeymapChange === 'function' && handleNativeKeymapChange(target)) {
+      return
     } else if (handleBindingChange(target)) {
       syncSettingsCounts()
       if (state.changedOnly && !target.closest('.is-modified')) drawSettingsTabContent()
@@ -278,6 +290,8 @@ function wireEvents(): void {
         saveTitleSetting(key, String(idx), undefined, 180)
         syncSliderInPlace(key)
       }
+    } else if (target instanceof HTMLInputElement && typeof handleNativeKeymapInput === 'function' && handleNativeKeymapInput(target)) {
+      return
     } else if (handleBindingRange(target)) {
       syncSettingsCounts()
       return
@@ -314,6 +328,7 @@ function wireEvents(): void {
     event => {
       state.capturedButton = null
       if (state.updateInstalling || (event.target instanceof Element && event.target.closest('dialog'))) return
+      if (typeof handleNativeKeydown === 'function' && handleNativeKeydown(event)) return
       if (state.capturingBind) {
         if (event.key !== 'Escape' && event.target instanceof Element && event.target.closest('#notice button')) return
         event.preventDefault()
@@ -366,6 +381,7 @@ function wireEvents(): void {
     'mousedown',
     event => {
       state.capturedButton = null
+      if (typeof handleNativeMousedown === 'function' && handleNativeMousedown(event)) return
       if (!state.capturingBind) return
       const target = event.target as HTMLElement | null
       if (target?.closest('[data-kb-cancel], [data-kb-bind-esc], #notice button')) return
@@ -396,6 +412,7 @@ function wireEvents(): void {
   document.addEventListener(
     'wheel',
     event => {
+      if (typeof handleNativeWheel === 'function' && handleNativeWheel(event)) return
       if (!state.capturingBind || event.deltaY === 0) return
       if (event.target instanceof Element && event.target.closest('#notice button')) return
       event.preventDefault()

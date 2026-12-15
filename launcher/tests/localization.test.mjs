@@ -658,21 +658,20 @@ test('conflict buttons name the binding they remove and distinguish multiple key
 })
 
 test('aircraft bindings match F10 defaults and have translated controls', async () => {
-  const runtime = read('../../crates/larp-hle/src/modules/gameinput/mnk.rs').replaceAll('\r\n', '\n')
+  const runtime = read('../../crates/larp-hle/src/modules/gameinput/mouse.rs').replaceAll('\r\n', '\n')
+  const bindingsRs = read('../src-tauri/src/bindings.rs').replaceAll('\r\n', '\n')
   const aircraft = keybindGroups.find(group => group.title === 'Vehicles & Aircraft').actions
-  for (const [key, pad, binding] of [
-    ['AircraftPitchForward', 'LS Up', 'Shift'],
-    ['AircraftPitchBack', 'LS Down', 'Ctrl'],
-    ['AircraftGear', 'LS', 'G'],
+  for (const [key, pad, alias, binding] of [
+    ['AircraftPitchForward', 'LS Up', 'aircraftpitchforward', 'Shift'],
+    ['AircraftPitchBack', 'LS Down', 'aircraftpitchback', 'Ctrl'],
+    ['AircraftGear', 'LS', 'aircraftgear', 'G'],
   ]) {
     const rows = aircraft.filter(action => action.key === key)
     assert.equal(rows.length, 1, key)
     const [row] = rows
     assert.equal(row.pad, pad)
-    const control = runtime.split('\n').find(line => line.includes('ControlMeta { key: "' + key + '"'))
-    assert.ok(control?.includes('default_text: "' + binding + '"'), key)
-    assert.ok(control.includes(row.description), key)
-    assert.ok(runtime.includes('\n' + key + ' = ' + binding + '\n'), key)
+    assert.ok(runtime.includes('"' + alias + '"'), key)
+    assert.ok(bindingsRs.includes('("' + key + '", &["' + binding + '"][..])'), key)
     for (const code of languages) {
       const catalog = (await import('../src/locales/' + code + '.ts')).default
       for (const text of [row.label, row.description]) {

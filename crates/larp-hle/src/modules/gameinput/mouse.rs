@@ -492,28 +492,28 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     },
     ControlMeta {
         key: "flight_yaw_left",
-        aliases: &["flightyawleft"],
+        aliases: &["flightyawleft", "aircraftyawleft"],
         label: "Aircraft: yaw left (X)",
         about: "Pilot seat only: yaw / rudder left (sends X, the game's aircraft scheme). Unbound by default (Classic PC profile: A, Num7).",
         default_text: "none",
     },
     ControlMeta {
         key: "flight_yaw_right",
-        aliases: &["flightyawright"],
+        aliases: &["flightyawright", "aircraftyawright"],
         label: "Aircraft: yaw right (B)",
         about: "Pilot seat only: yaw / rudder right (sends B, the game's aircraft scheme). Unbound by default (Classic PC profile: D, Num9).",
         default_text: "none",
     },
     ControlMeta {
         key: "flight_pitch_down",
-        aliases: &["flightpitchdown"],
+        aliases: &["flightpitchdown", "aircraftpitchforward"],
         label: "Aircraft: pitch forward (nose down)",
         about: "Pilot seat only: left stick forward. Unbound by default (Classic PC profile: Num8, I).",
         default_text: "none",
     },
     ControlMeta {
         key: "flight_pitch_up",
-        aliases: &["flightpitchup"],
+        aliases: &["flightpitchup", "aircraftpitchback"],
         label: "Aircraft: pitch back (nose up)",
         about: "Pilot seat only: left stick back (lift off / climb). Unbound by default (Classic PC profile: Num5, K).",
         default_text: "none",
@@ -541,7 +541,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     },
     ControlMeta {
         key: "flight_gear",
-        aliases: &["flightgear"],
+        aliases: &["flightgear", "aircraftgear"],
         label: "Aircraft: landing gear (L3)",
         about: "Pilot seat only: landing gear (sends Left Stick click). Unbound by default (Classic PC profile: G).",
         default_text: "none",
@@ -1255,21 +1255,35 @@ fn store() -> &'static Mutex<LiveStore> {
         }
 
         if let Some(v) = custom
-            .get("sensitivity")
-            .or_else(|| custom.get("mouse_sensitivity"))
+            .get("mouse_sensitivity")
             .and_then(|s| s.parse::<f32>().ok())
         {
             if v.is_finite() && v >= 0.01 {
                 sens = v;
             }
+        } else if let Some(v) = custom
+            .get("sensitivity")
+            .and_then(|s| s.parse::<f32>().ok())
+        {
+            if v.is_finite() && v >= 0.01 {
+                // VODKA Launcher writes `Sensitivity = 0.135` (stick deflection scale).
+                // Map 0.135 -> 1.00x multiplier when Launcher keys are present.
+                if custom.contains_key("aimsensitivity") || custom.contains_key("nativeaim") {
+                    sens = (v / 0.135).clamp(MIN_SENS, MAX_SENS);
+                } else {
+                    sens = v;
+                }
+            }
         }
-        if let Some(v) = custom.get("invert_y") {
+        if let Some(v) = custom.get("invert_y").or_else(|| custom.get("inverty")) {
             invert_y = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on");
         }
-        if let Some(v) = custom.get("wheel_invert") {
+        if let Some(v) = custom.get("wheel_invert").or_else(|| custom.get("wheelinvert")) {
             wheel_inv = v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on");
         }
-        if let Some(v) = custom.get("vehicle_auto_center")
+        if let Some(v) = custom
+            .get("vehicle_auto_center")
+            .or_else(|| custom.get("vehicleautocenter"))
             && let Some(mode) = AutoCenterMode::parse(v)
         {
             auto_center = mode;
@@ -1281,7 +1295,10 @@ fn store() -> &'static Mutex<LiveStore> {
         }
         let profile = load_profile(&mut raw_text, &mut custom);
         let on_off = |v: &str| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on");
-        let keyboard_driving = if let Some(v) = custom.get("keyboard_driving") {
+        let keyboard_driving = if let Some(v) = custom
+            .get("keyboard_driving")
+            .or_else(|| custom.get("keyboarddriving"))
+        {
             on_off(v)
         } else if let Ok(v) = std::env::var("LARP_KEYBOARD_DRIVING") {
             v.trim() == "1"
@@ -1319,6 +1336,7 @@ fn store() -> &'static Mutex<LiveStore> {
             .clamp(0.1, 0.95);
         let flight_mouse = custom
             .get("flight_mouse")
+            .or_else(|| custom.get("flightmouse"))
             .map(|v| on_off(v))
             .unwrap_or_else(|| std::env::var("LARP_FLIGHT_MOUSE").is_ok_and(|v| on_off(v.trim())));
         let drag_range = custom
@@ -1458,14 +1476,33 @@ pub(crate) fn set_live_enabled(on: bool) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+pub fn configured_prompt_mode() -> Option<String> {
+    let _ = load_config();
+    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entries
+        .get("prompts")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
 pub(crate) fn set_sensitivity(sens: f32) -> Result<PathBuf, String> {
     let clamped = sens.clamp(MIN_SENS, MAX_SENS);
     mutate_and_save(|s| {
         s.sens = clamped;
         let val = format!("{clamped:.2}");
-        s.entries.insert("sensitivity".to_owned(), val.clone());
-        s.entries.remove("mouse_sensitivity");
-        s.raw_text = upsert_ini_key(&s.raw_text, "sensitivity", &["mouse_sensitivity"], &val);
+        if s.entries.contains_key("aimsensitivity") || s.entries.contains_key("nativeaim") {
+            let stick = (clamped * 0.135).clamp(0.01, 0.50);
+            let stick_val = format!("{stick:.3}");
+            s.entries.insert("sensitivity".to_owned(), stick_val.clone());
+            s.entries.insert("mouse_sensitivity".to_owned(), val.clone());
+            s.raw_text = upsert_ini_key(&s.raw_text, "Sensitivity", &[], &stick_val);
+            s.raw_text = upsert_ini_key(&s.raw_text, "mouse_sensitivity", &[], &val);
+        } else {
+            s.entries.insert("sensitivity".to_owned(), val.clone());
+            s.entries.remove("mouse_sensitivity");
+            s.raw_text = upsert_ini_key(&s.raw_text, "sensitivity", &["mouse_sensitivity"], &val);
+        }
     })
 }
 
@@ -1481,7 +1518,7 @@ pub(crate) fn set_invert_y(on: bool) -> Result<PathBuf, String> {
         s.invert_y = on;
         let val = if on { "1" } else { "0" };
         s.entries.insert("invert_y".to_owned(), val.to_owned());
-        s.raw_text = upsert_ini_key(&s.raw_text, "invert_y", &[], val);
+        s.raw_text = upsert_ini_key(&s.raw_text, "invert_y", &["InvertY"], val);
     })
 }
 
@@ -1495,7 +1532,7 @@ pub(crate) fn set_wheel_invert(on: bool) -> Result<PathBuf, String> {
         s.wheel_invert = on;
         let val = if on { "1" } else { "0" };
         s.entries.insert("wheel_invert".to_owned(), val.to_owned());
-        s.raw_text = upsert_ini_key(&s.raw_text, "wheel_invert", &[], val);
+        s.raw_text = upsert_ini_key(&s.raw_text, "wheel_invert", &["WheelInvert"], val);
     })
 }
 
@@ -1505,7 +1542,7 @@ pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathB
         let val = mode.ini_value();
         s.entries
             .insert("vehicle_auto_center".to_owned(), val.to_owned());
-        s.raw_text = upsert_ini_key(&s.raw_text, "vehicle_auto_center", &[], val);
+        s.raw_text = upsert_ini_key(&s.raw_text, "vehicle_auto_center", &["VehicleAutoCenter"], val);
     })
 }
 
@@ -1517,7 +1554,7 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
         let val = if on { "1" } else { "0" };
         s.entries
             .insert("keyboard_driving".to_owned(), val.to_owned());
-        s.raw_text = upsert_ini_key(&s.raw_text, "keyboard_driving", &[], val);
+        s.raw_text = upsert_ini_key(&s.raw_text, "keyboard_driving", &["KeyboardDriving"], val);
     })
 }
 

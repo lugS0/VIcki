@@ -165,17 +165,30 @@ pub fn run(
         }
         SleepInhibitGuard
     };
+    let settings_file = larp_hle::runtime::title().settings_file();
     if std::env::var_os("LARP_NATIVE_KBM").is_none()
-        && larp_hle::settings::native_kbm_setting(&larp_hle::runtime::title().settings_file()) == Some(false)
+        && larp_hle::settings::native_kbm_setting(&settings_file) == Some(false)
     {
         // SAFETY: single-threaded startup before title or input worker threads spawn.
         unsafe { std::env::set_var("LARP_NATIVE_KBM", "0") };
+    }
+    if std::env::var_os("LARP_NATIVE_FLIGHT_MOUSE").is_none()
+        && larp_hle::settings::flight_mouse_setting(&settings_file) == Some(true)
+    {
+        // SAFETY: single-threaded startup before title or input worker threads spawn.
+        unsafe { std::env::set_var("LARP_NATIVE_FLIGHT_MOUSE", "1") };
     }
     {
         use larp_game::prompts::Style;
         let native_gates = larp_hle::input_gates::gates();
         larp_game::prompts::set_native_default(native_gates.kbm);
-        let asked = prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref());
+        let env_prompts = std::env::var_os("LARP_PROMPTS");
+        let cfg_prompts = env_prompts
+            .is_none()
+            .then(larp_hle::modules::gameinput::mouse::configured_prompt_mode)
+            .flatten()
+            .map(std::ffi::OsString::from);
+        let asked = prompts_asked(env_prompts.as_deref().or(cfg_prompts.as_deref()));
         let at_start = match asked {
             PromptsAsked::Auto => auto_prompt_style(),
             PromptsAsked::Xbox => None,

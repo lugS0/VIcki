@@ -1,0 +1,1364 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<CustomMappings>
+  <Actions>
+    <Item key="INPUT_AMBIENT_INFO_INSPECT">
+      <Item>
+        <Item>KEY_C</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_AMBIENT_INFO_INSPECT_ZOOM">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_CINEMATIC_CAM_EXIT">
+      <Item>
+        <Item>MOUSE_MIDDLE</Item>
+      </Item>
+      <Item>
+        <Item>KEY_DOWN</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_CINEMATIC_CAM_HOLD">
+      <Item>
+        <Item>KEY_C</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_CONTEXT">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_CONTEXT_ACTION_ALT">
+      <Item>
+        <Item>KEY_RETURN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_COVER">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_EXTRABTN2</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_COVER_AIM">
+      <Item>
+        <Item>MOUSE_MIDDLE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DANCE_FLOURISH">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DETONATE">
+      <Item>
+        <Item>KEY_T</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_FOCUS_CAM_HOLD">
+      <Item>
+        <Item>KEY_SEMICOLON</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_INTERACT_LOCKON_STUDY_BINOCULARS_ALT">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_INTERACT_MIDDLE_FINGER">
+      <Item>
+        <Item>KEY_RBRACKET</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MAINTAIN_RADAR_MODE">
+      <Item>
+        <Item>KEY_Z</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MELEE_FIRE">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MELEE_FIRE_HOLD_ON">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MELEE_STRAFE">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_NEXT_CAMERA_ALT">
+      <Item>
+        <Item>KEY_PLUS</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_ON_FOOT_RADIO_ON_OFF">
+      <Item>
+        <Item>KEY_COMMA</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_OPEN_PHOTO_MODE">
+      <Item>
+        <Item>KEY_F6</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_PHONE_CAMERA_TAP">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_PING">
+      <Item>
+        <Item>KEY_SEMICOLON</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_PING_SP">
+      <Item>
+        <Item>KEY_SEMICOLON</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_PREV_CAMERA">
+      <Item>
+        <Item>KEY_MINUS</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_QUICK_SWAP_WEAPON">
+      <Item>
+        <Item>KEY_BACKSLASH</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_QUICK_THROW_AIM">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_QUICK_USE_ITEM_ALT">
+      <Item>
+        <Item>KEY_B</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SHOP_SELL">
+      <Item>
+        <Item>KEY_DELETE</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_SPECIAL_ABILITY">
+      <Item>
+        <Item>KEY_CAPITAL</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_EXTRABTN1</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_STUNT_JUMP_AUTO_START">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_STUNT_JUMP_RETRY">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SWITCH_CAMERA">
+      <Item>
+        <Item>KEY_B</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_TALK">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_TRANSITION">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_WEAPON_SPECIAL">
+      <Item>
+        <Item>KEY_Z</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_WEAPON_SPECIAL_THREE">
+      <Item>
+        <Item>KEY_X</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_WEAPON_SPECIAL_TWO">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x0A59034E">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x0AE69619">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x1007C9C5">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x11263883">
+      <Item>
+        <Item>KEY_RETURN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x1708C8B9">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x1FEA780A">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x264C5A8E">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x35FE20E3">
+      <Item>
+        <Item>KEY_B</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x37D1E1CC">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x3F6367B0">
+      <Item>
+        <Item>KEY_V</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x514CDF47">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x52BE9169">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x5A0D179F">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x60D39471">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x6340FADA">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x6B4B1347">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x71D60860">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x7851FB31">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x841EF93B">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x84B63514">
+      <Item>
+        <Item>KEY_TAB</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x9FB6CB2D">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xAAA3B5DE">
+      <Item>
+        <Item>KEY_UP</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xB2336A91">
+      <Item>
+        <Item>KEY_M</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xB872A5B8">
+      <Item>
+        <Item>KEY_LCONTROL</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xBD38566B">
+      <Item>
+        <Item>KEY_UP</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xBD4D8186">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xCFD5FC77">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item>
+        <Item>KEY_ESCAPE</Item>
+      </Item>
+    </Item>
+    <Item key="0xD2C95F49">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xD5D78128">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xE45628F2">
+      <Item>
+        <Item>KEY_DOWN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xF3B879F1">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xF45318FB">
+      <Item>
+        <Item>MOUSE_MIDDLE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xF4D1B1F8">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xF6FFA20A">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_INTERACT_LOCKON_NEG_ALTERNATE">
+      <Item>
+        <Item>KEY_LCONTROL</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEHICLE_MELEE">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_AUTODRIVE_TOGGLE">
+      <Item>
+        <Item>KEY_J</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_BOAT_STRAFE">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_BOAT_STRAFE_LEFT">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_BOAT_STRAFE_RIGHT">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_CAR_BOOST">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_FLY_SELECT_NEXT_WEAPON">
+      <Item>
+        <Item>MOUSE_WHEEL_UP</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RBRACKET</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_FLY_SELECT_PREV_WEAPON">
+      <Item>
+        <Item>MOUSE_WHEEL_DOWN</Item>
+      </Item>
+      <Item>
+        <Item>KEY_LBRACKET</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_FLY_VERTICAL_FLIGHT_MODE">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_FLY_YAW_LEFT">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item>
+        <Item>KEY_A</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_FLY_YAW_RIGHT">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item>
+        <Item>KEY_D</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_GRAPPLING_HOOK">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_HANDBRAKE_ALT">
+      <Item>
+        <Item>KEY_RCONTROL</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_HEADLIGHT">
+      <Item>
+        <Item>KEY_H</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_HELI_STRAFE">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_HORN">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item>
+        <Item>KEY_N</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_OAR_DRIVEN_BOAT_ACCELERATE">
+      <Item>
+        <Item>KEY_W</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_OAR_DRIVEN_BOAT_SPRINT">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_PLANE_AIM">
+      <Item>
+        <Item>KEY_TAB</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_PUSHBIKE_BELL">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_PUSHBIKE_PEDAL_ALT">
+      <Item>
+        <Item>KEY_UP</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_PUSHBIKE_SPRINT">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item>
+        <Item>KEY_CAPITAL</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_PUSHBIKE_SPRINT_ALT">
+      <Item>
+        <Item>KEY_RSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_QUICK_ABILITY_HOLD">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_QUICK_ABILITY_HOLD_TRIGGER">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_QUICK_ABILITY_TAP">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_ROOF">
+      <Item>
+        <Item>KEY_H</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_SELECT_NEXT_WEAPON">
+      <Item>
+        <Item>MOUSE_WHEEL_UP</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RBRACKET</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_SELECT_PREV_WEAPON">
+      <Item>
+        <Item>MOUSE_WHEEL_DOWN</Item>
+      </Item>
+      <Item>
+        <Item>KEY_LBRACKET</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_SLOWMO_DOWN_ONLY">
+      <Item>
+        <Item>KEY_PAGEDOWN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_SLOWMO_UP_ONLY">
+      <Item>
+        <Item>KEY_PAGEUP</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_STUNT_UD:DOWN">
+      <Item>
+        <Item>KEY_NUMPAD5</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_STUNT_UD:UP">
+      <Item>
+        <Item>KEY_NUMPAD8</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VEH_TOGGLE_HOLSTER">
+      <Item>
+        <Item>KEY_TAB</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x16C4FD80">
+      <Item>
+        <Item>KEY_W</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x231477F0:DOWN">
+      <Item>
+        <Item>KEY_S</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x231477F0:UP">
+      <Item>
+        <Item>KEY_W</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x377FA74F">
+      <Item>
+        <Item>KEY_S</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x413686D7">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x5D1BFA76">
+      <Item>
+        <Item>KEY_H</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+    </Item>
+    <Item key="0x6951805B">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x73AE2036">
+      <Item>
+        <Item>KEY_Z</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x7EB1193A">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xE288ACC5">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xEA6052C6">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xEADF6A33">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_PARACHUTE_ATTACK">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_DANCE">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_DANCE_LOCK_STATE">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DANCE_STRAFE">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DIVE">
+      <Item>
+        <Item>KEY_LCONTROL</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_ITEM_INSPECT_ZOOM">
+      <Item>
+        <Item>MOUSE_WHEEL_UP</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_QUICK_THROW">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_LB">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_LS">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_LT">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_RB">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_RDOWN">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_SCRIPT_RLEFT">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_RRIGHT">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_SCRIPT_RS">
+      <Item>
+        <Item>KEY_C</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SCRIPT_RUP">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xD4506299">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_FRONTEND_SELECT">
+      <Item>
+        <Item>KEY_M</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x6310BB79">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_GAME_MENU_DECREASE_AMOUNT">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_FISHING_RIGHT_AXIS_DOWN_ONLY">
+      <Item>
+        <Item>KEY_S</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xCE432E49">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_CELLPHONE_ZOOM">
+      <Item>
+        <Item>KEY_Z</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DANCE_MOVE_A">
+      <Item>
+        <Item>KEY_1</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DANCE_MOVE_B">
+      <Item>
+        <Item>KEY_2</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DANCE_MOVE_C">
+      <Item>
+        <Item>KEY_3</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_DANCE_MOVE_D">
+      <Item>
+        <Item>KEY_4</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_FEED_MESSAGE_START">
+      <Item>
+        <Item>KEY_TAB</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_GAME_MENU_SELECT">
+      <Item>
+        <Item>KEY_M</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_AUDIO_DOWN">
+      <Item>
+        <Item>KEY_DOWN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_AUDIO_VOLUME_DECREASE">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_AUDIO_VOLUME_INCREASE">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_STICK_LEFT">
+      <Item>
+        <Item>KEY_LBRACKET</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_STICK_RIGHT">
+      <Item>
+        <Item>KEY_RBRACKET</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_TRAY_LEFT">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_HUD_QUICK_SELECT_TRAY_RIGHT">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MELEE_GRAPPLE_TURN">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_HUNTER_WEAPON_NEXT">
+      <Item>
+        <Item>MOUSE_WHEEL_DOWN</Item>
+      </Item>
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_PAUSE">
+      <Item>
+        <Item>KEY_P</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_SURVIVOR_MEDKIT">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_SURVIVOR_SPRINT">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_TWINSHOOTER_POWER">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_TWINSHOOTER_RELOAD">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_ARCADE_TWINSHOOTER_WEAPON_NEXT">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_WHEEL_DOWN</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_MINIGAME_LEFT_ACTION">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_POOL_ADJUST_AIM_LR:LEFT">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_POOL_ADJUST_AIM_LR:RIGHT">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_RETRY">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MINIGAME_RIGHT_ACTION">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_MULTIPLAYER_RACE_QUIT">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_PHONE_NOTIFICATION_ACCEPT">
+      <Item>
+        <Item>KEY_RETURN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_RADIAL_MENU_SHORTCUT_RDOWN">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_RADIAL_MENU_SHORTCUT_RLEFT">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_RADIAL_MENU_SHORTCUT_RRIGHT">
+      <Item>
+        <Item>KEY_F</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_RADIAL_MENU_SHORTCUT_RUP">
+      <Item>
+        <Item>KEY_G</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_SKIP_SEQUENCE">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item>
+        <Item>KEY_RETURN</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_SPECIAL_ABILITY_PC">
+      <Item>
+        <Item>KEY_CAPITAL</Item>
+      </Item>
+      <Item>
+        <Item>MOUSE_EXTRABTN1</Item>
+      </Item>
+    </Item>
+    <Item key="INPUT_VEH_HELI_AIM">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="INPUT_VIEWFINDER_TAKE_PHOTO">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x096672B2">
+      <Item>
+        <Item>MOUSE_WHEEL_UP</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x0E9513FC">
+      <Item>
+        <Item>KEY_P</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x148F6FD6">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x16746B2C">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x17DA4117">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x1BC42A84">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x208E9128">
+      <Item>
+        <Item>KEY_C</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x3117B2C4">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x378D778F">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x37E37FB3">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x3DA2EC10">
+      <Item>
+        <Item>KEY_DOWN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x4AE7569E">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x5422A26E">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x5737D14A">
+      <Item>
+        <Item>KEY_RETURN</Item>
+      </Item>
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+    </Item>
+    <Item key="0x5E2D66CD">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x61490738">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x654E0F5E">
+      <Item>
+        <Item>KEY_S</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x702C0B91">
+      <Item>
+        <Item>KEY_5</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x760BE640">
+      <Item>
+        <Item>MOUSE_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x7E30D44E">
+      <Item>
+        <Item>KEY_LSHIFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x88A0EB6E">
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x8BB791AC">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x8EAE0B66:LEFT">
+      <Item>
+        <Item>KEY_A</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x8EAE0B66:RIGHT">
+      <Item>
+        <Item>KEY_D</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x914437C7:DOWN">
+      <Item>
+        <Item>KEY_DOWN</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x914437C7:UP">
+      <Item>
+        <Item>KEY_UP</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0x9D7E7661">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item>
+        <Item>KEY_SPACE</Item>
+      </Item>
+    </Item>
+    <Item key="0x9F64627B">
+      <Item>
+        <Item>KEY_BACK</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xB3781BBE">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xB3FAEC5A">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xB81A7688">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xBC588E2D">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xD0D80FBD:DOWN">
+      <Item>
+        <Item>KEY_S</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xD0D80FBD:UP">
+      <Item>
+        <Item>KEY_W</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xD1ACDF77:LEFT">
+      <Item>
+        <Item>KEY_LEFT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xD1ACDF77:RIGHT">
+      <Item>
+        <Item>KEY_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xE0D4B4EC">
+      <Item>
+        <Item>KEY_Q</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xE66974E6">
+      <Item>
+        <Item>KEY_R</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xEA083A83">
+      <Item>
+        <Item>KEY_E</Item>
+      </Item>
+      <Item />
+    </Item>
+    <Item key="0xFEC1F0C6">
+      <Item>
+        <Item>MOUSE_RIGHT</Item>
+      </Item>
+      <Item />
+    </Item>
+  </Actions>
+</CustomMappings>

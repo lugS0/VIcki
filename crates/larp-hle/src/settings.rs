@@ -66,6 +66,19 @@ pub fn native_kbm_setting(path: &Path) -> Option<bool> {
     }
 }
 
+/// Reads `flight_mouse` from `settings.ini` before `input_gates`
+/// caches `LARP_NATIVE_FLIGHT_MOUSE`.
+pub fn flight_mouse_setting(path: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let f = file::File::parse(&text);
+    let raw = f.entries().find(|e| e.key == "flight_mouse")?.value;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Some(true),
+        "off" | "false" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
 type Pick = Option<usize>;

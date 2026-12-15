@@ -1,0 +1,359 @@
+.nk-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nk-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.nk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.nk-pill strong {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.nk-pill.ok {
+  border-color: rgba(74, 222, 128, 0.35);
+  color: var(--ok);
+}
+
+.nk-pill.bad {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--danger);
+  cursor: pointer;
+}
+
+.nk-kb-card {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nk-kb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nk-kb-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.nk-kb-layout {
+  display: inline-flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.nk-kb-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nk-kb-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.nk-kb-gap {
+  flex-shrink: 0;
+  height: 28px;
+}
+
+.nk-kb-spacer {
+  width: 34px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.nk-kb-mouse {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(64px, 1fr));
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.nk-key {
+  position: relative;
+  min-width: 34px;
+  height: 28px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nk-key:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+
+.nk-key.is-bound {
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.nk-key.is-custom {
+  border-color: var(--accent);
+}
+
+.nk-key.is-conflict {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.nk-key.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.nk-key-count {
+  font-size: 10px;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.nk-route-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.nk-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.nk-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.nk-swatch.custom { border-color: var(--accent); }
+.nk-swatch.conflict { border-color: var(--danger); }
+.nk-swatch.routed { border-radius: 50%; background: var(--ok); border-color: var(--ok); }
+
+.nk-inspector {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nk-inspector-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.nk-inspector-item {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.nk-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nk-subtab-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nk-search-box {
+  min-width: 240px;
+  flex: 1;
+  max-width: 380px;
+}
+
+.nk-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nk-cluster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 8px;
+}
+
+.nk-cluster-card {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nk-cluster-card.is-custom { border-color: var(--accent); }
+.nk-cluster-card.is-conflict { border-color: var(--danger); }
+
+.nk-cluster-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nk-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.nk-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.nk-badge.route { color: var(--ok); }
+
+.nk-members {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.nk-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.nk-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.nk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.nk-table th,
+.nk-table td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.nk-table th {
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+
+.nk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.nk-modal-card {
+  width: min(520px, 100%);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nk-capture-box {
+  padding: 18px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--accent);
+  background: var(--surface);
+  text-align: center;
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.nk-quick-mouse {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}

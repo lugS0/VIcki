@@ -401,12 +401,30 @@ const ACTION_ALIASES: &[(&str, &str)] = &[
     ("switch_shoulder", "SwitchShoulder"),
     ("vehicle_aim", "VehicleAim"),
     ("aircraft_yaw_left", "AircraftYawLeft"),
+    ("flight_yaw_left", "AircraftYawLeft"),
+    ("flightyawleft", "AircraftYawLeft"),
     ("YawLeft", "AircraftYawLeft"),
     ("aircraft_yaw_right", "AircraftYawRight"),
+    ("flight_yaw_right", "AircraftYawRight"),
+    ("flightyawright", "AircraftYawRight"),
     ("YawRight", "AircraftYawRight"),
+    ("flight_pitch_down", "AircraftPitchForward"),
+    ("flightpitchdown", "AircraftPitchForward"),
+    ("flight_pitch_up", "AircraftPitchBack"),
+    ("flightpitchup", "AircraftPitchBack"),
     ("aircraft_gear", "AircraftGear"),
+    ("flight_gear", "AircraftGear"),
+    ("flightgear", "AircraftGear"),
     ("LandingGear", "AircraftGear"),
+    ("move_up", "MoveUp"),
+    ("move_down", "MoveDown"),
+    ("move_left", "MoveLeft"),
+    ("move_right", "MoveRight"),
     ("right_stick_mouse", "RightStickMouse"),
+    ("right_stick_up", "LookUp"),
+    ("right_stick_down", "LookDown"),
+    ("right_stick_left", "LookLeft"),
+    ("right_stick_right", "LookRight"),
 ];
 
 fn canonical_action(name: &str) -> Option<&'static str> {
@@ -515,6 +533,18 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
             sensitivity_set = true;
             continue;
         }
+        if key.eq_ignore_ascii_case("mouse_sensitivity") {
+            let parsed: f32 = val
+                .parse()
+                .ok()
+                .filter(|v: &f32| v.is_finite() && *v > 0.0)
+                .with_context(|| format!("bindings.ini line {line_no}: invalid mouse_sensitivity"))?;
+            if !sensitivity_set {
+                b.sensitivity = (parsed * 0.135).clamp(0.005, 5.0);
+                sensitivity_set = true;
+            }
+            continue;
+        }
         if key.eq_ignore_ascii_case("AimSensitivity") || key.eq_ignore_ascii_case("MouseSensitivity") {
             let parsed: f32 = val
                 .parse()
@@ -529,7 +559,7 @@ fn parse_with_extras(text: &str, mut keep: impl FnMut(&str)) -> Result<Bindings>
                 .with_context(|| format!("bindings.ini line {line_no}: invalid NativeAim"))?;
             continue;
         }
-        if key.eq_ignore_ascii_case("InvertY") {
+        if key.eq_ignore_ascii_case("InvertY") || key.eq_ignore_ascii_case("invert_y") {
             b.invert_y = parse_flag(val)
                 .with_context(|| format!("bindings.ini line {line_no}: invalid InvertY"))?;
             continue;

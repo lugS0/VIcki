@@ -23,6 +23,12 @@ import {
 import { esc, renderChoices, renderSwitch } from '../ui'
 import { views } from '../views'
 import { invoke } from '@tauri-apps/api/core'
+import {
+  isNativeKeymapActive,
+  refreshNativeKeymap,
+  renderNativeKeymapTab,
+  renderNativeModeHeader,
+} from './native-keymap'
 
 function formatKeyLabel(token: string): string {
   const map: Record<string, string> = {
@@ -168,6 +174,7 @@ async function refreshBindings(notify = false): Promise<void> {
   const revision = ++state.bindingsRevision
   state.bindingsLoading = true
   state.bindingsError = undefined
+  if (typeof refreshNativeKeymap === 'function') void refreshNativeKeymap(notify)
   try {
     const payload = await invoke<BindingsPayload>('load_bindings', bindingPaths())
     if (revision !== state.bindingsRevision) return
@@ -302,6 +309,9 @@ function renderBindingSwitch(key: keyof Bindings, label: string, description = '
 }
 
 function renderKeybindsTab(): string {
+  if (!state.search && !state.changedOnly && typeof isNativeKeymapActive === 'function' && isNativeKeymapActive()) {
+    return renderNativeKeymapTab()
+  }
   if (state.bindingsLoading && !state.bindingsState) {
     return `<div class="empty-state">${tx('Loading bindings.ini…')}</div>`
   }
@@ -310,6 +320,9 @@ function renderKeybindsTab(): string {
       <div style="margin-top:10px"><button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>${tx('Retry')}</span></button></div>
     </div>`
   }
+  const nativeBanner = !state.search && !state.changedOnly && typeof window !== 'undefined' && state.bindingsSource !== undefined && typeof renderNativeModeHeader === 'function'
+    ? renderNativeModeHeader(true)
+    : ''
   const b = state.bindingsState
   const aimSliderPct = Math.max(0, Math.min(100, ((b.aimSensitivity - 0.0001) / (0.01 - 0.0001)) * 100))
   const stickSliderPct = Math.max(0, Math.min(100, ((b.sensitivity - 0.01) / (0.5 - 0.01)) * 100))
@@ -400,6 +413,7 @@ function renderKeybindsTab(): string {
     .join('')
 
   return `
+    ${nativeBanner}
     <div class="kb-toolbar">
       <div class="kb-toolbar-meta">
         <span id="kb-toolbar-path" class="kb-toolbar-path" title="${esc(state.bindingsSource?.path ?? '')}">${esc(state.bindingsSource?.path || 'bindings.ini')}${state.bindingsSource?.digest ? '' : tx(' (will be created on edit)')}</span>

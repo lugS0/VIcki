@@ -8,6 +8,7 @@ mod first_run;
 mod hardware;
 mod instance;
 mod mods;
+mod native_keymap;
 mod pcsetup;
 mod platform;
 mod process;
@@ -344,6 +345,68 @@ fn reset_bindings(
     reply(bindings::write_resolved(
         &bindings_path, &game_dir, &data_dir, &state.base, Some(&expected),
         |path| bindings::edit(path, &expected, None),
+    ))
+}
+
+#[tauri::command]
+fn load_native_keymap(
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    data_dir: PathBuf,
+) -> Reply<native_keymap::NativeKeymapPayload> {
+    let _lock = state.settings_io.lock().unwrap();
+    reply(native_keymap::load(&larp_exe, &state.base, &data_dir))
+}
+
+#[tauri::command]
+fn save_native_keymap(
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    data_dir: PathBuf,
+    expected_digest: Option<String>,
+    xml: String,
+) -> Reply<native_keymap::NativeKeymapPayload> {
+    let _lock = settings_write(&state.settings_io)?;
+    reply(native_keymap::save_xml(
+        &larp_exe,
+        &state.base,
+        &data_dir,
+        expected_digest.as_deref(),
+        &xml,
+    ))
+}
+
+#[tauri::command]
+fn restore_native_keymap_backup(
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    data_dir: PathBuf,
+    backup_name: String,
+) -> Reply<native_keymap::NativeKeymapPayload> {
+    let _lock = settings_write(&state.settings_io)?;
+    reply(native_keymap::restore_backup(
+        &larp_exe,
+        &state.base,
+        &data_dir,
+        &backup_name,
+    ))
+}
+
+#[tauri::command]
+fn save_native_kbm_options(
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    data_dir: PathBuf,
+    native_kbm: bool,
+    flight_mouse: bool,
+) -> Reply<native_keymap::NativeKeymapPayload> {
+    let _lock = settings_write(&state.settings_io)?;
+    reply(native_keymap::save_options(
+        &larp_exe,
+        &state.base,
+        &data_dir,
+        native_kbm,
+        flight_mouse,
     ))
 }
 
@@ -709,6 +772,10 @@ fn main() {
             load_bindings,
             save_bindings,
             reset_bindings,
+            load_native_keymap,
+            save_native_keymap,
+            restore_native_keymap_backup,
+            save_native_kbm_options,
             start_process,
             stop_process,
             diagnostics::build_diagnostics,

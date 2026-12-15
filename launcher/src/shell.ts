@@ -746,7 +746,7 @@ function mountShell(): void {
     setPlayWhenDone((event.target as HTMLInputElement).checked)
     updateChrome()
   }
-  el('update-menu')!.addEventListener('beforetoggle', drawUpdateUi)
+  el('update-menu')?.addEventListener('beforetoggle', drawUpdateUi)
   for (const menu of app.querySelectorAll<HTMLElement>('.action-menu')) {
     menu.onclick = event => {
       const button = (event.target as Element).closest('button')

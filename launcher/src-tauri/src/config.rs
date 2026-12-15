@@ -102,6 +102,7 @@ pub struct LaunchOptions {
     pub allow_tearing: bool,
     pub vsync: bool,
     pub async_compute: bool,
+    pub rt_fast_build: bool,
     pub weather_fix: bool,
     pub gpu_crash_diagnostics: bool,
     #[serde(flatten, with = "ds_input")]
@@ -142,6 +143,7 @@ impl Default for LaunchOptions {
             allow_tearing: true,
             vsync: false,
             async_compute: true,
+            rt_fast_build: false,
             weather_fix: false,
             gpu_crash_diagnostics: false,
             ds_input: PlayStationInput::Auto,

@@ -1345,5 +1345,7 @@ export default {
   "You're up to date": "En son sürümü kullanıyorsunuz",
   "Your settings, saves and shader cache are kept.": "Ayarlarınız, oyun kayıtlarınız ve shader önbelleği korunur.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× kare oluşturma",
-  "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}"
+  "{0} · {1} video memory": "{0} · Ekran kartı belleği: {1}",
+  "Fast Ray-Tracing Builds (Experimental)": "Hızlı Işın İzleme Derlemeleri (Deneysel)",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Işın izleme boyut sorgularını önbelleğe alır, CPU tanımlayıcı okumalarını toplar ve dinamik nesneler için hızlı BVH derlemesi kullanır."
 } satisfies Record<string, string>

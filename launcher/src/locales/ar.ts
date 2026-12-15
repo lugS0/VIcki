@@ -1345,5 +1345,7 @@ export default {
   "You're up to date": "لديك أحدث إصدار",
   "Your settings, saves and shader cache are kept.": "سيُحتفظ بإعداداتك وملفات الحفظ وذاكرة التخزين المؤقت للمظللات.",
   "{0} {1} + {0} FG 2×": "{0} {1} + توليد الإطارات بتقنية {0} 2×",
-  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}"
+  "{0} · {1} video memory": "{0} · ذاكرة الفيديو: {1}",
+  "Fast Ray-Tracing Builds (Experimental)": "بناء تتبّع الأشعة السريع (تجريبي)",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "يخزّن استعلامات حجم تتبّع الأشعة مؤقتًا، ويجمّع قراءات واصفات المعالج، ويستخدم بناء BVH سريعًا للكائنات الديناميكية."
 } satisfies Record<string, string>

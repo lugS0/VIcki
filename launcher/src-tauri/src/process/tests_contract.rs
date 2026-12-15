@@ -155,6 +155,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         allow_tearing: false,
         vsync: true,
         async_compute: false,
+        rt_fast_build: true,
         weather_fix: true,
         gpu_crash_diagnostics: true,
         ds_input: PlayStationInput::Sdl,
@@ -233,6 +234,7 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         ("LARP_OVERLAY_THEME", "ember;accent=#abcdef"),
         ("LARP_OWNED", "9PN4LLBR8RCH,9PLVSSH8849X"),
         ("LARP_PERF_OVERLAY", "1"),
+        ("LARP_RT_FAST_BUILD", "1"),
         ("LARP_SUBRENDER_WORKERS", "5"),
         ("LARP_VSYNC", "1"),
         ("LARP_WEATHER_FIX", "1"),
@@ -459,7 +461,7 @@ const MANAGED: &str = "
     LOG GAME_DIR CACHE_DIR SHADER_REPLACE DATA_DIR DLSS_PATH FSR_PATH XESS_PATH
     STREAMLINE_DIR MNK_BINDINGS OVERLAY_THEME XESS_FG MFG_UNLOCKER DLSS_PRESET
     DLSS_INT8 DLSS_INT8_DIR OWNED RT SUBRENDER_WORKERS LAZY_PIPELINES PERF_OVERLAY
-    HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_TEARING VSYNC ASYNC_COMPUTE
+    HIDE_PIPELINE_BANNER GAME_LANGUAGE ULTRAWIDE MODS_DIR NO_TEARING VSYNC ASYNC_COMPUTE RT_FAST_BUILD
     WEATHER_FIX DS_TRIGGERS DS_HAPTICS DS_TRIGGER_STRENGTH DS_LIGHTBAR MIP_BIAS
     KEPT_MIPS_MB DSTORAGE_CACHE_GB RESOLUTION DISPLAY_MODE HDR FRAME_RATE UPSCALER
     UPSCALER_SCALE SHARPENING SHARPENER RR FRAME_GENERATION FRAME_GENERATOR REFLEX

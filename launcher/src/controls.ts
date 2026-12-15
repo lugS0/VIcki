@@ -224,6 +224,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'rtFastBuild',
+    label: 'Fast Ray-Tracing Builds (Experimental)',
+    description: 'Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.',
+    control: 'toggle',
+  },
+  {
     key: 'prepareMode',
     label: 'Shader preparation',
     description: 'Full prepares the most before play. Balanced uses your play history. Fast saves time but may cause more stutter in new areas.',
@@ -518,6 +524,7 @@ export const advancedEngineFields: string[] = [
   'dlssInt8',
   'upscaler_sharpener',
   'asyncCompute',
+  'rtFastBuild',
   'prepareMode',
   'lazyPipelines',
   'gpuCrashDiagnostics',

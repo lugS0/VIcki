@@ -1598,5 +1598,7 @@ export default {
   "You're up to date": "У вас последняя версия",
   "Your settings, saves and shader cache are kept.": "Настройки, сохранения и кэш шейдеров останутся на месте.",
   "{0} {1} + {0} FG 2×": "{0} «{1}» + генерация кадров {0} 2×",
-  "{0} · {1} video memory": "{0} · видеопамять: {1}"
+  "{0} · {1} video memory": "{0} · видеопамять: {1}",
+  "Fast Ray-Tracing Builds (Experimental)": "Ускоренная сборка трассировки лучей (Экспериментально)",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Кэширует запросы размера структур трассировки лучей, объединяет чтение дескрипторов на ЦП и использует быструю сборку BVH для динамических объектов."
 } satisfies Record<string, string>

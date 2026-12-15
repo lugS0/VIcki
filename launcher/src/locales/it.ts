@@ -1345,5 +1345,7 @@ export default {
   "You're up to date": "Hai già l’ultima versione",
   "Your settings, saves and shader cache are kept.": "Le impostazioni, i salvataggi e la cache degli shader verranno mantenuti.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} FG (2×)",
-  "{0} · {1} video memory": "{0} · {1} di memoria video"
+  "{0} · {1} video memory": "{0} · {1} di memoria video",
+  "Fast Ray-Tracing Builds (Experimental)": "Costruzione rapida ray tracing (Sperimentale)",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Memorizza nella cache le query di dimensione del ray tracing, raggruppa le letture dei descrittori CPU e usa build BVH rapide per gli oggetti dinamici."
 } satisfies Record<string, string>

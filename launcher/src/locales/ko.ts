@@ -1558,5 +1558,7 @@ export default {
   "You're up to date": "최신 버전입니다",
   "Your settings, saves and shader cache are kept.": "설정, 저장 데이터, 셰이더 캐시는 유지됩니다.",
   "{0} {1} + {0} FG 2×": "{0} {1} + {0} 2× 프레임 생성",
-  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}"
+  "{0} · {1} video memory": "{0} · 비디오 메모리 {1}",
+  "Fast Ray-Tracing Builds (Experimental)": "고속 레이 트레이싱 빌드 (실험적)",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "레이 트레이싱 크기 조회를 캐시하고, CPU 디스크립터 읽기를 일괄 처리하며, 동적 개체에 고속 BVH 빌드를 사용합니다."
 } satisfies Record<string, string>

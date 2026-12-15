@@ -1582,5 +1582,7 @@ export default {
   "You're up to date": "已是最新版本",
   "Your settings, saves and shader cache are kept.": "設定、存檔和著色器快取都會保留。",
   "{0} {1} + {0} FG 2×": "{0} {1}模式 + {0} 2× 影格生成",
-  "{0} · {1} video memory": "{0} · {1} 顯示記憶體"
+  "{0} · {1} video memory": "{0} · {1} 顯示記憶體",
+  "Fast Ray-Tracing Builds (Experimental)": "快速光線追蹤建置（實驗性）",
+  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "快取光線追蹤大小查詢、批次讀取 CPU 描述元，並對動態物件使用快速 BVH 建置。"
 } satisfies Record<string, string>

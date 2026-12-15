@@ -318,6 +318,7 @@ pub fn run(
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     crate::weather::install(&hash, image.base());
+    crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, crate::weather::installed());
     // SAFETY: mapped title image before any title thread runs.
     unsafe {
         larp_hle::mapmouse::install(image.base());

@@ -269,15 +269,50 @@ pub fn start() {
         if background_ecores_mask().is_some() {
             larp_gpu::on_background_thread(bind_background_ecores);
         }
+        if let Some(spare) = spare_fast_cores_mask() {
+            larp_gpu::set_spare_fast_threads(spare.count_ones() as usize);
+            larp_gpu::on_spare_fast_thread(bind_spare_fast_thread);
+        }
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(report);
     }
 }
 
 static BACKGROUND_MASK: AtomicU64 = AtomicU64::new(0);
+static SPARE_FAST_MASK: AtomicU64 = AtomicU64::new(0);
 fn spare_cores(allowed: u64, fast: u64) -> u64 {
     let slow = allowed & !fast;
     if slow.count_ones() >= 4 && (allowed & fast).count_ones() >= 4 { slow } else { 0 }
+}
+
+fn spare_fast_cores(allowed: u64, fast: u64, bound: u64) -> u64 {
+    let spare = (allowed & fast) & !bound;
+    if spare.count_ones() >= 8 && (allowed & bound).count_ones() >= 8 {
+        spare
+    } else {
+        0
+    }
+}
+
+fn spare_fast_cores_mask() -> Option<usize> {
+    let mask = SPARE_FAST_MASK.load(Relaxed);
+    if mask.count_ones() >= 8 {
+        Some(mask as usize)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn spare_fast_cores_count() -> usize {
+    spare_fast_cores_mask().map_or(0, |m| m.count_ones() as usize)
+}
+
+fn bind_spare_fast_thread() {
+    let Some(mask) = spare_fast_cores_mask() else { return };
+    let set = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
+    if set(current_thread(), mask) == 0 {
+        tracing::debug!("thread placement: spare-fast affinity request declined");
+    }
 }
 
 fn background_ecores_enabled() -> bool {
@@ -364,11 +399,13 @@ fn chosen() -> Option<usize> {
         );
         return None;
     }
-    BACKGROUND_MASK.store(spare_cores(allowed as u64, fast), Relaxed);
+    BACKGROUND_MASK.store(spare_cores(allowed as u64, wanted), Relaxed);
+    SPARE_FAST_MASK.store(spare_fast_cores(allowed as u64, fast, wanted), Relaxed);
     tracing::info!(
         bound = listed(wanted),
         free = listed(allowed as u64),
         background = ?background_ecores_mask().map(|m| listed(m as u64)),
+        spare_fast = ?spare_fast_cores_mask().map(|m| listed(m as u64)),
         "thread placement: selected title and background processors"
     );
     Some(wanted as usize)
@@ -892,6 +929,20 @@ mod tests {
         assert_eq!(super::spare_cores(0x7fff, 0x0fff), 0);
         assert_eq!(super::spare_cores(0xffff, 0xffff), 0);
         assert_eq!(super::spare_cores(0xf001, 0x0fff), 0);
+    }
+
+    #[test]
+    fn multi_ccd_and_hybrid_spare_pools_distinguish_fast_ccds_from_ecores() {
+        assert_eq!(super::spare_cores(0xffff_ffff, 0x0000_ffff), 0xffff_0000);
+        assert_eq!(
+            super::spare_fast_cores(0xffff_ffff, 0xffff_ffff, 0x0000_ffff),
+            0xffff_0000
+        );
+        assert_eq!(super::spare_cores(0x000f_ffff, 0x0000_0fff), 0x000f_f000);
+        assert_eq!(
+            super::spare_fast_cores(0x000f_ffff, 0x0000_0fff, 0x0000_0fff),
+            0
+        );
     }
 
     #[test]

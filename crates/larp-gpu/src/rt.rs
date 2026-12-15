@@ -139,9 +139,9 @@ fn rt_fast_cpu() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = rt_env_parse_bool(std::env::var("LARP_RT_FAST_CPU").ok().as_deref())
-            .unwrap_or_else(rt_fast_master);
+            .unwrap_or(true);
         if on {
-            tracing::info!("opt-in RT CPU descriptor batching and prebuild cache enabled");
+            tracing::info!("RT CPU descriptor batching and prebuild cache enabled (LARP_RT_FAST_CPU=0 disables)");
         }
         on
     })
@@ -4214,31 +4214,37 @@ fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
 /// inflates their size by ~1.47x on NVIDIA, causing BLAS copies into the title's fixed
 /// pool slots to be refused and leaving holes in RT shadows (issue #66). Set
 /// `LARP_RT_FAST_TRACE=all` to opt back into BLAS promotion or `0`/`off` to disable.
-fn fast_trace_flags(top: bool, flags: u32) -> u32 {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Mode {
-        Off,
-        TlasOnly,
-        All,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FastTraceMode {
+    Off,
+    TlasOnly,
+    All,
+}
+
+fn fast_trace_flags_with(top: bool, flags: u32, fast_tlas: bool, mode: FastTraceMode) -> u32 {
+    if top && fast_tlas {
+        return (flags & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD;
     }
-    static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
-    let mode = *MODE.get_or_init(|| match std::env::var("LARP_RT_FAST_TRACE").ok().as_deref().map(str::trim) {
-        Some("0" | "off") => Mode::Off,
-        Some("all" | "blas") => Mode::All,
-        _ => Mode::TlasOnly,
-    });
     let promote = match mode {
-        Mode::Off => false,
-        Mode::TlasOnly => top,
-        Mode::All => top || flags & ALLOW_UPDATE == 0,
+        FastTraceMode::Off => false,
+        FastTraceMode::TlasOnly => top,
+        FastTraceMode::All => top || flags & ALLOW_UPDATE == 0,
     };
     if promote {
-        let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
-        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
-        (flags & !fast_build) | fast_trace
+        (flags & !PREFER_FAST_BUILD) | PREFER_FAST_TRACE
     } else {
         flags
     }
+}
+
+fn fast_trace_flags(top: bool, flags: u32) -> u32 {
+    static MODE: std::sync::OnceLock<FastTraceMode> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| match std::env::var("LARP_RT_FAST_TRACE").ok().as_deref().map(str::trim) {
+        Some("0" | "off") => FastTraceMode::Off,
+        Some("all" | "blas") => FastTraceMode::All,
+        _ => FastTraceMode::TlasOnly,
+    });
+    fast_trace_flags_with(top, flags, fast_build_tlas(), mode)
 }
 
 /// Adapted from iceboerg00/larp-amd 5414ec2 via VGLALALA/vodka-rdna 6b35050
@@ -8059,6 +8065,30 @@ mod triangles_shader_tests {
         assert_eq!(
             super::geom_signature_for_job(&job),
             geom_signature(job.top, job.count, &patched)
+        );
+    }
+
+    #[test]
+    fn fast_trace_flags_preserves_tlas_fast_build_when_enabled() {
+        use super::{FastTraceMode, PREFER_FAST_BUILD, PREFER_FAST_TRACE, fast_trace_flags_with};
+
+        for mode in [FastTraceMode::Off, FastTraceMode::TlasOnly, FastTraceMode::All] {
+            assert_eq!(
+                fast_trace_flags_with(true, PREFER_FAST_BUILD, true, mode),
+                PREFER_FAST_BUILD
+            );
+            assert_eq!(
+                fast_trace_flags_with(true, PREFER_FAST_TRACE, true, mode),
+                PREFER_FAST_BUILD
+            );
+        }
+        assert_eq!(
+            fast_trace_flags_with(true, PREFER_FAST_BUILD, false, FastTraceMode::TlasOnly),
+            PREFER_FAST_TRACE
+        );
+        assert_eq!(
+            fast_trace_flags_with(true, PREFER_FAST_BUILD, false, FastTraceMode::All),
+            PREFER_FAST_TRACE
         );
     }
 }

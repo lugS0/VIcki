@@ -528,6 +528,19 @@ fn burst_workers_for(base: usize, primary: usize, ecores: usize) -> usize {
     }
 }
 
+/// Effective background core count for DirectStorage worker sizing. When the
+/// background pool is a spare SMT CCD also hosting `larp-list-*` translators
+/// (`spare_fast >= 8 && ecores == spare_fast`), cap primary workers to one per
+/// physical core (`ecores / 2`) so streaming bursts do not saturate all 16 SMT
+/// threads of CCD1. Leaves dedicated Intel E-core pools (`spare_fast == 0`) untouched.
+fn dstorage_background_budget(ecores: usize, spare_fast: usize) -> usize {
+    if spare_fast >= 8 && ecores == spare_fast {
+        (ecores / 2).max(4)
+    } else {
+        ecores
+    }
+}
+
 /// Opt in to matching the list translators on busy CPUs (@marquezinii, #1276).
 /// Unset and unknown values keep normal priority without reading translator settings.
 #[cfg(any(windows, test))]
@@ -582,7 +595,10 @@ fn scheduler() -> Option<&'static Scheduler> {
             finished: Condvar::new(),
         });
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let ecores = crate::modules::placement::background_ecores_count();
+        let ecores = dstorage_background_budget(
+            crate::modules::placement::background_ecores_count(),
+            crate::modules::placement::spare_fast_cores_count(),
+        );
         let explicit = std::env::var("LARP_DSTORAGE_WORKERS")
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
@@ -1949,6 +1965,10 @@ mod queue_tests {
         assert_eq!(burst_workers_for(12, 2, 0), 2);
         assert_eq!(burst_workers_for(12, 12, 0), 0);
         assert_eq!(burst_workers_for(12, 4, 4), 0);
+        assert_eq!(dstorage_background_budget(16, 16), 8);
+        assert_eq!(dstorage_background_budget(12, 12), 6);
+        assert_eq!(dstorage_background_budget(8, 0), 8);
+        assert_eq!(dstorage_background_budget(0, 0), 0);
 
         let mut lanes = test_lanes(STAGING);
         lanes.lanes.insert(1, Lane::new(0, 16)); // Normal

@@ -1672,7 +1672,9 @@ pub fn on_frame_thread(start: fn()) {
 }
 
 static ON_BACKGROUND_THREAD: OnceLock<fn(bool)> = OnceLock::new();
+static ON_SPARE_FAST_THREAD: OnceLock<fn()> = OnceLock::new();
 static FRAME_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SPARE_FAST_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // Scheduling and hitch counters adapted from recompdev/tequila v0.1.0
 // (GPL-3.0). Keep the callbacks here so the GPU crate stays independent of HLE.
@@ -1682,9 +1684,24 @@ pub fn on_background_thread(bind: fn(bool)) {
     let _ = ON_BACKGROUND_THREAD.set(bind);
 }
 
+/// Sets what helper translator threads call to bind onto spare full-speed
+/// cores (e.g. the non-title CCD on multi-CCD Ryzen CPUs).
+pub fn on_spare_fast_thread(start: fn()) {
+    let _ = ON_SPARE_FAST_THREAD.set(start);
+}
+
 /// Records the number of logical processors bound to title/frame threads.
 pub fn set_frame_threads(count: usize) {
     FRAME_THREADS.store(count, Ordering::Relaxed);
+}
+
+/// Records the number of logical processors in the spare full-speed core pool.
+pub fn set_spare_fast_threads(count: usize) {
+    SPARE_FAST_THREADS.store(count, Ordering::Relaxed);
+}
+
+pub(crate) fn spare_fast_threads() -> usize {
+    SPARE_FAST_THREADS.load(Ordering::Relaxed)
 }
 
 /// Effective logical processor count for title/frame threads (`<=12T` guards use
@@ -1768,6 +1785,12 @@ fn hitch_threshold_us() -> u64 {
 /// it.
 pub(crate) fn frame_thread() {
     if let Some(start) = ON_FRAME_THREAD.get() {
+        start();
+    }
+}
+
+pub(crate) fn spare_fast_thread() {
+    if let Some(start) = ON_SPARE_FAST_THREAD.get() {
         start();
     }
 }

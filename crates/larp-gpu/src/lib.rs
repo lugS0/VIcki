@@ -149,7 +149,8 @@ pub use host::{
     WindowMessageHandler, alt_enter, ask_display_mode, closes_game_window,
     dispatch_presenter_message, display_mode_status, mesh_shader_support, on_background_thread,
     on_every_report, on_failure, on_frame_thread, on_presenter_message, on_report,
-    on_window_gone, on_window_input, require_gameplay_device, set_frame_threads, window_input,
+    on_spare_fast_thread, on_window_gone, on_window_input, require_gameplay_device,
+    set_frame_threads, set_spare_fast_threads, window_input,
 };
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;

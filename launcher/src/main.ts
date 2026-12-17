@@ -21,6 +21,7 @@ import {
   handleNativeKeymapChange,
   handleNativeKeymapClick,
   handleNativeKeymapInput,
+  handleNativeKeymapToggle,
   handleNativeMousedown,
   handleNativeWheel,
 } from './pages/native-keymap'
@@ -313,6 +314,7 @@ function wireEvents(): void {
     'toggle',
     event => {
       const target = event.target as HTMLElement
+      if (typeof handleNativeKeymapToggle === 'function' && handleNativeKeymapToggle(target)) return
       if (target.id === 'palette-tokens-disclosure') {
         state.tokensOpen = (target as HTMLDetailsElement).open
       } else if (target.id === 'kb-look-disclosure' && !state.search.trim() && !state.changedOnly) {

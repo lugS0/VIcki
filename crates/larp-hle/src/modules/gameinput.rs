@@ -521,14 +521,18 @@ fn alert_key_waits_for_the_settings_menu() {
     const CHILD: &str = "LARP_TEST_ALERT_KEY_MENU";
     if std::env::var(CHILD).is_err() {
         let path = std::env::temp_dir().join(format!("larp-alert-bindings-{}.ini", std::process::id()));
+        let keymap_path = std::env::temp_dir().join(format!("larp-alert-keymap-{}.xml", std::process::id()));
         std::fs::File::create_new(&path).unwrap();
+        std::fs::write(&keymap_path, crate::keymap::DEFAULT_VODKA_PC_XML).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
             .env(CHILD, "1")
             .env("LARP_CONTROLS", "mnk")
             .env("LARP_CONTROLS_INI", &path)
+            .env("LARP_KEYMAP_FILE", &keymap_path)
             .output();
         std::fs::remove_file(path).unwrap();
+        let _ = std::fs::remove_file(keymap_path);
         let output = output.unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -554,11 +558,11 @@ fn alert_key_waits_for_the_settings_menu() {
     // the advisor's or the title's.
     assert_eq!(press(&[0x79]), Vec::<u8>::new());
     // Tab three times to Controls, then move to the first binding and press Enter.
-    for vk in [0x09; 3].into_iter().chain([0x28; 8]).chain([0x0d]) {
+    for vk in [0x09; 3].into_iter().chain([0x28; 4]).chain([0x0d]) {
         assert!(press(&[vk]).is_empty());
     }
     assert_eq!(press(&[ALERT_KEY]), Vec::<u8>::new());
-    assert_eq!(mouse::format_binding(mouse::CONTROLS[0].key), advisor::DISMISS_KEY);
+    assert_eq!(crate::keymap::core_control_display(0), advisor::DISMISS_KEY);
     assert_eq!(advisor::status(), "");
     // F10 closed: the advisor takes it.
     assert_eq!(press(&[0x79]), Vec::<u8>::new());

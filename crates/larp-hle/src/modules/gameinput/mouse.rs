@@ -86,6 +86,7 @@ static STORE_INIT: AtomicBool = AtomicBool::new(false);
 static MNK_LIVE_ENABLED: AtomicBool = AtomicBool::new(true);
 static REBIND_CAPTURING: AtomicBool = AtomicBool::new(false);
 static REBIND_MOUSE_VK: AtomicU8 = AtomicU8::new(0);
+static REBIND_NATIVE_PARAM: AtomicU32 = AtomicU32::new(0);
 static CONFIG_REV: AtomicU64 = AtomicU64::new(0);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
 static INVERT_Y: AtomicBool = AtomicBool::new(false);
@@ -1445,12 +1446,29 @@ pub(crate) fn controls_path() -> PathBuf {
 pub(crate) fn set_capturing_rebind(capturing: bool) {
     REBIND_CAPTURING.store(capturing, Ordering::Relaxed);
     REBIND_MOUSE_VK.store(0, Ordering::Relaxed);
+    REBIND_NATIVE_PARAM.store(0, Ordering::Relaxed);
 }
 
 pub(crate) fn take_rebind_mouse_vk() -> Option<u8> {
     match REBIND_MOUSE_VK.swap(0, Ordering::Relaxed) {
         0 => None,
         vk => Some(vk),
+    }
+}
+
+pub(crate) fn take_rebind_native_param() -> Option<u32> {
+    let param = REBIND_NATIVE_PARAM.swap(0, Ordering::Relaxed);
+    let mouse_vk = REBIND_MOUSE_VK.swap(0, Ordering::Relaxed);
+    if param != 0 {
+        return Some(param);
+    }
+    match mouse_vk {
+        0x01 => Some(0x1000),
+        0x02 => Some(0x1001),
+        0x04 => Some(0x1002),
+        0x05 => Some(0x1003),
+        0x06 => Some(0x1004),
+        _ => None,
     }
 }
 
@@ -3203,7 +3221,11 @@ pub fn handle_window_message(
             false
         }
         wm::WM_LBUTTONDOWN => {
-            if menu_open || REBIND_CAPTURING.load(Ordering::Relaxed) {
+            if REBIND_CAPTURING.load(Ordering::Relaxed) {
+                REBIND_NATIVE_PARAM.store(0x1000, Ordering::Relaxed);
+                return false;
+            }
+            if menu_open {
                 return false;
             }
             // While the title reads the cursor (`LARP_MENU_CURSOR`) or has a
@@ -3226,6 +3248,10 @@ pub fn handle_window_message(
             false
         }
         wm::WM_RBUTTONDOWN => {
+            if REBIND_CAPTURING.load(Ordering::Relaxed) {
+                REBIND_NATIVE_PARAM.store(0x1001, Ordering::Relaxed);
+                return true;
+            }
             if owns_capture(target) {
                 button_down(MB_RIGHT);
             }
@@ -3285,8 +3311,14 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MOUSEWHEEL => {
+            let delta = ((wparam >> 16) as u16) as i16;
+            if REBIND_CAPTURING.load(Ordering::Relaxed) {
+                if delta != 0 {
+                    REBIND_NATIVE_PARAM.store(if delta > 0 { 0x1008 } else { 0x1009 }, Ordering::Relaxed);
+                }
+                return true;
+            }
             if owns_capture(target) {
-                let delta = ((wparam >> 16) as u16) as i16;
                 let signed = if WHEEL_INVERT.load(Ordering::Relaxed) {
                     -i32::from(delta)
                 } else {

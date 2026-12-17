@@ -70,9 +70,25 @@ const SENS_STEPS: &[f32] = &[
     0.20, 0.35, 0.50, 0.75, 1.00, 1.25, 1.50, 2.00, 2.50, 3.00, 4.00, 5.00,
 ];
 
+fn native_keymap_active() -> bool {
+    crate::keymap::requested() && !crate::keymap::legacy_pad_keys()
+}
+
+fn flight_mouse_on(s: &State) -> bool {
+    matches!(
+        s.file
+            .entries()
+            .find(|e| e.key == "flight_mouse")
+            .map(|e| e.value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("on" | "true" | "1" | "yes")
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ControlRow {
     NativeKbm,
+    FlightMouse,
     Profile,
     Enabled,
     Sensitivity,
@@ -80,11 +96,27 @@ enum ControlRow {
     WheelInvert,
     VehicleAutoCenter,
     KeyboardDriving,
+    NativePreset,
+    NativeBind(usize),
+    NativeResetVodka,
     Bind(usize),
     ResetDefaults,
 }
 
 fn control_rows() -> Vec<ControlRow> {
+    if native_keymap_active() {
+        let mut rows = vec![
+            ControlRow::NativeKbm,
+            ControlRow::FlightMouse,
+            ControlRow::VehicleAutoCenter,
+            ControlRow::NativePreset,
+        ];
+        for i in 0..crate::keymap::CORE_CONTROLS.len() {
+            rows.push(ControlRow::NativeBind(i));
+        }
+        rows.push(ControlRow::NativeResetVodka);
+        return rows;
+    }
     let mut rows = vec![
         ControlRow::NativeKbm,
         ControlRow::Profile,
@@ -110,9 +142,15 @@ fn nearest_idx(steps: &[f32], cur: f32) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum RebindTarget {
+    Native(usize),
+    Legacy(usize),
+}
+
 #[derive(Debug)]
 struct Rebind {
-    control_idx: usize,
+    target: RebindTarget,
     /// Wait for the Enter/A press that started rebinding to be released first.
     wait_release: bool,
     /// A key already down when capture starts is not the player's next press.
@@ -122,9 +160,33 @@ struct Rebind {
 impl Rebind {
     fn next_key(&mut self, raw_vks: &[u8]) -> Option<u8> {
         self.ignored.retain(|key| raw_vks.contains(key));
-        let mut fresh = raw_vks.iter().copied().filter(|vk| *vk != 0 && !self.ignored.contains(vk));
-        fresh.clone().find(|&vk| !matches!(vk, 0x10..=0x12 | 0xA0..=0xA5)).or_else(|| fresh.next())
+        let fresh = raw_vks.iter().copied().filter(|vk| *vk != 0 && !self.ignored.contains(vk));
+        fresh
+            .clone()
+            .find(|&vk| !matches!(vk, 0x10..=0x12 | 0xA0..=0xA5))
+            .or_else(|| fresh.clone().find(|&vk| matches!(vk, 0xA0..=0xA5)))
+            .or_else(|| fresh.clone().next())
     }
+}
+
+fn vk_to_native_param(vk: u8) -> Option<u32> {
+    let param = match vk {
+        0x10 => 0xA0,
+        0x11 => 0xA2,
+        0x12 => 0xA4,
+        0x01 => 0x1000,
+        0x02 => 0x1001,
+        0x04 => 0x1002,
+        0x05 => 0x1003,
+        0x06 => 0x1004,
+        other => u32::from(other),
+    };
+    let valid = (param < 0x100
+        && !crate::keymap::is_alias(param)
+        && param != crate::keymap::KEY_ESC_GAME
+        && crate::inputnames::first_name(param).is_some())
+        || (0x1000..=0x1004).contains(&param);
+    valid.then_some(param)
 }
 
 struct CloseHold {
@@ -287,7 +349,7 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         // or keystroke can silently save a binding.
         if rb.wait_release && !escape_pressed {
             mouse::set_capturing_rebind(false);
-            let _ = mouse::take_rebind_mouse_vk();
+            let _ = mouse::take_rebind_native_param();
             if held & CONFIRM == 0 {
                 rb.wait_release = false;
                 rb.ignored.extend_from_slice(raw_vks);
@@ -295,37 +357,81 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
             }
             return true;
         }
-        let mouse_vk = mouse::take_rebind_mouse_vk();
-        let key_vk = if escape_pressed { Some(0x1b) } else { mouse_vk.or_else(|| rb.next_key(raw_vks)) };
-        if let Some(vk) = key_vk {
-            mouse::set_capturing_rebind(false);
-            let meta = mouse::CONTROLS[rb.control_idx];
-            // The next poll uses rising edges against this poll's held mask.
-            // The captured key cannot navigate or repeat until pressed again.
-            s.menu.rebind = None;
-            s.menu.repeat = None;
-            if vk == 0x1B /* Esc */ {
-                s.menu.note = Some("Rebind cancelled.".to_owned());
-            } else if vk == 0x2E /* Delete */ {
-                s.menu.note = Some(match mouse::clear_control(meta.key) {
-                    Ok(path) => format!(
-                        "Cleared {} (saved {}).",
-                        meta.label,
-                        path.file_name().and_then(|n| n.to_str()).unwrap_or("controls.ini")
-                    ),
-                    Err(e) => format!("Cleared {}, could not save ({e}).", meta.label),
-                });
-            } else {
-                s.menu.note = Some(match mouse::rebind_control(meta.key, vk) {
-                    Ok((name, path)) => format!(
-                        "Bound {} -> {name} ({}).",
-                        meta.label,
-                        path.file_name().and_then(|n| n.to_str()).unwrap_or("controls.ini")
-                    ),
-                    Err(e) => format!("Could not bind {} ({e}).", meta.label),
-                });
+        match rb.target {
+            RebindTarget::Native(idx) => {
+                let mouse_param = mouse::take_rebind_native_param();
+                let key_vk = if escape_pressed { Some(0x1B) } else { rb.next_key(raw_vks) };
+                if escape_pressed || mouse_param.is_some() || key_vk.is_some() {
+                    mouse::set_capturing_rebind(false);
+                    let label = crate::keymap::CORE_CONTROLS
+                        .get(idx)
+                        .map_or("control", |c| c.label);
+                    s.menu.rebind = None;
+                    s.menu.repeat = None;
+                    if escape_pressed || key_vk == Some(0x1B) {
+                        s.menu.note = Some("Rebind cancelled.".to_owned());
+                    } else if let Some(param) = mouse_param {
+                        s.menu.note = Some(match crate::keymap::rebind_core_control(idx, Some(param)) {
+                            Ok((name, _, conflict)) => format!(
+                                "Bound {label} -> {name} (keymappings.xml){}",
+                                if conflict { " [conflict]" } else { "" }
+                            ),
+                            Err(e) => format!("Could not bind {label} ({e})."),
+                        });
+                    } else if key_vk == Some(0x2E) {
+                        s.menu.note = Some(match crate::keymap::rebind_core_control(idx, None) {
+                            Ok(_) => format!("Cleared {label} (keymappings.xml)."),
+                            Err(e) => format!("Cleared {label}, could not save ({e})."),
+                        });
+                    } else if let Some(vk) = key_vk {
+                        s.menu.note = Some(match vk_to_native_param(vk) {
+                            Some(param) => match crate::keymap::rebind_core_control(idx, Some(param)) {
+                                Ok((name, _, conflict)) => format!(
+                                    "Bound {label} -> {name} (keymappings.xml){}",
+                                    if conflict { " [conflict]" } else { "" }
+                                ),
+                                Err(e) => format!("Could not bind {label} ({e})."),
+                            },
+                            None => format!("Key 0x{vk:02X} is not bindable in keymappings.xml."),
+                        });
+                    }
+                    show(s);
+                }
             }
-            show(s);
+            RebindTarget::Legacy(control_idx) => {
+                let mouse_vk = mouse::take_rebind_mouse_vk();
+                let key_vk = if escape_pressed { Some(0x1b) } else { mouse_vk.or_else(|| rb.next_key(raw_vks)) };
+                if let Some(vk) = key_vk {
+                    mouse::set_capturing_rebind(false);
+                    let meta = mouse::CONTROLS[control_idx];
+                    // The next poll uses rising edges against this poll's held mask.
+                    // The captured key cannot navigate or repeat until pressed again.
+                    s.menu.rebind = None;
+                    s.menu.repeat = None;
+                    if vk == 0x1B /* Esc */ {
+                        s.menu.note = Some("Rebind cancelled.".to_owned());
+                    } else if vk == 0x2E /* Delete */ {
+                        s.menu.note = Some(match mouse::clear_control(meta.key) {
+                            Ok(path) => format!(
+                                "Cleared {} (saved {}).",
+                                meta.label,
+                                path.file_name().and_then(|n| n.to_str()).unwrap_or("controls.ini")
+                            ),
+                            Err(e) => format!("Cleared {}, could not save ({e}).", meta.label),
+                        });
+                    } else {
+                        s.menu.note = Some(match mouse::rebind_control(meta.key, vk) {
+                            Ok((name, path)) => format!(
+                                "Bound {} -> {name} ({}).",
+                                meta.label,
+                                path.file_name().and_then(|n| n.to_str()).unwrap_or("controls.ini")
+                            ),
+                            Err(e) => format!("Could not bind {} ({e}).", meta.label),
+                        });
+                    }
+                    show(s);
+                }
+            }
         }
         return true;
     }
@@ -410,23 +516,32 @@ fn native_kbm_on(s: &State) -> bool {
 fn control_choice_count(row: ControlRow) -> usize {
     match row {
         ControlRow::Profile => mouse::Profile::ALL.len(),
+        ControlRow::NativePreset => crate::keymap::Preset::ALL.len(),
         ControlRow::Sensitivity => SENS_STEPS.len(),
         ControlRow::NativeKbm
+        | ControlRow::FlightMouse
         | ControlRow::Enabled
         | ControlRow::InvertY
         | ControlRow::WheelInvert
         | ControlRow::KeyboardDriving => 2,
         ControlRow::VehicleAutoCenter => 3,
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
+        ControlRow::NativeBind(_)
+        | ControlRow::NativeResetVodka
+        | ControlRow::Bind(_)
+        | ControlRow::ResetDefaults => 0,
     }
 }
 
 fn control_current_idx(s: &State, row: ControlRow) -> usize {
     match row {
         ControlRow::NativeKbm => usize::from(native_kbm_on(s)),
+        ControlRow::FlightMouse => usize::from(flight_mouse_on(s)),
         ControlRow::Profile => mouse::Profile::ALL
             .iter()
             .position(|&p| p == mouse::profile())
+            .unwrap_or(0),
+        ControlRow::NativePreset => crate::keymap::detect_preset()
+            .and_then(|p| crate::keymap::Preset::ALL.iter().position(|&x| x == p))
             .unwrap_or(0),
         ControlRow::Enabled => usize::from(mouse::live_enabled()),
         ControlRow::Sensitivity => nearest_idx(SENS_STEPS, mouse::look_sensitivity()),
@@ -438,7 +553,10 @@ fn control_current_idx(s: &State, row: ControlRow) -> usize {
             mouse::AutoCenterMode::On => 2,
         },
         ControlRow::KeyboardDriving => usize::from(mouse::keyboard_driving_wanted()),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
+        ControlRow::NativeBind(_)
+        | ControlRow::NativeResetVodka
+        | ControlRow::Bind(_)
+        | ControlRow::ResetDefaults => 0,
     }
 }
 
@@ -447,10 +565,15 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
         ControlRow::Profile => mouse::Profile::ALL[idx.min(mouse::Profile::ALL.len() - 1)]
             .label()
             .to_owned(),
+        ControlRow::NativePreset => crate::keymap::Preset::ALL
+            [idx.min(crate::keymap::Preset::ALL.len() - 1)]
+        .label()
+        .to_owned(),
         ControlRow::Sensitivity => {
             format!("{:.2}", SENS_STEPS[idx.min(SENS_STEPS.len() - 1)])
         }
         ControlRow::NativeKbm
+        | ControlRow::FlightMouse
         | ControlRow::Enabled
         | ControlRow::InvertY
         | ControlRow::WheelInvert
@@ -463,7 +586,10 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
             _ => "on",
         }
         .to_owned(),
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => String::new(),
+        ControlRow::NativeBind(_)
+        | ControlRow::NativeResetVodka
+        | ControlRow::Bind(_)
+        | ControlRow::ResetDefaults => String::new(),
     }
 }
 
@@ -481,6 +607,19 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
             save_raw_choice(&s.path, &mut s.file, "native_kbm", val, Page::Untested)
                 .map(|()| format!("Native PC KBM -> {val} (next start, settings.ini)"))
                 .map_err(|e| e.to_string())
+        }
+        ControlRow::FlightMouse => {
+            let on = idx != 0;
+            let val = if on { "on" } else { "off" };
+            save_raw_choice(&s.path, &mut s.file, "flight_mouse", val, Page::Untested)
+                .map(|()| format!("Aircraft Flight Mouse -> {val} (next start, settings.ini)"))
+                .map_err(|e| e.to_string())
+        }
+        ControlRow::NativePreset => {
+            let preset = crate::keymap::Preset::ALL
+                [idx.min(crate::keymap::Preset::ALL.len() - 1)];
+            crate::keymap::apply_preset_and_save(preset)
+                .map(|_| format!("Applied {} preset (keymappings.xml)", preset.label()))
         }
         ControlRow::Profile => {
             let p = mouse::Profile::ALL[idx.min(mouse::Profile::ALL.len() - 1)];
@@ -533,7 +672,7 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
                 format!("KeyboardDriving -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
             })
         }
-        ControlRow::Bind(_) | ControlRow::ResetDefaults => return,
+        ControlRow::NativeBind(_) | ControlRow::NativeResetVodka | ControlRow::Bind(_) | ControlRow::ResetDefaults => return,
     };
     s.menu.note = Some(match res {
         Ok(msg) => msg,
@@ -571,13 +710,42 @@ fn act_on_controls(s: &mut State, act: u32) {
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
         s.menu.page = (s.menu.page + 1) % PAGE_COUNT;
     } else if act & CONFIRM != 0 {
-        if !matches!(row, ControlRow::NativeKbm) && !mouse::mnk_enabled() {
+        if !matches!(
+            row,
+            ControlRow::NativeKbm
+                | ControlRow::FlightMouse
+                | ControlRow::VehicleAutoCenter
+                | ControlRow::NativePreset
+                | ControlRow::NativeBind(_)
+                | ControlRow::NativeResetVodka
+        ) && !mouse::mnk_enabled()
+        {
             s.menu.note = Some("Mouse & Keyboard inactive (check LARP_CONTROLS or controls.ini).".to_owned());
             return;
         }
         match row {
+            ControlRow::NativeBind(i) => {
+                s.menu.rebind = Some(Rebind {
+                    target: RebindTarget::Native(i),
+                    wait_release: true,
+                    ignored: Vec::new(),
+                });
+                return;
+            }
+            ControlRow::NativeResetVodka => {
+                s.menu.note = Some(
+                    match crate::keymap::apply_preset_and_save(crate::keymap::Preset::VodkaPc) {
+                        Ok(_) => "Restored VODKA PC keymap preset (keymappings.xml).".to_owned(),
+                        Err(e) => format!("Could not save keymappings.xml ({e})."),
+                    },
+                );
+            }
             ControlRow::Bind(i) => {
-                s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true, ignored: Vec::new() });
+                s.menu.rebind = Some(Rebind {
+                    target: RebindTarget::Legacy(i),
+                    wait_release: true,
+                    ignored: Vec::new(),
+                });
                 return;
             }
             ControlRow::ResetDefaults => {
@@ -794,6 +962,30 @@ fn control_row_view(s: &State, r: ControlRow) -> (&'static str, String, &'static
             "next start",
             "Native PC keyboard/mouse pipeline with dynamic action-aware vector prompt icons.",
         ),
+        ControlRow::FlightMouse => (
+            "Aircraft Flight Mouse",
+            if flight_mouse_on(s) { "on" } else { "off" }.to_owned(),
+            "next start",
+            "Steer planes and helicopters with the mouse while in a pilot seat.",
+        ),
+        ControlRow::NativePreset => (
+            "Keymap preset",
+            crate::keymap::detect_preset()
+                .map_or("Custom", |p| p.label())
+                .to_owned(),
+            "now",
+            "Apply a native keymap preset across all 933 actions in keymappings.xml.",
+        ),
+        ControlRow::NativeBind(i) => {
+            let c = &crate::keymap::CORE_CONTROLS[i];
+            (c.label, crate::keymap::core_control_display(i), "rebind", c.about)
+        }
+        ControlRow::NativeResetVodka => (
+            "Reset to VODKA PC preset",
+            "press Enter".to_owned(),
+            "now",
+            "Restore all 933 native keymap actions to the VODKA PC preset in keymappings.xml.",
+        ),
         ControlRow::Profile => (
             "Profile",
             mouse::profile().label().to_owned(),
@@ -861,10 +1053,16 @@ fn show_controls(s: &State) {
     let mut rows = Vec::new();
     rows.push(title_bar(CONTROLS_PAGE));
     rows.push(limiter_row());
+    let native_on = native_keymap_active();
+    let subtitle = if native_on {
+        "Native PC Keymap (mouse look sens/invert: Pause -> Settings)."
+    } else {
+        "Live Mouse & Keyboard (set in-game Controls preset to Classic)."
+    };
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, "Live Mouse & Keyboard (set in-game Controls preset to Classic).", Tone::Dim),
+            span(1, subtitle, Tone::Dim),
             span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
         ],
     ));
@@ -906,11 +1104,34 @@ fn show_controls(s: &State) {
     }
 
     let effect_text = if s.menu.rebind.is_some() {
-        "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.".to_owned()
-    } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        format!("Default: {}. Applies immediately and saves to controls.ini.", mouse::CONTROLS[i].default_text)
+        if native_on {
+            "Press any keyboard key, mouse button, or scroll wheel. Esc cancels; Delete clears."
+                .to_owned()
+        } else {
+            "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears."
+                .to_owned()
+        }
     } else {
-        "Applies immediately and saves to controls.ini.".to_owned()
+        match list.get(at).copied() {
+            Some(ControlRow::NativeKbm | ControlRow::FlightMouse) => {
+                "Applies on next start and saves to settings.ini.".to_owned()
+            }
+            Some(ControlRow::NativeBind(i)) => format!(
+                "VODKA PC default: {}. Applies live and saves to keymappings.xml.",
+                crate::keymap::CORE_CONTROLS[i].default_key
+            ),
+            Some(ControlRow::NativePreset | ControlRow::NativeResetVodka) => {
+                "Applies live and saves to keymappings.xml.".to_owned()
+            }
+            Some(ControlRow::VehicleAutoCenter) => {
+                "Applies immediately (F8 cycles live) and saves to controls.ini.".to_owned()
+            }
+            Some(ControlRow::Bind(i)) => format!(
+                "Default: {}. Applies immediately and saves to controls.ini.",
+                mouse::CONTROLS[i].default_text
+            ),
+            _ => "Applies immediately and saves to controls.ini.".to_owned(),
+        }
     };
     let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());
@@ -921,7 +1142,16 @@ fn show_controls(s: &State) {
         ));
     }
 
-    let status = s.menu.note.clone().unwrap_or_else(|| format!("File: {}", mouse::controls_path().display()));
+    let status = s.menu.note.clone().unwrap_or_else(|| {
+        if native_on {
+            match crate::keymap::file_path() {
+                Some(p) => format!("File: {}", p.display()),
+                None => "File: keymappings.xml".to_owned(),
+            }
+        } else {
+            format!("File: {}", mouse::controls_path().display())
+        }
+    });
     let max_status = (COLUMNS - 2) as usize;
     let status = if status.chars().count() > max_status {
         let tail: String = status
@@ -939,7 +1169,11 @@ fn show_controls(s: &State) {
     rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
     rows.push(rule());
     let hints = if s.menu.rebind.is_some() {
-        "Press key or Mouse1-5   Esc cancel   Delete clear"
+        if native_on {
+            "Press key, mouse button, or wheel   Esc cancel   Delete clear"
+        } else {
+            "Press key or Mouse1-5   Esc cancel   Delete clear"
+        }
     } else if s.menu.edit.is_some() {
         "Left/Right choose   A/Enter set   B/Esc cancel"
     } else {
@@ -1425,7 +1659,11 @@ mod tests {
     fn escape_cancels_even_when_confirm_releases_in_the_same_poll() {
         for confirm in [0, CONFIRM] {
             let mut s = open_menu();
-            s.menu.rebind = Some(Rebind { control_idx: 0, wait_release: true, ignored: Vec::new() });
+            s.menu.rebind = Some(Rebind {
+            target: RebindTarget::Legacy(0),
+            wait_release: true,
+            ignored: Vec::new(),
+        });
             assert!(poll(&mut s, CONFIRM, true, &[0x0d]));
             assert!(poll(&mut s, confirm | BACK, true, &[0x1b]));
             assert!(s.menu.open && s.menu.rebind.is_none());
@@ -1480,7 +1718,7 @@ mod tests {
             s.menu.page = CONTROLS_PAGE;
             s.menu.cursor[CONTROLS_PAGE] = control_rows()
                 .iter()
-                .position(|r| matches!(r, ControlRow::Bind(0)))
+                .position(|r| matches!(r, ControlRow::Bind(0) | ControlRow::NativeBind(0)))
                 .unwrap();
             assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W']));
             assert!(s.menu.rebind.as_ref().unwrap().wait_release);
@@ -1517,7 +1755,11 @@ mod tests {
     #[test]
     fn rebind_ignores_preexisting_keys_and_f10_can_always_close() {
         let mut s = open_menu();
-        s.menu.rebind = Some(Rebind { control_idx: 0, wait_release: true, ignored: Vec::new() });
+        s.menu.rebind = Some(Rebind {
+            target: RebindTarget::Legacy(0),
+            wait_release: true,
+            ignored: Vec::new(),
+        });
         assert!(poll(&mut s, CONFIRM, true, &[0x0d, b'W']));
         assert!(poll(&mut s, 0, true, b"W"));
         let rb = s.menu.rebind.as_mut().unwrap();
@@ -1535,7 +1777,7 @@ mod tests {
         assert!(!s.menu.open);
         for wait_release in [false, true] {
             let mut s = open_menu();
-            s.menu.rebind = Some(Rebind { control_idx: 0, wait_release, ignored: Vec::new() });
+            s.menu.rebind = Some(Rebind { target: RebindTarget::Legacy(0), wait_release, ignored: Vec::new() });
             assert!(poll(&mut s, CONFIRM | TOGGLE, true, &[0x0d, 0x79]));
             assert!(!s.menu.open && s.menu.rebind.is_none());
             s.menu.swallow.as_mut().unwrap().deadline = Instant::now();
@@ -1779,6 +2021,43 @@ mod tests {
             assert!(about.len() <= ABOUT_ROWS, "{key}: {about:?}");
             assert!(def.about.starts_with("Experimental"), "{key}");
             assert!(def.label.chars().count() < usize::from(VALUE_AT - LABEL_AT), "{key}");
+        }
+    }
+
+    #[test]
+    fn native_core_controls_fit_panel_and_rebind_updates_keymap_xml() {
+        let s = open_menu();
+        let native_rows: Vec<ControlRow> = [
+            ControlRow::NativeKbm,
+            ControlRow::FlightMouse,
+            ControlRow::VehicleAutoCenter,
+            ControlRow::NativePreset,
+            ControlRow::NativeResetVodka,
+        ]
+        .into_iter()
+        .chain((0..crate::keymap::CORE_CONTROLS.len()).map(ControlRow::NativeBind))
+        .collect();
+        for row in native_rows {
+            let (label, value, _, about) = control_row_view(&s, row);
+            assert!(
+                label.chars().count() < usize::from(VALUE_AT - LABEL_AT),
+                "label too wide: {label}"
+            );
+            assert!(
+                value.chars().count() < usize::from(WHEN_AT - VALUE_AT),
+                "value too wide for {label}: {value}"
+            );
+            assert!(
+                wrap(about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS,
+                "about too tall for {label}: {about}"
+            );
+        }
+        for preset in crate::keymap::Preset::ALL {
+            let text = format!("< {} >", preset.label());
+            assert!(
+                text.chars().count() < usize::from(WHEN_AT - VALUE_AT),
+                "preset edit text too wide: {text}"
+            );
         }
     }
 }

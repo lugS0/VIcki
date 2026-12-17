@@ -88,6 +88,7 @@ use crate::contextprobe::joaat;
 use crate::inputnames;
 
 const DEFAULT_TSV: &str = include_str!("keymap_default.tsv");
+pub const DEFAULT_VODKA_PC_XML: &str = include_str!("../../../launcher/public/keymap-vodka-pc.xml");
 
 pub(crate) const KEY_ESCAPE: u32 = 0x1b;
 /// The key Esc is sent as outside the menus (VK 0xE8 is unassigned).
@@ -1023,6 +1024,25 @@ fn render_user(bindings: &[Binding]) -> String {
     s
 }
 
+fn apply_xml_entries(
+    bindings: &mut [Binding],
+    by_id: &HashMap<String, usize>,
+    xml: &str,
+) -> Result<(usize, Vec<String>), String> {
+    let entries = parse_user(xml.trim_start_matches('\u{feff}'))?;
+    let mut used = 0usize;
+    let mut unknown = Vec::new();
+    for (id, slots) in entries {
+        let Some(&i) = by_id.get(&id) else {
+            unknown.push(id);
+            continue;
+        };
+        bindings[i].keys = slots.map(|s| s.and_then(|n| parse_key(&n)));
+        used += 1;
+    }
+    Ok((used, unknown))
+}
+
 fn load() -> Table {
     let (bindings, bad) = parse_default(DEFAULT_TSV);
     if !bad.is_empty() {
@@ -1050,19 +1070,8 @@ fn load() -> Table {
     );
     if let Some(path) = t.path.clone() {
         match std::fs::read_to_string(&path) {
-            Ok(text) => match parse_user(text.trim_start_matches('\u{feff}')) {
-                Ok(entries) => {
-                    let mut used = 0usize;
-                    let mut unknown = Vec::new();
-                    for (id, slots) in entries {
-                        let Some(&i) = t.by_id.get(&id) else {
-                            unknown.push(id);
-                            continue;
-                        };
-                        let keys = slots.map(|s| s.and_then(|n| parse_key(&n)));
-                        t.bindings[i].keys = keys;
-                        used += 1;
-                    }
+            Ok(text) => match apply_xml_entries(&mut t.bindings, &t.by_id, &text) {
+                Ok((used, unknown)) => {
                     tracing::info!(
                         path = %path.display(),
                         differences = used,
@@ -1072,6 +1081,13 @@ fn load() -> Table {
                 }
                 Err(why) => tracing::warn!(path = %path.display(), why, "keymap: the user key mappings file is not as the PC reference's CustomMappings: not used"),
             },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("LARP_KEYMAP_FILE").is_none() => {
+                if let Err(why) = apply_xml_entries(&mut t.bindings, &t.by_id, DEFAULT_VODKA_PC_XML) {
+                    tracing::warn!(why, "keymap: failed to apply embedded VODKA PC preset");
+                } else {
+                    tracing::info!(path = %path.display(), "keymap: no user key mappings file; using embedded VODKA PC preset");
+                }
+            }
             Err(_) => tracing::info!(path = %path.display(), "keymap: no user key mappings file (the table as is)"),
         }
     }
@@ -1346,17 +1362,581 @@ pub fn conflicts() -> Vec<Conflict> {
     conflicts_of(&table().bindings)
 }
 
-/// Writes the user's file (only what differs; `.new` then renamed).
+/// Path to the active user `keymappings.xml` file, if known.
+pub fn file_path() -> Option<PathBuf> {
+    table().path.clone()
+}
+
+fn write_backup(path: &std::path::Path, prev: &[u8]) -> std::io::Result<()> {
+    const MAX_BACKUPS: usize = 10;
+    let dir = path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("backups")
+        .join("keymaps");
+    std::fs::create_dir_all(&dir)?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut candidate = dir.join(format!("keymappings-{secs}.xml"));
+    let mut seq = 1u32;
+    while candidate.exists() {
+        candidate = dir.join(format!("keymappings-{secs}-{seq}.xml"));
+        seq += 1;
+    }
+    let tmp = candidate.with_extension("xml.new");
+    std::fs::write(&tmp, prev)?;
+    std::fs::rename(&tmp, &candidate)?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|ft| ft.is_file()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".xml"))
+            .collect();
+        names.sort();
+        names.reverse();
+        for old in names.into_iter().skip(MAX_BACKUPS) {
+            let _ = std::fs::remove_file(dir.join(old));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the user's file (only what differs; rotating backups + `.new` then renamed).
 pub fn save() -> Result<PathBuf, String> {
     let t = table();
     let path = t.path.clone().ok_or("no place for keymappings.xml")?;
     let text = render_user(&t.bindings);
     drop(t);
+    if let Ok(prev) = std::fs::read(&path)
+        && prev != text.as_bytes()
+        && let Err(e) = write_backup(&path, &prev)
+    {
+        tracing::warn!(path = %path.display(), error = %e, "keymap: failed to write rotating backup");
+    }
     let tmp = path.with_extension("xml.new");
     std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     tracing::info!(path = %path.display(), "keymap: user key mappings written (only what differs)");
     Ok(path)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    VodkaPc,
+    VodkaPcTkl,
+    Gta5Pc,
+    Gta5PcTkl,
+    EngineDefault,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 5] = [
+        Preset::VodkaPc,
+        Preset::VodkaPcTkl,
+        Preset::Gta5Pc,
+        Preset::Gta5PcTkl,
+        Preset::EngineDefault,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Preset::VodkaPc => "VODKA PC",
+            Preset::VodkaPcTkl => "VODKA PC (TKL)",
+            Preset::Gta5Pc => "GTA V PC",
+            Preset::Gta5PcTkl => "GTA V PC (TKL)",
+            Preset::EngineDefault => "Engine Default",
+        }
+    }
+}
+
+const GTA5_VS_VODKA_OVERRIDES: &[(&str, [Option<&str>; 2])] = &[
+    ("INPUT_CONTEXT", [Some("KEY_G"), None]),
+    ("INPUT_COVER", [Some("KEY_Q"), None]),
+    ("INPUT_DETONATE", [Some("KEY_G"), None]),
+    ("INPUT_FOCUS_CAM_HOLD", [Some("KEY_N"), None]),
+    ("INPUT_PING", [Some("KEY_N"), None]),
+    ("INPUT_PING_SP", [Some("KEY_N"), None]),
+    ("INPUT_QUICK_THROW_AIM", [Some("KEY_Q"), Some("MOUSE_EXTRABTN1")]),
+    ("INPUT_SPECIAL_ABILITY", [Some("KEY_CAPITAL"), None]),
+    ("INPUT_SPECIAL_ABILITY_PC", [Some("KEY_CAPITAL"), None]),
+    ("INPUT_TALK", [Some("KEY_G"), None]),
+    ("INPUT_VEH_FLY_YAW_LEFT", [Some("KEY_A"), None]),
+    ("INPUT_VEH_FLY_YAW_RIGHT", [Some("KEY_D"), None]),
+    ("INPUT_VEH_HORN", [Some("KEY_E"), None]),
+    ("INPUT_DIVE", [Some("KEY_Q"), None]),
+    ("INPUT_QUICK_THROW", [Some("KEY_T"), Some("MOUSE_EXTRABTN2")]),
+];
+
+fn tkl_swap_param(param: u32) -> u32 {
+    match param {
+        0x68 => 0x49,
+        0x65 => 0x4b,
+        0x64 => 0x4a,
+        0x66 => 0x4c,
+        0x67 => 0x55,
+        0x69 => 0x4f,
+        other => other,
+    }
+}
+
+fn apply_preset_to(bindings: &mut [Binding], by_id: &HashMap<String, usize>, preset: Preset) {
+    for b in bindings.iter_mut() {
+        b.keys = b.defaults;
+    }
+    if preset == Preset::EngineDefault {
+        return;
+    }
+    let _ = apply_xml_entries(bindings, by_id, DEFAULT_VODKA_PC_XML);
+    if matches!(preset, Preset::Gta5Pc | Preset::Gta5PcTkl) {
+        for &(id, slots) in GTA5_VS_VODKA_OVERRIDES {
+            if let Some(&i) = by_id.get(id) {
+                bindings[i].keys = slots.map(|s| s.and_then(parse_key));
+            }
+        }
+    }
+    if matches!(preset, Preset::VodkaPcTkl | Preset::Gta5PcTkl) {
+        for b in bindings.iter_mut() {
+            if b.keys[0].is_some()
+                && matches!(b.keys[1], Some(0xfd | 0x62 | 0x64 | 0x65 | 0x66 | 0x68))
+            {
+                b.keys[1] = None;
+            }
+            b.keys[0] = b.keys[0].map(tkl_swap_param);
+            b.keys[1] = b.keys[1].map(tkl_swap_param);
+        }
+    }
+}
+
+fn preset_signatures() -> &'static [(Preset, Vec<[Option<u32>; 2]>); 5] {
+    static SIGS: LazyLock<[(Preset, Vec<[Option<u32>; 2]>); 5]> = LazyLock::new(|| {
+        let (base, _) = parse_default(DEFAULT_TSV);
+        let by_id: HashMap<String, usize> = base.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
+        Preset::ALL.map(|preset| {
+            let mut copy = base.clone();
+            apply_preset_to(&mut copy, &by_id, preset);
+            let keys = copy.into_iter().map(|b| b.keys).collect();
+            (preset, keys)
+        })
+    });
+    &SIGS
+}
+
+pub fn detect_preset() -> Option<Preset> {
+    let cur: Vec<[Option<u32>; 2]> = {
+        let t = table();
+        t.bindings.iter().map(|b| b.keys).collect()
+    };
+    preset_signatures()
+        .iter()
+        .find(|(_, keys)| *keys == cur)
+        .map(|(preset, _)| *preset)
+}
+
+pub fn apply_preset_and_save(preset: Preset) -> Result<PathBuf, String> {
+    {
+        let mut t = table();
+        let Table { bindings, by_id, .. } = &mut *t;
+        apply_preset_to(bindings, by_id, preset);
+        bump();
+    }
+    let path = save()?;
+    apply();
+    Ok(path)
+}
+
+pub fn human_key_name(param: u32) -> String {
+    match param {
+        0x1000 => return "Mouse Left".to_owned(),
+        0x1001 => return "Mouse Right".to_owned(),
+        0x1002 => return "Mouse Middle".to_owned(),
+        0x1003 => return "Mouse 4".to_owned(),
+        0x1004 => return "Mouse 5".to_owned(),
+        0x1005 => return "Mouse 6".to_owned(),
+        0x1006 => return "Mouse 7".to_owned(),
+        0x1007 => return "Mouse 8".to_owned(),
+        0x1008 => return "Wheel Up".to_owned(),
+        0x1009 => return "Wheel Down".to_owned(),
+        _ => {}
+    }
+    let Some(raw) = inputnames::first_name(param) else {
+        return format!("{param:#x}");
+    };
+    let Some(rest) = raw.strip_prefix("KEY_") else {
+        return raw.to_owned();
+    };
+    match rest {
+        "LCONTROL" => "Left Ctrl".to_owned(),
+        "RCONTROL" => "Right Ctrl".to_owned(),
+        "LSHIFT" => "Left Shift".to_owned(),
+        "RSHIFT" => "Right Shift".to_owned(),
+        "LMENU" => "Left Alt".to_owned(),
+        "RMENU" => "Right Alt".to_owned(),
+        "RETURN" => "Enter".to_owned(),
+        "NUMPADENTER" => "Num Enter".to_owned(),
+        "ESCAPE" => "Esc".to_owned(),
+        "TAB" => "Tab".to_owned(),
+        "UP" => "Up".to_owned(),
+        "DOWN" => "Down".to_owned(),
+        "LEFT" => "Left".to_owned(),
+        "RIGHT" => "Right".to_owned(),
+        "HOME" => "Home".to_owned(),
+        "END" => "End".to_owned(),
+        "PAUSE" => "Pause".to_owned(),
+        "BACK" => "Backspace".to_owned(),
+        "CAPITAL" => "Caps Lock".to_owned(),
+        "SPACE" => "Space".to_owned(),
+        "LBRACKET" => "[".to_owned(),
+        "RBRACKET" => "]".to_owned(),
+        "SEMICOLON" => ";".to_owned(),
+        "APOSTROPHE" => "'".to_owned(),
+        "COMMA" => ",".to_owned(),
+        "PERIOD" => ".".to_owned(),
+        "SLASH" => "/".to_owned(),
+        "BACKSLASH" => "\\".to_owned(),
+        "GRAVE" => "`".to_owned(),
+        "MINUS" => "-".to_owned(),
+        "PLUS" | "EQUALS" => "=".to_owned(),
+        "PAGEUP" | "PRIOR" => "PgUp".to_owned(),
+        "PAGEDOWN" | "NEXT" => "PgDn".to_owned(),
+        "SNAPSHOT" | "SYSRQ" => "PrtSc".to_owned(),
+        "INSERT" => "Ins".to_owned(),
+        "DELETE" => "Del".to_owned(),
+        "MULTIPLY" => "Num *".to_owned(),
+        "ADD" => "Num +".to_owned(),
+        "SUBTRACT" => "Num -".to_owned(),
+        "DECIMAL" => "Num .".to_owned(),
+        "DIVIDE" => "Num /".to_owned(),
+        _ if rest.starts_with("NUMPAD") && rest.len() == 7 => format!("Num {}", &rest[6..]),
+        _ => rest.to_owned(),
+    }
+}
+
+pub struct CoreControl {
+    pub label: &'static str,
+    pub default_key: &'static str,
+    pub about: &'static str,
+    pub targets: &'static [(&'static str, usize)],
+}
+
+pub const CORE_CONTROLS: &[CoreControl] = &[
+    CoreControl {
+        label: "Move forward",
+        default_key: "W",
+        about: "Move forward on foot and while swimming.",
+        targets: &[("INPUT_MOVE_UD:UP", 0), ("INPUT_MOVE_UP_ONLY", 0), ("INPUT_SCRIPT_LEFT_AXIS_Y:UP", 0), ("0xEFD855C7:UP", 0), ("0x2732ADE4:UP", 0), ("0x4F754720:UP", 0), ("0xD0D80FBD:UP", 0)],
+    },
+    CoreControl {
+        label: "Move backward",
+        default_key: "S",
+        about: "Move backward on foot and while swimming.",
+        targets: &[("INPUT_MOVE_DOWN_ONLY", 0), ("INPUT_MOVE_UD:DOWN", 0), ("INPUT_SCRIPT_LEFT_AXIS_Y:DOWN", 0), ("0xEFD855C7:DOWN", 0), ("0x2732ADE4:DOWN", 0), ("0x4F754720:DOWN", 0), ("0xD0D80FBD:DOWN", 0)],
+    },
+    CoreControl {
+        label: "Strafe left",
+        default_key: "A",
+        about: "Strafe left on foot.",
+        targets: &[("INPUT_MOVE_LEFT_ONLY", 0), ("INPUT_MOVE_LR:LEFT", 0), ("INPUT_SCRIPT_LEFT_AXIS_X:LEFT", 0), ("0x53391C87:LEFT", 0), ("0x8EAE0B66:LEFT", 0), ("0x91B52A34:LEFT", 0), ("0xB2F45B72:LEFT", 0)],
+    },
+    CoreControl {
+        label: "Strafe right",
+        default_key: "D",
+        about: "Strafe right on foot.",
+        targets: &[("INPUT_MOVE_LR:RIGHT", 0), ("INPUT_MOVE_RIGHT_ONLY", 0), ("INPUT_SCRIPT_LEFT_AXIS_X:RIGHT", 0), ("0x53391C87:RIGHT", 0), ("0x8EAE0B66:RIGHT", 0), ("0x91B52A34:RIGHT", 0), ("0xB2F45B72:RIGHT", 0)],
+    },
+    CoreControl {
+        label: "Sprint",
+        default_key: "Left Shift",
+        about: "Sprint on foot and swim faster.",
+        targets: &[("INPUT_SPRINT", 0)],
+    },
+    CoreControl {
+        label: "Jump / Climb",
+        default_key: "Space",
+        about: "Jump, vault, and climb on foot.",
+        targets: &[("INPUT_JUMP", 0), ("0x6B4B1347", 0), ("0x61490738", 0), ("0x72E56985", 1)],
+    },
+    CoreControl {
+        label: "Crouch / Duck",
+        default_key: "Left Ctrl",
+        about: "Crouch, sneak, and combat dive on foot.",
+        targets: &[("INPUT_DUCK", 0), ("0x20A15217", 0), ("INPUT_DIVE", 0)],
+    },
+    CoreControl {
+        label: "Look behind",
+        default_key: "C",
+        about: "Look behind you on foot and in vehicles.",
+        targets: &[("INPUT_LOOK_BEHIND", 0), ("0xE5840C9C", 0)],
+    },
+    CoreControl {
+        label: "Special ability",
+        default_key: "Caps Lock",
+        about: "Trigger character special ability.",
+        targets: &[("INPUT_SPECIAL_ABILITY", 0), ("INPUT_SPECIAL_ABILITY_PC", 0)],
+    },
+    CoreControl {
+        label: "Attack / Fire",
+        default_key: "Mouse Left",
+        about: "Fire weapon, draw weapon, and melee grapple on foot.",
+        targets: &[("INPUT_ATTACK", 0), ("INPUT_DRAW_WEAPON", 0), ("INPUT_MELEE_FIRE", 0), ("INPUT_MELEE_FIRE_HOLD_ON", 0), ("INPUT_MELEE_GRAPPLE", 0), ("INPUT_MELEE_GRAPPLE_AUTO_GRAB", 0), ("INPUT_MELEE_GRAPPLE_HOLD_ON", 0), ("INPUT_MELEE_GRAPPLE_RELEASE", 0)],
+    },
+    CoreControl {
+        label: "Aim",
+        default_key: "Mouse Right",
+        about: "Aim weapon and melee lock-on strafe.",
+        targets: &[("INPUT_AIM", 0), ("INPUT_MELEE_STRAFE", 0)],
+    },
+    CoreControl {
+        label: "Reload / Melee",
+        default_key: "R",
+        about: "Reload weapon, melee attack, and shove.",
+        targets: &[("INPUT_RELOAD", 0), ("INPUT_MELEE_ATTACK", 0), ("INPUT_MELEE_ATTACK_HEAVY", 0), ("INPUT_MELEE_ATTACK_HOLD_ON", 0), ("INPUT_MELEE_ATTACK_LIGHT", 0), ("INPUT_SHOVE", 0), ("INPUT_THROW_CANCEL", 0), ("0x28CA46BF", 0), ("INPUT_MELEE_GRAPPLE_ATTACK", 0), ("INPUT_MELEE_GRAPPLE_ATTACK_HEAVY", 0), ("INPUT_MELEE_GRAPPLE_ATTACK_HOLD_ON", 0), ("INPUT_MELEE_GRAPPLE_ATTACK_LIGHT", 0)],
+    },
+    CoreControl {
+        label: "Take cover",
+        default_key: "Q",
+        about: "Take cover and quick-throw aim on foot.",
+        targets: &[("INPUT_COVER", 0), ("INPUT_QUICK_THROW_AIM", 0), ("0x36423803", 0)],
+    },
+    CoreControl {
+        label: "Weapon wheel / Holster",
+        default_key: "Tab",
+        about: "Open weapon/item wheel and toggle weapon holster.",
+        targets: &[("INPUT_OPEN_WHEEL_MENU", 0), ("INPUT_TOGGLE_HOLSTER", 0), ("INPUT_VEH_TOGGLE_HOLSTER", 0), ("INPUT_PARACHUTE_TOGGLE_HOLSTER", 0), ("INPUT_PICKUP", 0), ("0xC294BF44", 0), ("INPUT_EMOTE_GROUP_LINK", 0)],
+    },
+    CoreControl {
+        label: "Next weapon",
+        default_key: "Wheel Down",
+        about: "Cycle to the next weapon or zoom out sniper.",
+        targets: &[("INPUT_NEXT_WEAPON", 0), ("INPUT_SELECT_NEXT_WEAPON", 0), ("INPUT_SNIPER_ZOOM_OUT", 0)],
+    },
+    CoreControl {
+        label: "Previous weapon",
+        default_key: "Wheel Up",
+        about: "Cycle to the previous weapon, iron sight, or zoom in sniper.",
+        targets: &[("INPUT_PREV_WEAPON", 0), ("INPUT_SELECT_PREV_WEAPON", 0), ("INPUT_IRON_SIGHT", 0), ("INPUT_SNIPER_ZOOM_IN", 0)],
+    },
+    CoreControl {
+        label: "Quick throw grenade",
+        default_key: "G",
+        about: "Throw equipped grenade or throwable while aiming/on foot.",
+        targets: &[("INPUT_QUICK_THROW", 0)],
+    },
+    CoreControl {
+        label: "Detonate explosive",
+        default_key: "T",
+        about: "Detonate placed sticky bombs.",
+        targets: &[("INPUT_DETONATE", 0)],
+    },
+    CoreControl {
+        label: "Switch firing mode",
+        default_key: "B",
+        about: "Switch weapon firing mode when supported.",
+        targets: &[("INPUT_SWITCH_FIRING_MODE", 0)],
+    },
+    CoreControl {
+        label: "Switch aim shoulder",
+        default_key: "X",
+        about: "Switch camera shoulder while aiming.",
+        targets: &[("INPUT_SWITCH_SHOULDER", 0), ("0xF2B5002A", 0)],
+    },
+    CoreControl {
+        label: "Enter / Exit vehicle",
+        default_key: "F",
+        about: "Enter or exit vehicles.",
+        targets: &[("INPUT_ENTER", 0), ("INPUT_VEH_EXIT", 0)],
+    },
+    CoreControl {
+        label: "Interact / Loot / Buy",
+        default_key: "E",
+        about: "Primary context interact, loot, rob, and buy.",
+        targets: &[("INPUT_CONTEXT_Y", 0), ("INPUT_DYNAMIC_SCENARIO", 0), ("INPUT_INTERACT_LOCKON_ROB", 0), ("INPUT_INTERACT_LOCKON_Y", 0), ("INPUT_LOOT", 0), ("INPUT_LOOT2", 0), ("INPUT_SHOP_BUY", 0), ("0x23A58864", 0), ("0x47496305", 0), ("0xC231BB0F", 0), ("0xF2BB78BB", 0)],
+    },
+    CoreControl {
+        label: "Talk / Secondary context",
+        default_key: "Right",
+        about: "Secondary context prompt and NPC talk.",
+        targets: &[("INPUT_CONTEXT", 0), ("INPUT_TALK", 0)],
+    },
+    CoreControl {
+        label: "Open phone",
+        default_key: "Up",
+        about: "Open in-game phone.",
+        targets: &[("INPUT_PHONE", 0), ("0xBD38566B", 0)],
+    },
+    CoreControl {
+        label: "Open map",
+        default_key: "M",
+        about: "Open map / select menu.",
+        targets: &[("INPUT_MAP", 0), ("INPUT_FRONTEND_SELECT", 0), ("INPUT_GAME_MENU_SELECT", 0), ("INPUT_MAP_MENU_SELECT", 0)],
+    },
+    CoreControl {
+        label: "Cycle camera view",
+        default_key: "V",
+        about: "Cycle camera distance and cinematic camera.",
+        targets: &[("INPUT_NEXT_CAMERA", 0), ("INPUT_CINEMATIC_CAM", 0), ("INPUT_FOCUS_CAM", 0)],
+    },
+    CoreControl {
+        label: "Reveal HUD / Radar",
+        default_key: "Z",
+        about: "Reveal HUD and cycle minimap/radar mode.",
+        targets: &[("INPUT_REVEAL_HUD", 0), ("INPUT_SELECT_RADAR_MODE", 0), ("INPUT_MAINTAIN_RADAR_MODE", 0), ("INPUT_HUD_SPECIAL", 0), ("INPUT_SIMPLE_RADAR", 0)],
+    },
+    CoreControl {
+        label: "Vehicle accelerate",
+        default_key: "W",
+        about: "Accelerate in land vehicles.",
+        targets: &[("INPUT_VEH_ACCELERATE", 0), ("INPUT_VEH_CAR_ACCELERATE", 0), ("0x16C4FD80", 0), ("0x231477F0:UP", 0)],
+    },
+    CoreControl {
+        label: "Vehicle brake / reverse",
+        default_key: "S",
+        about: "Brake or reverse in land vehicles.",
+        targets: &[("INPUT_VEH_BRAKE", 0), ("INPUT_VEH_CAR_BRAKE", 0), ("0x231477F0:DOWN", 0), ("0x377FA74F", 0)],
+    },
+    CoreControl {
+        label: "Vehicle steer left",
+        default_key: "A",
+        about: "Steer left in land vehicles.",
+        targets: &[("INPUT_VEH_CAR_TURN_LEFT_ONLY", 0), ("INPUT_VEH_CAR_TURN_LR:LEFT", 0), ("INPUT_VEH_MOVE_LEFT_ONLY", 0), ("INPUT_VEH_MOVE_LR:LEFT", 0)],
+    },
+    CoreControl {
+        label: "Vehicle steer right",
+        default_key: "D",
+        about: "Steer right in land vehicles.",
+        targets: &[("INPUT_VEH_CAR_TURN_LR:RIGHT", 0), ("INPUT_VEH_CAR_TURN_RIGHT_ONLY", 0), ("INPUT_VEH_MOVE_LR:RIGHT", 0), ("INPUT_VEH_MOVE_RIGHT_ONLY", 0)],
+    },
+    CoreControl {
+        label: "Vehicle handbrake",
+        default_key: "Space",
+        about: "Vehicle handbrake and jump.",
+        targets: &[("INPUT_VEH_HANDBRAKE", 0), ("INPUT_VEH_JUMP", 0), ("0x413686D7", 0)],
+    },
+    CoreControl {
+        label: "Vehicle horn",
+        default_key: "E",
+        about: "Sound horn in vehicles.",
+        targets: &[("INPUT_VEH_HORN", 0)],
+    },
+    CoreControl {
+        label: "Vehicle headlights",
+        default_key: "H",
+        about: "Toggle headlights and convertible roof in vehicles.",
+        targets: &[("INPUT_VEH_HEADLIGHT", 0), ("INPUT_VEH_HEADLIGHT_NEXT", 0), ("INPUT_VEH_ROOF", 0)],
+    },
+    CoreControl {
+        label: "Vehicle radio wheel",
+        default_key: "Q",
+        about: "Open radio wheel / vehicle menu while driving.",
+        targets: &[("0x3C99CA5C", 0), ("INPUT_VEH_OPEN_VEHICLE_MENU", 0)],
+    },
+    CoreControl {
+        label: "Aircraft / Boat throttle up",
+        default_key: "W",
+        about: "Increase throttle in aircraft and boats.",
+        targets: &[("INPUT_VEH_BOAT_ACCELERATE", 0), ("INPUT_VEH_FLY_THROTTLE_UP", 0), ("INPUT_VEH_OAR_DRIVEN_BOAT_ACCELERATE", 0), ("INPUT_VEH_PLANE_THROTTLE_UP", 0)],
+    },
+    CoreControl {
+        label: "Aircraft / Boat throttle dn",
+        default_key: "S",
+        about: "Decrease throttle or brake in aircraft and boats.",
+        targets: &[("INPUT_VEH_BOAT_BRAKE", 0), ("INPUT_VEH_FLY_THROTTLE_DOWN", 0), ("INPUT_VEH_PLANE_THROTTLE_DOWN", 0)],
+    },
+    CoreControl {
+        label: "Aircraft pitch forward",
+        default_key: "Num 8",
+        about: "Pitch aircraft / submarine nose down.",
+        targets: &[("INPUT_VEH_FLY_PITCH_UD:UP", 0), ("INPUT_VEH_FLY_PITCH_UP_ONLY", 0), ("INPUT_VEH_PLANE_PITCH_UD:UP", 0), ("INPUT_VEH_PLANE_PITCH_UP_ONLY", 0), ("INPUT_VEH_SUB_PITCH_UP_ONLY", 0)],
+    },
+    CoreControl {
+        label: "Aircraft pitch back",
+        default_key: "Num 5",
+        about: "Pitch aircraft / submarine nose up.",
+        targets: &[("INPUT_VEH_FLY_PITCH_DOWN_ONLY", 0), ("INPUT_VEH_FLY_PITCH_UD:DOWN", 0), ("INPUT_VEH_PLANE_PITCH_DOWN_ONLY", 0), ("INPUT_VEH_PLANE_PITCH_UD:DOWN", 0), ("INPUT_VEH_SUB_PITCH_DOWN_ONLY", 0)],
+    },
+    CoreControl {
+        label: "Aircraft roll left",
+        default_key: "Num 4",
+        about: "Roll aircraft left.",
+        targets: &[("INPUT_VEH_FLY_ROLL_LEFT_ONLY", 0), ("INPUT_VEH_FLY_ROLL_LR:LEFT", 0), ("INPUT_VEH_PLANE_ROLL_LEFT_ONLY", 0), ("INPUT_VEH_PLANE_ROLL_LR:LEFT", 0)],
+    },
+    CoreControl {
+        label: "Aircraft roll right",
+        default_key: "Num 6",
+        about: "Roll aircraft right.",
+        targets: &[("INPUT_VEH_FLY_ROLL_LR:RIGHT", 0), ("INPUT_VEH_FLY_ROLL_RIGHT_ONLY", 0), ("INPUT_VEH_PLANE_ROLL_LR:RIGHT", 0), ("INPUT_VEH_PLANE_ROLL_RIGHT_ONLY", 0)],
+    },
+    CoreControl {
+        label: "Aircraft yaw left",
+        default_key: "Q",
+        about: "Yaw / rudder left in helicopters and planes.",
+        targets: &[("INPUT_VEH_FLY_YAW_LEFT", 0)],
+    },
+    CoreControl {
+        label: "Aircraft yaw right",
+        default_key: "E",
+        about: "Yaw / rudder right in helicopters and planes.",
+        targets: &[("INPUT_VEH_FLY_YAW_RIGHT", 0)],
+    },
+    CoreControl {
+        label: "Aircraft VTOL / flight mode",
+        default_key: "G",
+        about: "Toggle VTOL / vertical flight mode.",
+        targets: &[("INPUT_VEH_FLY_VERTICAL_FLIGHT_MODE", 0)],
+    },
+];
+
+pub fn core_control_display(idx: usize) -> String {
+    let Some(ctrl) = CORE_CONTROLS.get(idx) else {
+        return "none".to_owned();
+    };
+    let t = table();
+    let mut vals: Vec<Option<u32>> = Vec::with_capacity(ctrl.targets.len());
+    for &(id, slot) in ctrl.targets {
+        if let Some(&i) = t.by_id.get(id) {
+            vals.push(t.bindings[i].keys[slot]);
+        }
+    }
+    let Some(&first) = vals.first() else {
+        return "none".to_owned();
+    };
+    if vals.iter().all(|&v| v == first) {
+        first.map_or_else(|| "none".to_owned(), human_key_name)
+    } else {
+        "Mixed".to_owned()
+    }
+}
+
+pub fn rebind_core_control(idx: usize, key: Option<u32>) -> Result<(String, PathBuf, bool), String> {
+    let ctrl = CORE_CONTROLS
+        .get(idx)
+        .ok_or_else(|| format!("unknown core control {idx}"))?;
+    if let Some(k) = key
+        && !(k < 0x100 && k != KEY_ESC_GAME && !is_alias(k) || (MOUSE_FIRST..MOUSE_END).contains(&k))
+    {
+        return Err(format!("{k:#x} is not a bindable key or mouse button"));
+    }
+    let has_conflict = {
+        let mut t = table();
+        for &(id, slot) in ctrl.targets {
+            if slot <= 1
+                && let Some(&i) = t.by_id.get(id)
+            {
+                t.bindings[i].keys[slot] = key;
+            }
+        }
+        bump();
+        let target_ids: HashSet<&str> = ctrl.targets.iter().map(|&(id, _)| id).collect();
+        conflicts_of(&t.bindings)
+            .iter()
+            .any(|c| target_ids.contains(c.first.as_str()) || target_ids.contains(c.second.as_str()))
+    };
+    let path = save()?;
+    apply();
+    let label = key.map_or_else(|| "none".to_owned(), human_key_name);
+    Ok((label, path, has_conflict))
 }
 
 /// Asks for the title's compile of its control data (in the mapper's next
@@ -2040,5 +2620,31 @@ mod tests {
             measured_sets().iter().any(|s| s.contains(&0x9e5e_209e) && s.contains(&0xf5a6_38b9)),
             "PrecisionAimContext + OnFoot in keymap_contexts.tsv"
         );
+    }
+
+    #[test]
+    fn core_controls_targets_exist_and_match_vodka_pc_defaults() {
+        let (mut bindings, _) = parse_default(DEFAULT_TSV);
+        let by_id: HashMap<String, usize> = bindings.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
+        apply_preset_to(&mut bindings, &by_id, Preset::VodkaPc);
+        for (idx, ctrl) in CORE_CONTROLS.iter().enumerate() {
+            assert!(!ctrl.targets.is_empty(), "core control {idx} empty");
+            let mut vals = Vec::new();
+            for &(id, slot) in ctrl.targets {
+                assert!(slot <= 1, "{id} slot {slot}");
+                let &bi = by_id.get(id).unwrap_or_else(|| panic!("missing core control target {id}"));
+                vals.push(bindings[bi].keys[slot]);
+            }
+            let first = vals[0];
+            assert!(
+                vals.iter().all(|&v| v == first),
+                "core control {} ({}) targets disagree under VODKA PC: {:?}",
+                idx,
+                ctrl.label,
+                vals
+            );
+            let shown = first.map_or_else(|| "none".to_owned(), human_key_name);
+            assert_eq!(shown, ctrl.default_key, "core control {} ({})", idx, ctrl.label);
+        }
     }
 }

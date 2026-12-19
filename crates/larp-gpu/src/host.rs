@@ -1351,7 +1351,7 @@ pub(crate) fn retire<T: 'static>(object: T) {
         }
     }
     RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
-    if crate::renderopt::release_held()
+    if crate::renderopt::reaper_enabled()
         && std::any::TypeId::of::<T>() == std::any::TypeId::of::<ID3D12Resource>()
     {
         drop_retired([Retired(Box::new(object))]);
@@ -1393,7 +1393,7 @@ fn drop_retired(objects: impl IntoIterator<Item = Retired>) {
         resources,
         &TARGET_VIEW_EPOCH,
         crate::renderopt::Reaped::new,
-        crate::renderopt::release_held().then_some(crate::renderopt::reap),
+        crate::renderopt::reaper_enabled().then_some(crate::renderopt::reap),
     );
 }
 
@@ -2158,12 +2158,11 @@ pub fn on_background_thread(bind: fn(bool)) {
     let _ = ON_BACKGROUND_THREAD.set(bind);
 }
 
-// Spare full-speed core pool registry (kept so the HLE side can register;
-// the GPU crate now follows upstream scheduling and does not consume it).
 static ON_SPARE_FAST_THREAD: OnceLock<fn()> = OnceLock::new();
 static SPARE_FAST_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Sets what helper threads call to bind onto spare full-speed cores.
+/// Sets what helper threads call to bind onto spare full-speed cores
+/// (e.g. the non-title CCD on multi-CCD Ryzen CPUs).
 pub fn on_spare_fast_thread(start: fn()) {
     let _ = ON_SPARE_FAST_THREAD.set(start);
 }
@@ -2171,6 +2170,16 @@ pub fn on_spare_fast_thread(start: fn()) {
 /// Records the number of logical processors in the spare full-speed core pool.
 pub fn set_spare_fast_threads(count: usize) {
     SPARE_FAST_THREADS.store(count, Ordering::Relaxed);
+}
+
+pub(crate) fn spare_fast_threads() -> usize {
+    SPARE_FAST_THREADS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn spare_fast_thread() {
+    if let Some(start) = ON_SPARE_FAST_THREAD.get() {
+        start();
+    }
 }
 
 /// Records the number of logical processors bound to title/frame threads.

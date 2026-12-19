@@ -1831,7 +1831,5 @@ export default {
   "{0} of {1} mods are on": "{0} von {1} Mods sind aktiv",
   "Mods are off": "Mods sind aus",
   "Add a mod": "Mod hinzufügen",
-  "Open mods folder": "Mod-Ordner öffnen",
-  "Fast Ray-Tracing Builds (Experimental)": "Schnelle Raytracing-Builds (Experimentell)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Speichert Raytracing-Größenabfragen zwischen, bündelt CPU-Deskriptorlesevorgänge und nutzt schnelle BVH-Builds für dynamische Objekte."
+  "Open mods folder": "Mod-Ordner öffnen"
 } satisfies Record<string, string>

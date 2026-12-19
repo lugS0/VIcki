@@ -2020,7 +2020,5 @@ export default {
   "{0} of {1} mods are on": "已启用 {0}/{1} 个模组",
   "Mods are off": "模组已关闭",
   "Add a mod": "添加模组",
-  "Open mods folder": "打开模组文件夹",
-  "Fast Ray-Tracing Builds (Experimental)": "快速光线追踪构建（实验性）",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "缓存光线追踪大小查询、批量读取 CPU 描述符，并对动态对象使用快速 BVH 构建。"
+  "Open mods folder": "打开模组文件夹"
 } satisfies Record<string, string>

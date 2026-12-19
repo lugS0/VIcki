@@ -2060,7 +2060,5 @@ export default {
   "{0} of {1} mods are on": "{0} mods activés sur {1}",
   "Mods are off": "Les mods sont désactivés",
   "Add a mod": "Ajouter un mod",
-  "Open mods folder": "Ouvrir le dossier des mods",
-  "Fast Ray-Tracing Builds (Experimental)": "Construction rapide du ray tracing (Expérimental)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Met en cache les requêtes de taille du ray tracing, regroupe les lectures de descripteurs CPU et utilise des constructions BVH rapides pour les objets dynamiques."
+  "Open mods folder": "Ouvrir le dossier des mods"
 } satisfies Record<string, string>

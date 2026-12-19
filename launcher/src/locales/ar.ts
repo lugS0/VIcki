@@ -1831,7 +1831,5 @@ export default {
   "{0} of {1} mods are on": "التعديلات المفعّلة: {0} من {1}",
   "Mods are off": "التعديلات متوقفة",
   "Add a mod": "إضافة تعديل",
-  "Open mods folder": "فتح مجلد التعديلات",
-  "Fast Ray-Tracing Builds (Experimental)": "بناء تتبّع الأشعة السريع (تجريبي)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "يخزّن استعلامات حجم تتبّع الأشعة مؤقتًا، ويجمّع قراءات واصفات المعالج، ويستخدم بناء BVH سريعًا للكائنات الديناميكية."
+  "Open mods folder": "فتح مجلد التعديلات"
 } satisfies Record<string, string>

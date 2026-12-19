@@ -1831,7 +1831,5 @@ export default {
   "{0} of {1} mods are on": "{1} moddan {0} tanesi açık",
   "Mods are off": "Modlar kapalı",
   "Add a mod": "Mod ekle",
-  "Open mods folder": "Mod klasörünü aç",
-  "Fast Ray-Tracing Builds (Experimental)": "Hızlı Işın İzleme Derlemeleri (Deneysel)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Işın izleme boyut sorgularını önbelleğe alır, CPU tanımlayıcı okumalarını toplar ve dinamik nesneler için hızlı BVH derlemesi kullanır."
+  "Open mods folder": "Mod klasörünü aç"
 } satisfies Record<string, string>

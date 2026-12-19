@@ -1987,7 +1987,5 @@ export default {
   "{0} of {1} mods are on": "MOD {1} 個中 {0} 個がオン",
   "Mods are off": "MOD はオフです",
   "Add a mod": "MOD を追加",
-  "Open mods folder": "MOD フォルダーを開く",
-  "Fast Ray-Tracing Builds (Experimental)": "高速レイトレーシングビルド (実験的)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "レイトレーシングのサイズ取得をキャッシュし、CPU ディスクリプタの読み取りを一括処理して、動的オブジェクトに高速 BVH ビルドを使用します。"
+  "Open mods folder": "MOD フォルダーを開く"
 } satisfies Record<string, string>

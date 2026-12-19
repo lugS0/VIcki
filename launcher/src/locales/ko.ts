@@ -2035,7 +2035,5 @@ export default {
   "{0} of {1} mods are on": "모드 {1}개 중 {0}개 켜짐",
   "Mods are off": "모드가 꺼져 있습니다",
   "Add a mod": "모드 추가",
-  "Open mods folder": "모드 폴더 열기",
-  "Fast Ray-Tracing Builds (Experimental)": "고속 레이 트레이싱 빌드 (실험적)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "레이 트레이싱 크기 조회를 캐시하고, CPU 디스크립터 읽기를 일괄 처리하며, 동적 개체에 고속 BVH 빌드를 사용합니다."
+  "Open mods folder": "모드 폴더 열기"
 } satisfies Record<string, string>

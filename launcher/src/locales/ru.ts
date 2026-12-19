@@ -2073,7 +2073,5 @@ export default {
   "{0} of {1} mods are on": "Включено модов: {0} из {1}",
   "Mods are off": "Моды выключены",
   "Add a mod": "Добавить мод",
-  "Open mods folder": "Открыть папку модов",
-  "Fast Ray-Tracing Builds (Experimental)": "Ускоренная сборка трассировки лучей (Экспериментально)",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "Кэширует запросы размера структур трассировки лучей, объединяет чтение дескрипторов на ЦП и использует быструю сборку BVH для динамических объектов."
+  "Open mods folder": "Открыть папку модов"
 } satisfies Record<string, string>

@@ -1240,7 +1240,7 @@ fn boost_owner(rec: &Recording, blocked: bool) {
     if priority_mode().peak_priority() == 0 {
         return;
     }
-    let packed = rec.owner.load(Acquire);
+    let packed = rec.owner.load(SeqCst);
     if let Some((slot, ep)) = unpack_owner(packed) {
         WORKER_SLOTS[slot].boost_if_epoch(ep, false, blocked);
     }
@@ -1436,6 +1436,12 @@ impl Recording {
         self.done.load(Acquire)
     }
 
+    #[inline]
+    fn needs_demand_boost(&self) -> bool {
+        (self.required.load(Acquire) && SUBMITTING.load(Acquire) != 0)
+            || self.waiters.load(SeqCst) != 0
+    }
+
     fn publish_cut(&self) {
         // Pair with the check under inner just before parking.
         let inner = held(&self.inner);
@@ -1515,7 +1521,7 @@ impl Recording {
         if !whole {
             inner.progress_waiters += 1;
         }
-        self.waiters.fetch_add(1, AcqRel);
+        self.waiters.fetch_add(1, SeqCst);
         // Publish the waiter before donating so the next chunk cannot
         // mistake this for a completed external call and immediately demote.
         boost_owner(self, true);
@@ -1551,7 +1557,7 @@ impl Recording {
         let active_epoch = slot.map(|s| (s, WORKER_SLOTS[s].begin_recording()));
         let _owner_guard = active_epoch.map(|(s, ep)| {
             let token = pack_owner(s, ep);
-            self.owner.store(token, Release);
+            self.owner.store(token, SeqCst);
             OwnerGuard {
                 owner: &self.owner,
                 worker: &WORKER_SLOTS[s],
@@ -1560,10 +1566,10 @@ impl Recording {
         });
         if demand_prio
             && let Some((s, ep)) = active_epoch
-            && self.required.load(Acquire)
-            && SUBMITTING.load(Acquire) != 0
+            && self.needs_demand_boost()
         {
-            WORKER_SLOTS[s].boost_if_epoch(ep, true, false);
+            let waiting = self.waiters.load(SeqCst) != 0;
+            WORKER_SLOTS[s].boost_if_epoch(ep, true, waiting);
         }
 
         let by_size = largest_first();
@@ -1693,7 +1699,7 @@ impl Recording {
             if mode.peak_priority() > 0 && let Some((s, ep)) = active_epoch {
                 let slot = &WORKER_SLOTS[s];
                 let required = self.required.load(Acquire);
-                let waiting = self.waiters.load(Acquire) != 0;
+                let waiting = self.waiters.load(SeqCst) != 0;
                 if slot.is_boosted() {
                     if demand_prio && should_demote(required, waiting) {
                         slot.ensure_normal();
@@ -1771,12 +1777,54 @@ thread_local! {
     static TRANSLATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn fast_cores_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        matches!(
-            std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
-            Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThinCores {
+    All,
+    Fast,
+    SpareFast,
+}
+
+impl ThinCores {
+    fn resolve(asked: Option<&str>, spare_fast: usize) -> Self {
+        match asked.map(str::trim) {
+            Some(v)
+                if v.eq_ignore_ascii_case("1")
+                    || v.eq_ignore_ascii_case("fast")
+                    || v.eq_ignore_ascii_case("pcores") =>
+            {
+                Self::Fast
+            }
+            Some(v)
+                if v.eq_ignore_ascii_case("0")
+                    || v.eq_ignore_ascii_case("all")
+                    || v.eq_ignore_ascii_case("free") =>
+            {
+                Self::All
+            }
+            Some(v) if v.eq_ignore_ascii_case("spare") || v.eq_ignore_ascii_case("ccd1") => {
+                if spare_fast > 0 { Self::SpareFast } else { Self::All }
+            }
+            _ => {
+                if spare_fast >= 8 { Self::SpareFast } else { Self::All }
+            }
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Fast => "fast",
+            Self::SpareFast => "spare_fast",
+        }
+    }
+}
+
+fn thin_cores() -> ThinCores {
+    static MODE: OnceLock<ThinCores> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        ThinCores::resolve(
+            std::env::var("LARP_THIN_CORES").ok().as_deref(),
+            crate::host::spare_fast_threads(),
         )
     })
 }
@@ -1804,7 +1852,17 @@ fn threads() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {
         let explicit = std::env::var("LARP_THIN_THREADS").ok().and_then(|s| s.trim().parse().ok());
-        threads_for(crate::host::effective_frame_threads(), TOPOLOGY.get().map_or(0, |t| t.0), explicit)
+        let (logical, physical) = match thin_cores() {
+            ThinCores::SpareFast => {
+                let spare = crate::host::spare_fast_threads().max(4);
+                (spare, spare / 2)
+            }
+            ThinCores::Fast | ThinCores::All => (
+                crate::host::effective_frame_threads(),
+                TOPOLOGY.get().map_or(0, |t| t.0),
+            ),
+        };
+        threads_for(logical, physical, explicit)
     })
 }
 
@@ -1820,7 +1878,7 @@ pub(super) fn priority() -> i32 {
 fn start() {
     let n = threads();
     let prio_mode = priority_mode();
-    let fast_cores = fast_cores_enabled();
+    let core_mode = thin_cores();
     let by_size = largest_first();
     for i in 0..n {
         LIVE_WORKERS.fetch_add(1, AcqRel);
@@ -1830,8 +1888,10 @@ fn start() {
             TRANSLATOR.set(true);
             let slot = i.min(MOST_THREADS - 1);
             SHARD.set(slot);
-            if fast_cores {
-                crate::host::frame_thread();
+            match core_mode {
+                ThinCores::Fast => crate::host::frame_thread(),
+                ThinCores::SpareFast => crate::host::spare_fast_thread(),
+                ThinCores::All => {}
             }
             if prio_mode.disable_throttling() {
                 crate::host::disable_thread_power_throttling();
@@ -1874,7 +1934,7 @@ fn start() {
                 loop {
                     if prio_mode == PriorityMode::Demand
                         && WORKER_SLOTS[slot].is_boosted()
-                        && (!recording.required.load(Acquire) || SUBMITTING.load(Acquire) == 0)
+                        && !recording.needs_demand_boost()
                     {
                         WORKER_SLOTS[slot].ensure_normal();
                     }
@@ -1897,7 +1957,7 @@ fn start() {
         largest_first = by_size,
         priority = prio_mode.label(),
         disable_throttling = prio_mode.disable_throttling(),
-        cores = if fast_cores { "fast" } else { "all" },
+        cores = core_mode.label(),
         "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
     );
 }
@@ -4341,6 +4401,30 @@ mod scheduler_tests {
         assert!(front.words.is_empty());
         assert_eq!(front.words.capacity(), 0);
         assert!(recording.remaining_work() > 0);
+    }
+
+    #[test]
+    fn external_waiters_keep_demand_boost_needed_outside_submission() {
+        let rec = Recording::new(0);
+        assert!(!rec.needs_demand_boost());
+        rec.waiters.fetch_add(1, SeqCst);
+        assert!(rec.needs_demand_boost());
+        rec.waiters.fetch_sub(1, SeqCst);
+        assert!(!rec.needs_demand_boost());
+    }
+
+    #[test]
+    fn thin_cores_defaults_to_spare_fast_ccd_only_when_available() {
+        assert_eq!(ThinCores::resolve(None, 0), ThinCores::All);
+        assert_eq!(ThinCores::resolve(None, 4), ThinCores::All);
+        assert_eq!(ThinCores::resolve(None, 16), ThinCores::SpareFast);
+        assert_eq!(ThinCores::resolve(Some("auto"), 16), ThinCores::SpareFast);
+        assert_eq!(ThinCores::resolve(Some("fast"), 16), ThinCores::Fast);
+        assert_eq!(ThinCores::resolve(Some("all"), 16), ThinCores::All);
+        assert_eq!(ThinCores::resolve(Some("0"), 16), ThinCores::All);
+        assert_eq!(ThinCores::resolve(Some("spare"), 0), ThinCores::All);
+        assert_eq!(ThinCores::resolve(Some("spare"), 4), ThinCores::SpareFast);
+        assert_eq!(ThinCores::resolve(Some("spare"), 16), ThinCores::SpareFast);
     }
 }
 

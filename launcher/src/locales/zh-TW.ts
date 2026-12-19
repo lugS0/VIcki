@@ -2060,7 +2060,5 @@ export default {
   "{0} of {1} mods are on": "已啟用 {0}/{1} 個模組",
   "Mods are off": "模組已關閉",
   "Add a mod": "新增模組",
-  "Open mods folder": "開啟模組資料夾",
-  "Fast Ray-Tracing Builds (Experimental)": "快速光線追蹤建置（實驗性）",
-  "Caches ray-tracing size queries, batches CPU descriptor reads, and uses fast BVH builds for dynamic objects.": "快取光線追蹤大小查詢、批次讀取 CPU 描述元，並對動態物件使用快速 BVH 建置。"
+  "Open mods folder": "開啟模組資料夾"
 } satisfies Record<string, string>

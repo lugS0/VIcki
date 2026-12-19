@@ -1057,6 +1057,18 @@ fn accumulate_touchpad_drag(slot: &mut Option<DragStep>, dnx: f32, dny: f32) {
     }
 }
 
+/// A newly pressed keyboard key takes the map's navigation back from the
+/// mouse (upstream a2442c89, #4179): the centred reticle again, as after a
+/// pad's touchpad pan. The caller sends only keyboard edges.
+pub(crate) fn on_key_press() {
+    if !CURSOR_ACTIVE.load(Ordering::Relaxed) || BASE.load(Ordering::Acquire) == 0 || !is_map_active() {
+        return;
+    }
+    CURSOR_ACTIVE.store(false, Ordering::Relaxed);
+    CURSOR_NX.store(0.5_f32.to_bits(), Ordering::Relaxed);
+    CURSOR_NY.store(0.5_f32.to_bits(), Ordering::Relaxed);
+}
+
 /// Queues a PlayStation capacitive touchpad pan delta (in normalized viewport
 /// units) for the active world map camera.
 pub(crate) fn on_touchpad_drag(dnx: f32, dny: f32) {

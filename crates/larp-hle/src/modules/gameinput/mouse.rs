@@ -3042,6 +3042,14 @@ pub fn handle_window_message(
     if crate::menucursor::on_message(hwnd, message, wparam, lparam) {
         return true;
     }
+    // F10's pointer (upstream `menu::pointer`): the wheel only arrives as a
+    // message; moves and left clicks also give exact timing. It polls the
+    // cursor too, so this never needs bindings or capture.
+    if matches!(message, wm::WM_MOUSEMOVE | wm::WM_MOUSEWHEEL | wm::WM_LBUTTONDOWN | wm::WM_LBUTTONUP)
+        && crate::settings::is_open()
+    {
+        crate::settings::pointer::window_message(hwnd as _, message, wparam, lparam);
+    }
     if message == WM_APP_MOUSE_RECAPTURE {
         // Final gate (incl. mnk_enabled) runs on the HWND thread inside apply.
         apply_posted_map_recapture(hwnd);

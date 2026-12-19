@@ -269,14 +269,14 @@ export async function refreshNativeKeymap(notify = false): Promise<void> {
     if (notify) setNotice(loadError, true)
   } finally {
     loading = false
-    if (state.tab === 'Settings' && state.settingsTab === 'keybinds') {
+    if (state.tab === 'Settings' && (state.settingsTab === 'keybinds' || state.settingsTab === 'controls')) {
       views.drawSettingsTabContent()
     }
   }
 }
 
 function redrawIfOpen(): void {
-  if (state.tab === 'Settings' && state.settingsTab === 'keybinds') {
+  if (state.tab === 'Settings' && (state.settingsTab === 'keybinds' || state.settingsTab === 'controls')) {
     views.drawSettingsTabContent()
   }
 }
@@ -454,7 +454,7 @@ export function renderNativeModeHeader(showLegacyNote = false): string {
                   <p class="setting-desc">Auto keeps the camera free for 1.5s after mouse movement. F8 cycles modes live in-game.</p>
                 </div>
                 <div class="setting-control-cell">
-                  ${renderChoices('kb-autocenter', 'vehicleAutoCenter', 'Vehicle Camera Auto-Center', autoCenter, autoCenterOptions)}
+                  ${renderChoices('kb-autocenter', 'vehicleAutoCenter', 'Vehicle camera auto-center', autoCenter, autoCenterOptions)}
                 </div>
               </div>`
             : ''

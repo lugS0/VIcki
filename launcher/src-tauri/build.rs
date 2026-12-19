@@ -56,6 +56,17 @@ fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
     (!val.is_empty()).then_some(val)
 }
 
+/// Loads every static import from System32 (`LOAD_LIBRARY_SEARCH_SYSTEM32`),
+/// never from the launcher's folder, where game mods may have left their own
+/// `winmm.dll` or `dxgi.dll`. Windows applies it before `main`, which limits
+/// later loads itself (see src/platform/windows/dll_search.rs).
+fn limit_imports_to_system32() {
+    let target = |key: &str| env::var(key).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ENV") == "msvc" {
+        println!("cargo:rustc-link-arg-bin=larp-launcher=/DEPENDENTLOADFLAG:0x800");
+    }
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rerun-if-changed=icons/icon.ico");
@@ -80,5 +91,6 @@ fn main() {
         .unwrap_or_else(|| "dev".into());
     println!("cargo:rustc-env=VODKA_SOURCE_COMMIT={commit}");
     emit_shipped_shaders();
+    limit_imports_to_system32();
     tauri_build::build();
 }

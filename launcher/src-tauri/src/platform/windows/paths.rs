@@ -133,10 +133,19 @@ pub(crate) fn base_dir(
 }
 
 pub(crate) fn shader_dir(root: &Path) -> Option<PathBuf> {
-    let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-    [root.join("shader-replace"), source_shaders]
-        .into_iter()
-        .find(|p| p.is_dir())
+    let bundled = root.join("shader-replace");
+    if bundled.is_dir() {
+        return Some(bundled);
+    }
+    // A release must never fall back to the builder's source directory.
+    #[cfg(debug_assertions)]
+    {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+        if source.is_dir() {
+            return Some(source);
+        }
+    }
+    None
 }
 
 pub(crate) use crate::config::validate_path as check_path;

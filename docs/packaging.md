@@ -1,6 +1,6 @@
-# Package the portable Six build
+# Package the local Six share ZIP
 
-Use [the build script](building.md) for the base Windows ZIP. Use the [Six packer](../scripts/pack-vodka-share.ps1) to combine already built executables with a matching shader set, runtime components, the PC preset and portable helpers. Both steps are local. **All share profiles exclude mods.**
+The [public Windows ZIP](building.md#build-the-public-windows-zip) downloads runtime components through the launcher on first use. For local distribution, use the [Six packer](../scripts/pack-vodka-share.ps1) to combine already built executables with a matching shader set, runtime components, the PC preset and portable helpers. **All share profiles exclude mods.**
 
 ## Prepare the inputs
 

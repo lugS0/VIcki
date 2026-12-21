@@ -22,6 +22,8 @@ of this script.
 For packaging tests with dummy executables only. Requires -SkipBuild.
 .PARAMETER SkipInstaller
 Builds only portable packages and removes any previous installer from dist.
+.PARAMETER RemapSourcePaths
+Replace local Rust source paths in both Windows binaries with generic paths.
 .PARAMETER WithLinux
 Also package vodka-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on PATH.
 Omitting this switch removes any previous Linux archive from dist.
@@ -44,6 +46,7 @@ param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
+    [switch]$RemapSourcePaths,
     [switch]$WithLinux,
     [string]$LinuxLauncher,
     [string]$LinuxLauncherSha256,
@@ -363,6 +366,15 @@ if ($SkipBuild) {
     # vodka.exe: fat LTO and one codegen unit, as the published builds are.
     $selector = @(if ($Toolchain) { "+$Toolchain" })
     $flags = @('-C', 'target-cpu=x86-64-v3')
+    $remap = @()
+    if ($RemapSourcePaths) {
+        # Cargo splits plain RUSTFLAGS on whitespace. Keep each mapping intact
+        # even when a profile, Cargo home or checkout contains spaces.
+        if ($env:USERPROFILE) { $remap += "--remap-path-prefix=$env:USERPROFILE=/user" }
+        if ($env:CARGO_HOME) { $remap += "--remap-path-prefix=$env:CARGO_HOME=/cargo" }
+        $remap += "--remap-path-prefix=$repo=/six-vodka"
+        $flags += $remap
+    }
     if ($PgoProfdata) { $flags += @('-C', "profile-use=$PgoProfdata") }
     $runtimeEnv = @{
         DXC = $dxc
@@ -374,7 +386,7 @@ if ($SkipBuild) {
         VODKA_BUILD_ID = $buildId
     }
     # Cargo splits RUSTFLAGS on whitespace, even inside quotes.
-    if ($PgoProfdata -match '\s') {
+    if ($RemapSourcePaths -or $PgoProfdata -match '\s') {
         $runtimeEnv.RUSTFLAGS = $null
         $runtimeEnv.CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
     }
@@ -396,7 +408,7 @@ if ($SkipBuild) {
     # Embed the web UI built above.
     Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
         RUSTFLAGS = $null
-        CARGO_ENCODED_RUSTFLAGS = $null
+        CARGO_ENCODED_RUSTFLAGS = if ($RemapSourcePaths) { $remap -join [char]31 } else { $null }
         CARGO_TARGET_DIR = $launcherTargetDir
         VODKA_BUILD_ID = $buildId
     } { cargo build --release --locked }

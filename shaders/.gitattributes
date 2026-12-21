@@ -1,0 +1,7 @@
+# The launcher fingerprints the exact bytes of replacement shader metadata.
+replace/*.views     text eol=lf
+replace/*.interface text eol=lf
+replace/*.cbvs      text eol=lf
+replace/*.srvs      text eol=lf
+replace/*.tsrvs     text eol=lf
+replace/*.tuavs     text eol=lf

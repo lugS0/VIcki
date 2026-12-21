@@ -448,8 +448,13 @@ fn launch_and_setup_resolve_the_same_shader_pack() {
     check(&config, &config.paths.shader_replace);
     config.paths.shader_replace.clear();
     fs::remove_dir(bundled).unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-    check(&config, &source);
+    if cfg!(debug_assertions) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+        check(&config, &source);
+    } else {
+        assert!(crate::pcsetup::resolve_shader_replace_dir(&config, root).is_none());
+        assert!(prepare_command(&config, root, Kind::Play).is_err());
+    }
 }
 
 #[test]

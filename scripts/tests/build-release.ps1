@@ -306,6 +306,20 @@ public class ManifestFixture {
                         throw "Unexpected UI calls: $ui"
                     }
                 }
+                $calls.Clear()
+                Assert-PackageFailure 'shader-key failed \(exit 23\)' @{
+                    AllowDirty = $true; RemapSourcePaths = $true
+                    BuildId = 'aaaaaaaaaaaa-20260101000000'
+                } -Fresh 2>&1 | Out-Null
+                $mapping = "--remap-path-prefix=$fixture=/six-vodka"
+                if ($calls.Count -ne 2) { throw "Missing public compiler calls: $calls" }
+                foreach ($call in $calls) {
+                    $encoded = ($call.Split('|')[-1]).Split([char]31)
+                    if ($mapping -cnotin $encoded -or ($env:USERPROFILE -and
+                        "--remap-path-prefix=$env:USERPROFILE=/user" -cnotin $encoded)) {
+                        throw 'Missing source path mapping in compiler flags.'
+                    }
+                }
             } finally {
                 Pop-Location
                 $env:PATH = $oldPath

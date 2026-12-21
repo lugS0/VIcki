@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub(super) const REFERENCE: &str =
     include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
+pub(super) const SIX_MODS: &str = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
 const PUBLISHER: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIc3t24dnu7kJFLfics3WJ7yzlMvMOn0xxIjqcqAyLJQ";
 const NAMESPACE: &str = "six-vodka-mod-v1";
@@ -23,28 +24,25 @@ pub(crate) fn trust(path: &Path, raw: &str, manifest: &Manifest) -> Trust {
 }
 
 fn classify(path: &Path, raw: &str, manifest: &Manifest, publisher: &str) -> anyhow::Result<Trust> {
-    let reference = mod_plan::inspect(REFERENCE)?;
     let mut signature = path.as_os_str().to_owned();
     signature.push(".sig");
     let signature = Path::new(&signature);
-    let signed = if crate::mods::metadata(signature)?.is_some() {
+    let signed = crate::mods::metadata(signature)?.is_some();
+    if signed {
         let bytes = read_selected(signature, "sig", 8192)?;
         let key =
             PublicKey::from_openssh(publisher).map_err(|_| anyhow::anyhow!("Invalid publisher"))?;
         let sig = SshSig::from_pem(bytes).map_err(|_| anyhow::anyhow!("Invalid signature"))?;
-        key.verify(NAMESPACE, raw.as_bytes(), &sig).is_ok()
-    } else {
-        return Ok(if manifest.matches_recipe(reference, false)? {
-            Trust::Pinned
-        } else {
-            Trust::Unverified
-        });
-    };
-    Ok(if signed && manifest.matches_recipe(reference, true)? {
-        Trust::Signed
-    } else {
-        Trust::Unverified
-    })
+        if key.verify(NAMESPACE, raw.as_bytes(), &sig).is_err() {
+            return Ok(Trust::Unverified);
+        }
+    }
+    for recipe in [SIX_MODS, REFERENCE] {
+        if manifest.matches_recipe(mod_plan::inspect(recipe)?, signed)? {
+            return Ok(if signed { Trust::Signed } else { Trust::Pinned });
+        }
+    }
+    Ok(Trust::Unverified)
 }
 
 #[cfg(test)]
@@ -59,6 +57,12 @@ mod tests {
         let path = dir.path().join("vodka-mod.json");
         let check = |raw: &str| trust(&path, raw, &mod_plan::inspect(raw).unwrap());
         assert_eq!(check(REFERENCE), Trust::Pinned);
+        assert_eq!(check(SIX_MODS), Trust::Pinned);
+        for pin in ["sha256", "linuxSha256"] {
+            let mut doc: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+            doc["components"][2]["features"][0]["prepare"][0][pin] = "a".repeat(64).into();
+            assert_eq!(check(&doc.to_string()), Trust::Unverified);
+        }
         assert_eq!(check(&REFERENCE.replace("\n", "\r\n")), Trust::Pinned);
         for raw in [
             REFERENCE.replace("0.1.0\"", "0.1.1\""),
@@ -109,5 +113,17 @@ mod tests {
         let redirected = raw.replace("--offline", "--other");
         sign(NAMESPACE, &redirected);
         assert_eq!(check(&redirected), Trust::Unverified);
+        let mut rebuilt: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+        rebuilt["package"]["sha256"] = "1".repeat(64).into();
+        rebuilt["components"][1]["features"][0]["prepare"][0]["sha256"] = "2".repeat(64).into();
+        let tool = &mut rebuilt["components"][2]["features"][0]["prepare"][0];
+        tool["sha256"] = "3".repeat(64).into();
+        tool["linuxSha256"] = "4".repeat(64).into();
+        let raw = rebuilt.to_string();
+        sign(NAMESPACE, &raw);
+        assert_eq!(check(&raw), Trust::Signed);
+        let changed = raw.replace("optional/six_interiors.asi", "optional/other.asi");
+        sign(NAMESPACE, &changed);
+        assert_eq!(check(&changed), Trust::Unverified);
     }
 }

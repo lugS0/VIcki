@@ -54,7 +54,7 @@ If the launcher lists no plugins, check for an extra `mods/mods/` level. Keep se
 
 ## Review a mod package and get its dependencies
 
-Open **Mods → Install mod** to review a ZIP. Any supported manifest can be reviewed and its dependencies cached. The launcher can install Six Core and Six Vehicles from the [reviewed package or a matching signed build](mod-manifest.md#approved-six-vehicles-installations). Use the manual instructions above for other plugins.
+Open **Mods → Install mod** to review a ZIP. Any supported manifest can be reviewed and its dependencies cached. The launcher can install Six Core, Six Vehicles and Six Interiors from a [reviewed package or a matching signed build](mod-manifest.md#approved-six-mods-installations). Use the manual instructions above for other plugins.
 
 1. Choose the mod ZIP and its matching `vodka-mod.json` file. A checksum match means the ZIP matches the description. Check that you trust the publisher before proceeding.
 2. Select components and optional features. The launcher includes required components automatically. Selecting **Six Vehicles** alone needs no external files. Select **Real Car Logos** to include its v1.7 ZIP and optionally **VEHICLES.md** to add the display names.
@@ -64,6 +64,19 @@ Open **Mods → Install mod** to review a ZIP. Any supported manifest can be rev
 If the package has no manifest, use the mod author's manual instructions. If a digest check fails, confirm the ZIP, manifest and dependencies came from the same supported release. Never edit a digest to make a mismatched file pass.
 
 See the [manifest guide and Six Vehicles example](mod-manifest.md) for the supported sources, cache location and command-line preview.
+
+## Install Six Interiors from the launcher
+
+Stop the game and save your runtime folder in Settings. Select the ZIP and its matching manifest in **Mods → Install mod**. Leave any signature file beside the manifest. Choose **Six Interiors**. Six Core is included automatically. Older manifests that list only Core and Vehicles still work for those components.
+
+Choose how to provide the required catalog.
+
+- **Reuse interiors_catalog.json** if you have a trusted catalog from an earlier installation. Look under `mods/six_mods/catalog/generated/`. The launcher checks its structure, placement IDs and game build, then shows the path, SHA-256 and placement count. Reuse skips scanning and preserves your edits.
+- **Generate from game files** if you need a new catalog. Save the correct game folder first. The native Six Catalog tool in the ZIP reads `common.rpf` and `levels.rpf` locally. The launcher selects `six-catalog.exe` on Windows x64 or `six-catalog` on Linux x64. Both work offline without Python or extra downloads.
+
+Choose **Review installation**. Confirm the destinations and native plugins. Check the generator name and SHA-256 before granting it permission to run under your user account. The scan uses four worker threads. The launcher shows elapsed time and stops the scanner after 90 minutes. You can cancel before installation. Only the validated catalog goes into `mods/six_mods/catalog/generated/`. Keep it private.
+
+You can select Six Vehicles in the same installation. On Windows, its optional asset importer has a separate permission. If either preparation fails, neither plugin is added. Existing files that differ are left in place. Use a fresh installation to keep a separate set of generated data.
 
 ## Install Six Vehicles from the launcher
 

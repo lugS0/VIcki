@@ -1,6 +1,6 @@
 import { icons } from './controls'
 import { t } from './i18n'
-import { baseName, formatBytes, tx } from './render'
+import { baseName, formatBytes, formatDuration, tx } from './render'
 import { esc } from './ui'
 
 // Only use the backend's parsed catalog and resolved plan for display. The
@@ -9,7 +9,7 @@ type Source = { sha256: string; url: string; bytes: number }
 type Input = Source & { id: string; version: string; optional: boolean }
 type Feature = {
   id: string; name: string; optional: boolean; inputs: Input[]
-  prepare: { type: string; path?: string; platform?: string }[]
+  prepare: { type: string; path?: string; linuxPath?: string; platform?: string }[]
 }
 type Component = { id: string; name: string; requires: string[]; features: Feature[] }
 type Catalog = {
@@ -18,27 +18,35 @@ type Catalog = {
 }
 type InstallTrust = 'pinned' | 'signed'
 export type ModReview = { manifest: string; catalog: Catalog; trust: InstallTrust | 'unverified' }
-export type ModPlan = { manifest: Catalog; downloads: Source[]; estimatedOutputBytes: number }
+export type ModPlan = { platform: string; manifest: Catalog; downloads: Source[]; estimatedOutputBytes: number }
 export type ModSources = { cached: string[]; manual: string[] }
 export type ModProgress = {
   batch: number; sha256: string; stage: 'package' | 'cache' | 'download' | 'import' | 'verified'
   bytes: number; total: number; index: number; count: number
 }
 export type ModSummary = { verified: number; downloaded: number; imported: number; reused: number }
+type CatalogPreview = { path: string; sha256: string } & (
+  | { source: 'local'; placements: number }
+  | { source: 'generate'; placements: null }
+)
 export type InstallPreview = {
   trust: InstallTrust; runtime: string; gameDir: string | null; paths: string[]
   packageSha256: string; inputs: string[]; tool: { path: string; sha256: string } | null
+  catalog?: CatalogPreview | null
 }
-export type InstallProgress = { batch: number; stage: 'checking' | 'preparing' | 'validating' | 'installing' }
+export type InstallProgress = { batch: number; stage: 'checking' | 'preparing' | 'scanning' | 'validating' | 'installing' }
 export type InstallResult = { installed: number; reused: number }
 type Confirmation = {
-  preview: InstallPreview; native: boolean; tool: boolean
-  stage?: InstallProgress['stage']; outcome?: InstallResult
+  preview: InstallPreview; native: boolean; tool: boolean; generator: boolean
+  stage?: InstallProgress['stage']; scanStarted?: number; outcome?: InstallResult
 }
+
+const existingCatalog = 'interiors/catalog/existing'
 
 export class ModPackage {
   manifestPath = ''
   packagePath = ''
+  catalogPath = ''
   review?: ModReview
   previousManifest?: string
   selections = new Set<string>()
@@ -62,13 +70,20 @@ export class ModPackage {
     const { sources, plan } = this
     return this.trusted && !this.batch && !this.checking && !!sources && !!plan &&
       plan.manifest.components.length > 0 &&
-      plan.manifest.components.every(c => c.id === 'core' || c.id === 'vehicles') &&
+      plan.manifest.components.every(c => ['core', 'vehicles', 'interiors'].includes(c.id)) &&
+      this.selections.has(existingCatalog) === !!this.catalogPath &&
       plan.downloads.every(d => sources.cached.includes(d.sha256) && !this.local.has(d.sha256))
   }
 
   get approved() {
     const c = this.confirmation
-    return this.ready && !!c && !c.outcome && c.native && (!c.preview.tool || c.tool)
+    return this.ready && !!c && !c.outcome && c.native && (!c.preview.tool || c.tool) &&
+      (c.preview.catalog?.source !== 'generate' || c.generator)
+  }
+
+  setCatalog(path: string) {
+    this.catalogPath = path
+    this.select(existingCatalog, !!path)
   }
 
   select(key: string, checked: boolean) {
@@ -80,6 +95,7 @@ export class ModPackage {
       for (const choice of this.selections) {
         if (choice === key || choice.startsWith(key + '/')) this.selections.delete(choice)
       }
+      if (!this.selections.has(existingCatalog)) this.catalogPath = ''
     }
   }
 
@@ -123,6 +139,17 @@ function files(session: ModPackage, busy: boolean) {
   return pick('zip', 'ZIP', session.packagePath) + pick('manifest', 'vodka-mod.json', session.manifestPath)
 }
 
+function catalogPicker(path: string, busy: boolean) {
+  return `<div class="mod-catalog">
+    ${path ? `<code dir="ltr">${text(path)}</code>` : ''}
+    <div class="mod-buttons">
+      ${button('catalog', path ? t('Change') : t('Reuse interiors_catalog.json'), busy, 'sm', icons.folder,
+        path ? 'interiors_catalog.json' : '')}
+      ${path ? button('generate', t('Generate instead'), busy, 'sm ghost') : ''}
+    </div>
+  </div>`
+}
+
 function components(session: ModPackage, busy: boolean) {
   const active = session.plan?.manifest.components ?? []
   function choice(key: string, label: string, note: string, required = false) {
@@ -137,6 +164,12 @@ function components(session: ModPackage, busy: boolean) {
     const features = c.features.map(f => {
       const key = c.id + '/' + f.id
       const enabled = session.selections.has(key) || (selected && !f.optional)
+      if (session.trusted && key === 'interiors/catalog') {
+        const note = session.catalogPath ? t('Reuse a local catalog without scanning.')
+          : t('Generate offline from game files.')
+        return `<div class="mod-options">${choice(key, f.name, note, selected)}
+          ${enabled ? catalogPicker(session.catalogPath, busy) : ''}</div>`
+      }
       const inputs = f.inputs.filter(i => i.optional).map(i =>
         choice(key + '/' + i.id, baseName(i.url), formatBytes(i.bytes))).join('')
       const tool = f.prepare.find(step => step.type === 'package-tool')
@@ -181,7 +214,8 @@ export function progressContent(session: ModPackage) {
 function summary(session: ModPackage, busy: boolean) {
   const { review, checking, plan, result, error } = session
   const { bytes, missing } = session.transfer()
-  const tools = plan?.manifest.components.flatMap(c => c.features.flatMap(f => f.prepare.filter(s => s.type === 'package-tool')))
+  const tools = plan?.manifest.components.flatMap(c => c.features.flatMap(f =>
+    f.prepare.filter(s => s.path && (s.type === 'package-tool' || s.type === 'interior-catalog'))))
   let action = ''
   if (session.batch) {
     action = `<div id="mod-pkg-progress" role="status">${progressContent(session)}</div>`
@@ -210,7 +244,7 @@ function summary(session: ModPackage, busy: boolean) {
       <div><dt>${tx('New downloads')}</dt><dd>${esc(formatBytes(bytes))}</dd></div>
       <div><dt>${tx('Estimated output')}</dt><dd>${esc(formatBytes(plan.estimatedOutputBytes))}</dd></div>
       </dl>` : ''}
-    ${tools?.map(tool => `<p class="mod-caution">${tx('Tool requires approval')}<br>${text(tool.path!)}</p>`).join('') ?? ''}
+    ${tools?.map(tool => `<p class="mod-caution">${tx('Tool requires approval')}<br>${text(plan?.platform === 'linux-x86_64' && tool.linuxPath ? tool.linuxPath : tool.path!)}</p>`).join('') ?? ''}
     ${busy && !session.batch ? `<p role="status">${tx('Stop the current operation before changing mods.')}</p>` : ''}
     ${error ? `<p role="alert" class="mod-caution">${text(error)}</p>` : ''}
     ${action}
@@ -220,22 +254,42 @@ function summary(session: ModPackage, busy: boolean) {
 function trustLabel(trust: ModReview['trust']) {
   if (trust !== 'signed' && trust !== 'pinned') return ''
   return `<p class="mod-verified">${icons.shieldCheck}${trust === 'signed'
-    ? tx('Signed by lugS0') : tx('Matches the reviewed Six Vehicles package')}</p>`
+    ? tx('Signed by lugS0') : tx('Matches the reviewed Six Mods package')}</p>`
+}
+
+function installStatus(stage: InstallProgress['stage'], canceling: boolean) {
+  if (stage === 'installing') return tx('Installing…')
+  if (canceling) return tx('Canceling…')
+  switch (stage) {
+    case 'checking': return tx('Checking…')
+    case 'preparing': return tx('Preparing…')
+    case 'scanning': return tx('Scanning game files…')
+    case 'validating': return tx('Verifying mod files…')
+  }
 }
 
 function installation(session: ModPackage, busy: boolean) {
-  const { preview, outcome, stage, native, tool } = session.confirmation!
-  const consent = (key: string, checked: boolean, label: string) =>
-    `<label class="mod-choice"><input type="checkbox" id="mod-consent-${key}" data-package-consent="${key}"
-      ${checked ? 'checked' : ''} ${busy ? 'disabled' : ''}><span>${label}</span></label>`
+  const confirmation = session.confirmation!
+  const { preview, outcome, stage } = confirmation
+  const { tool, catalog, gameDir } = preview
+  function consent(key: 'native' | 'tool' | 'generator', label: string) {
+    if (outcome || stage) return ''
+    return `<label class="mod-choice"><input type="checkbox" id="mod-consent-${key}" data-package-consent="${key}"
+      ${confirmation[key] ? 'checked' : ''} ${busy ? 'disabled' : ''}><span>${label}</span></label>`
+  }
+  function source(file: { path: string; sha256: string }) {
+    return `<code dir="ltr">${text(file.path)}<br>SHA-256 ${esc(file.sha256)}</code>`
+  }
   let action = ''
   if (outcome) {
     action = `<p class="mod-verified" role="status">${icons.check}${tx('Installed')}</p>
       <p>${tx('New {0} · Reused {1}', outcome.installed, outcome.reused)}</p>`
   } else if (stage) {
-    const status = stage === 'installing' ? tx('Installing…') : session.canceling ? tx('Canceling…') :
-      stage === 'checking' ? tx('Checking…') : stage === 'preparing' ? tx('Preparing…') : tx('Verifying mod files…')
-    action = `<p role="status">${status}</p>`
+    action = `<p role="status">${installStatus(stage, session.canceling)}</p>`
+    if (stage === 'scanning' && confirmation.scanStarted !== undefined && !session.canceling) {
+      const elapsed = formatDuration(performance.now() - confirmation.scanStarted)
+      action += `<p>${tx('Elapsed')} · <span id="mod-scan-elapsed" dir="ltr" role="timer">${elapsed}</span></p>`
+    }
     if (stage !== 'installing') action += button('cancel', t('Cancel'), session.canceling)
   } else {
     if (busy) action += `<p role="status">${tx('Stop the current operation before changing mods.')}</p>`
@@ -247,17 +301,24 @@ function installation(session: ModPackage, busy: boolean) {
     <ul class="mod-targets" dir="ltr" tabindex="0" aria-label="${tx('Destinations')}">
       ${preview.paths.map(path => `<li><code>${text(path)}</code></li>`).join('')}
     </ul>
-    ${!outcome && !stage ? consent('native', native, tx('Install native mods. They may load on the next launch if enabled.')) : ''}
-    ${preview.tool ? `<section class="mod-tool">
-      <code dir="ltr">${text(preview.tool.path)}<br>SHA-256 ${esc(preview.tool.sha256)}</code>
-      ${preview.gameDir ? `<p>${tx('The tool can access this game folder.')}<code dir="ltr">${text(preview.gameDir)}</code></p>` : ''}
-      ${!outcome && !stage ? consent('tool', tool, tx('Run {0} offline with my full user permissions.', baseName(preview.tool.path))) : ''}
+    ${consent('native', tx('Install native mods. They may load on the next launch if enabled.'))}
+    ${catalog?.source === 'local' ? `<section class="mod-tool mod-local-catalog">
+      ${source(catalog)}<p>${tx('Interior placements · {0}', catalog.placements)}</p>
+    </section>` : ''}
+    ${tool || catalog?.source === 'generate' ? `<section class="mod-tool">
+      ${gameDir ? `<p>${tx('Approved tools can access this game folder.')}<code dir="ltr">${text(gameDir)}</code></p>` : ''}
+      ${tool ? source(tool) + consent('tool', tx('Run {0} offline with my full user permissions.', baseName(tool.path))) : ''}
+      ${catalog?.source === 'generate' ? `<div class="mod-generator">
+        ${source(catalog)}
+        ${consent('generator', tx('Run {0} offline with my full user permissions.', baseName(catalog.path)))}
+      </div>` : ''}
     </section>` : ''}
   </div><aside class="side-card mod-review">
     <h2>${tx('Components')}</h2>
     ${session.plan!.manifest.components.map(c => `<p><strong>${text(c.name)}</strong>
       ${c.features.map(f => `<br>${text(f.name)}`).join('')}</p>`).join('')}
     ${trustLabel(preview.trust)}
+    ${catalog?.source === 'generate' ? `<p>${tx('Estimated output')} · ${esc(formatBytes(session.plan!.estimatedOutputBytes))}</p>` : ''}
     <p>${tx('Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.')}</p>
     ${session.error ? `<p role="alert" class="mod-caution">${text(session.error)}</p>` : ''}
     ${action}
@@ -269,7 +330,7 @@ export function renderPackage(session: ModPackage, busy: boolean) {
   const catalog = review?.catalog
   const title = catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : tx('Install mod')
   const hint = confirmation ? (confirmation.outcome ? tx('Installed') : tx('Review installation'))
-    : !review ? tx('Only approved Six Vehicles packages can be installed.')
+    : !review ? tx('Only approved Six Mods packages can be installed.')
     : session.trusted ? tx('Select components to review dependencies.')
     : tx('Review and cache dependencies. No mod will be installed or run.')
   const filesView = review ? `<details class="mod-package-files"><summary>${text(review.catalog.package.file)} · ${text(review.catalog.gameBuild)}</summary>

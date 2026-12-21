@@ -59,6 +59,7 @@ struct Feature {
     data_version: String,
     data_format: u32,
     estimated_output_bytes: u64,
+    #[serde(default)]
     inputs: Vec<Input>,
     prepare: Vec<Step>,
     install: Output,
@@ -85,6 +86,14 @@ struct Input {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, tag = "type", rename_all = "kebab-case")]
 enum Step {
+    InteriorCatalog {
+        path: String,
+        sha256: String,
+        #[serde(rename = "linuxPath")]
+        linux_path: String,
+        #[serde(rename = "linuxSha256")]
+        linux_sha256: String,
+    },
     PackageTool {
         platform: String,
         path: String,
@@ -197,7 +206,9 @@ fn resolve(mut manifest: Manifest, selections: &[String], host: &str, game: &str
                 .context("Unknown feature selection")?;
             if let Some(input) = parts.get(2) {
                 ensure!(
-                    f.inputs.iter().any(|i| i.id == *input),
+                    f.inputs.iter().any(|i| i.id == *input)
+                        || (*input == "existing"
+                            && matches!(f.prepare.first(), Some(Step::InteriorCatalog { .. }))),
                     "Unknown input selection"
                 );
             }
@@ -223,6 +234,18 @@ fn resolve(mut manifest: Manifest, selections: &[String], host: &str, game: &str
         c.features
             .retain(|f| !f.optional || selected.contains(&format!("{}/{}", c.id, f.id)));
         for f in &mut c.features {
+            if matches!(f.prepare.first(), Some(Step::InteriorCatalog { .. })) {
+                if selected.contains(&format!("{}/{}/existing", c.id, f.id)) {
+                    // The catalog is a user-selected JSON file, never a network input.
+                    f.prepare.clear();
+                } else {
+                    ensure!(
+                        matches!(host, "windows-x86_64" | "linux-x86_64"),
+                        "Unsupported catalog platform"
+                    );
+                    requires_tool_approval = true;
+                }
+            }
             f.inputs.retain(|i| {
                 !i.optional || selected.contains(&format!("{}/{}/{}", c.id, f.id, i.id))
             });

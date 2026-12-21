@@ -26,11 +26,23 @@ impl Manifest {
         let mut wanted = BTreeMap::new();
         for c in &self.components {
             for mapping in &c.install {
-                wanted.entry(&mapping.from).or_insert(None);
+                wanted.entry(mapping.from.as_str()).or_insert(None);
             }
             for step in c.features.iter().flat_map(|f| &f.prepare) {
-                if let Step::PackageTool { path, sha256, .. } = step {
-                    wanted.insert(path, Some(sha256));
+                match step {
+                    Step::PackageTool { path, sha256, .. } => {
+                        wanted.insert(path.as_str(), Some(sha256));
+                    }
+                    Step::InteriorCatalog {
+                        path,
+                        sha256,
+                        linux_path,
+                        linux_sha256,
+                    } => {
+                        wanted.insert(path.as_str(), Some(sha256));
+                        wanted.insert(linux_path.as_str(), Some(linux_sha256));
+                    }
+                    Step::CopyZipMember { .. } => {}
                 }
             }
         }

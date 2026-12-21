@@ -1,6 +1,6 @@
 # Mod installation plans
 
-**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. It also supports [installing approved Six Vehicles packages](modding.md#install-six-vehicles-from-the-launcher). The command-line preview remains read-only.
+**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. It also supports installing approved [Six Vehicles](modding.md#install-six-vehicles-from-the-launcher) and [Six Interiors](modding.md#install-six-interiors-from-the-launcher) packages. The command-line preview remains read-only.
 
 ## Try Six Vehicles
 
@@ -23,6 +23,19 @@ Omit selectors to print the validated catalog. Supply one or more selectors to g
 | `vehicles/real-car-logos/names` | Core, Vehicles | 318,855,680 | Also pass the model list and require `vehicle-assets/models.json` |
 
 The two imports require a Windows x64 preparation tool. On Linux you can inspect the full catalog and plan the plugin without that feature. A selection requiring a Windows helper fails on a Linux host. The `platform` field describes where a preparation tool runs. A valid plan cannot establish in-game compatibility.
+
+## Try Six Interiors
+
+The [combined Six Mods manifest](examples/six-mods/vodka-mod.json) adds the required Interiors catalog. The following commands preview a scan, reuse of a user-selected file, and a combined installation. They never open the game or the catalog.
+
+~~~powershell
+$manifest = 'docs/examples/six-mods/vodka-mod.json'
+cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors
+cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors/catalog/existing
+cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors vehicles
+~~~
+
+Generation uses a native Rust tool bundled in the Six Mods ZIP. The launcher checks both executables against the approved manifest, stages the one for the current platform, then rechecks its digest before starting it with `generate --game-dir <folder> --jobs 4 --out <temporary-file>`. Four threads run in one process so cancellation stops the full scan. Interiors requires no external downloads.
 
 ## Write a manifest
 
@@ -68,12 +81,15 @@ An input can add `requiredOutputs` to its feature's checks. For example, the opt
 
 ### Preparation and outputs
 
-`prepare` is an ordered list of typed requests. The planner accepts two forms.
+`prepare` is an ordered list of typed requests. The planner accepts three forms.
 
 | Step | Fields and behavior |
 | --- | --- |
 | `package-tool` | Optional first step. `path` identifies a tool inside `tools/` in the package. Pin its `sha256`. Use `platform` of `windows-x86_64` with an `.exe` or `linux-x86_64` with an extensionless binary. Supply up to 64 typed `args`. |
 | `copy-zip-member` | Name a required `input`, a single relative ZIP `member` and a unique `to` file listed in the feature's outputs. Without a tool, copies must account for all outputs and cannot generate directories. |
+| `interior-catalog` | Sole step of the required catalog feature. Pin `tools/six-catalog.exe` with `path` and `sha256` and `tools/six-catalog` with `linuxPath` and `linuxSha256`. The feature has no input downloads. Its only installed output is `mods/six_mods/catalog/generated/interiors_catalog.json`. |
+
+For this catalog feature, the reserved `existing` selector replaces generation with a local JSON input. The resolved plan removes the scanner step. The launcher passes `catalogPath` only to installation review and installation. The file must be a regular local JSON file up to 32 MiB with a nonempty schema 1 catalog for the supported game build. The launcher checks SDK types, finite coordinates and unique placement IDs. The exact file digest binds review to installation. The generator's private review report is discarded.
 
 Each argument is one object. `{"literal":"--offline"}` supplies a long option using the ID syntax after `--`. `{"input":"logos"}` refers to an input. Optional inputs require `"omitIfAbsent":true` and drop the entire argument when unselected. `{"path":"gameDir"}` refers to the configured game directory. Exactly one `{"path":"newOutputDir"}` refers to a new staging directory. These stay symbolic in the plan. There are no shell command strings.
 
@@ -100,22 +116,30 @@ The plan contains a filtered `manifest`, the host `platform`, unique `downloads`
 
 `mod_dependency_status` returns cached and manual-only digests for a selection. `cancel_mod_review` stops an obsolete cache check. `prepare_mod_dependencies` takes the two package paths, reviewed manifest, selectors, local files keyed by digest, approved download digests, batch ID and progress channel. `cancel_mod_dependencies` targets only the matching batch. A successful batch reports verified, imported, downloaded and reused counts.
 
-## Approved Six Vehicles installations
+## Approved Six Mods installations
 
-The launcher supports a single reviewed recipe. `review_mod_package` also reports the trust decision for the complete package, including unselected components.
+The launcher supports the [combined recipe](examples/six-mods/vodka-mod.json) and the [earlier Vehicles recipe](examples/six-vehicles/vodka-mod.json). `review_mod_package` reports the trust decision for the complete package, including unselected components.
 
 | Result | Requirement |
 | --- | --- |
-| `pinned` | No signature file. The complete parsed manifest, including the ZIP and tool hashes, matches the built-in [Six Vehicles example](examples/six-vehicles/vodka-mod.json). |
-| `signed` | The adjacent `vodka-mod.json.sig` authenticates the exact JSON bytes with the built-in lugS0 SSH signing key in the `six-vodka-mod-v1` namespace. Only the release version, ZIP hash and tool hash may differ from the recipe. |
+| `pinned` | No signature file. The complete parsed manifest, including the ZIP and tool hashes, matches one of the built-in recipes. |
+| `signed` | The adjacent `vodka-mod.json.sig` authenticates the exact JSON bytes with the built-in lugS0 SSH signing key in the `six-vodka-mod-v1` namespace. Only the release version, ZIP hash and hashes of the packaged tools may differ. Changes to the paths, commands or download inputs require an updated launcher recipe. |
 | `unverified` | All other cases, including invalid signatures. Review and cache only. |
 
 The [Six Mods build instructions](https://github.com/lugS0/six-mods/blob/main/docs/releasing.md#launcher-manifest-and-optional-signing) cover generating and signing the sidecar. Changing the recipe or key requires launcher review. An author-supplied checksum alone never grants execution permission.
 
-`preview_mod_install` reopens the selected files, resolves the plan and checks the configured destination. `install_mod_package` checks that same preview against the newly verified package, selected input digests, saved folders, destinations and helper. It requires native-code approval and, for an import, the exact approved tool digest. These calls never download dependencies.
+`preview_mod_install` reopens the selected files, resolves the plan and checks the configured destination. `install_mod_package` checks that same preview against the newly verified package, selected input digests, saved folders, destinations and tools. It requires native-code approval and separate matching digests for each selected tool (`approvedGenerator` and `approvedTool`). These calls never download dependencies.
 
 The installer stages only selected files in a temporary directory on the runtime volume. For an import it rechecks local input bytes while copying, runs the approved Windows helper directly with `--offline`, the local ZIP, game folder, new output folder and optional names list, and copies the original credits. The helper runs under the current user account without a sandbox. The launcher verifies all generated files against the expected SHA-256 inventory, including the optional names file when selected.
 
-Installation holds the runtime lock. It uses no-replace moves, rolls back new files on cancellation or failure, and publishes the complete generated directory in the last move. Files changed concurrently are retained and incomplete recovery is reported. Recovery covers handled failures during installation. It does not cover power loss, forced termination or side effects of native code. Verified inputs remain cached.
+Installation holds the runtime lock. It uses no-replace moves and rolls back new files on cancellation or failure. The Interiors catalog is a single file. If the plan also imports vehicle assets, the installer moves the complete vehicle directory into place last. Files changed concurrently are retained and incomplete recovery is reported. Recovery covers handled failures during installation. It does not cover power loss, forced termination or side effects of native code. Verified inputs remain cached.
+
+## Test catalog installation
+
+The standard tests use fixtures. On Windows or Linux x64, set `VODKA_TEST_MOD_ZIP` to the absolute path of the ZIP matching the [combined recipe](examples/six-mods/vodka-mod.json) and `VODKA_TEST_GAME_FOLDER` to the supported game folder. This optional offline test runs the bundled native generator in a temporary runtime, checks for 2,590 placements and reinstalls from the resulting catalog without running the generator again. Set `VODKA_TEST_CATALOG_REFERENCE` to an absolute JSON path to compare the whole installed catalog with a known reference.
+
+~~~sh
+cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml live_six_interiors_install -- --ignored --nocapture
+~~~
 
 [Planner and tests](../launcher/src-tauri/src/mod_plan/) · [Transfers and cache](../launcher/src-tauri/src/mod_dependencies.rs) · [Installer](../launcher/src-tauri/src/mod_install.rs) · [Mod setup](modding.md)

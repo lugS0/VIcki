@@ -1,6 +1,5 @@
 use super::*;
-#[cfg(windows)]
-use std::fs;
+use std::{fs, thread, time::Duration};
 
 fn preview() -> Preview {
     Preview {
@@ -9,6 +8,7 @@ fn preview() -> Preview {
         runtime: "runtime".into(),
         game_dir: Some("game".into()),
         paths: vec!["mods/six_vehicles.asi".into()],
+        catalog: None,
         inputs: vec!["2".repeat(64)],
         tool: Some(Tool {
             path: "tools/six-logos.exe".into(),
@@ -24,6 +24,7 @@ fn approval_covers_native_code_tool_inputs_targets_and_package() {
         preview: expected.clone(),
         native: false,
         tool: None,
+        generator: None,
     };
     assert!(approval.check(&expected).is_err());
     approval.native = true;
@@ -60,6 +61,25 @@ fn approval_covers_native_code_tool_inputs_targets_and_package() {
     ] {
         assert!(approval.check(&change).is_err());
     }
+    let mut mixed = expected.clone();
+    let generator = "4".repeat(64);
+    mixed.catalog = Some(
+        serde_json::from_value(serde_json::json!({
+            "source":"generate","path":"tools/six-catalog.exe","sha256":generator,
+            "placements":null
+        }))
+        .unwrap(),
+    );
+    approval.preview = mixed.clone();
+    assert!(approval.check(&mixed).is_err());
+    approval.generator = Some("3".repeat(64));
+    assert!(approval.check(&mixed).is_err());
+    approval.generator = Some(generator);
+    assert!(approval.check(&mixed).is_ok());
+    approval.tool = None;
+    assert!(approval.check(&mixed).is_err());
+    approval.tool = Some("3".repeat(64));
+    approval.generator = None;
     let mut plain = preview();
     plain.tool = None;
     approval.preview = plain.clone();
@@ -80,6 +100,182 @@ fn close_and_install_are_mutually_exclusive() {
     assert!(batches.start_install(43).is_err());
 }
 
+#[test]
+#[ignore = "Child process for the installer cancellation test"]
+fn waiting_tool() -> Result<()> {
+    let Ok(lock) = fs::File::open("worker.lock") else {
+        return Ok(());
+    };
+    lock.lock()?;
+    fs::File::create_new("worker.ready")?;
+    thread::sleep(Duration::from_secs(15));
+    Ok(())
+}
+
+#[test]
+fn cancel_reaps_a_running_tool_before_returning() -> Result<()> {
+    let stage = tempfile::tempdir()?;
+    let lock = fs::File::create_new(stage.path().join("worker.lock"))?;
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.args(["--exact", "mod_install::tests::waiting_tool", "--ignored"]);
+    let token = CancellationToken::new();
+    let result = thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            run_tool(
+                command,
+                stage.path(),
+                "test",
+                Duration::from_secs(20),
+                &token,
+            )
+        });
+        while !worker.is_finished() && !stage.path().join("worker.ready").is_file() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        token.cancel();
+        worker.join().unwrap()
+    });
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Mod installation canceled."
+    );
+    lock.try_lock()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Set VODKA_TEST_MOD_ZIP and VODKA_TEST_GAME_FOLDER for a full offline scan"]
+fn live_six_interiors_install() -> Result<()> {
+    #[cfg(windows)]
+    {
+        let dir = tempfile::tempdir()?;
+        check_six_interiors(dir.path())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Runtime selection on Linux is relative to the launcher executable.
+        crate::tests_contract::isolated(
+            |child, _| {
+                child.arg("--ignored").env_remove("VODKA_DEV_ROOT");
+            },
+            |dir| check_six_interiors(dir).unwrap(),
+        );
+        Ok(())
+    }
+}
+
+fn check_six_interiors(dir: &Path) -> Result<()> {
+    let env = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .with_context(|| format!("Set {name}"))
+    };
+    let zip = env("VODKA_TEST_MOD_ZIP")?;
+    let manifest = dir.join("vodka-mod.json");
+    let text = trust::SIX_MODS;
+    fs::write(&manifest, text)?;
+    let cache = dir.join("cache");
+    let pkg = Package::open(&manifest, &zip, text, &["interiors".into()], None)?;
+    let runtime = dir.join("install");
+    #[cfg(windows)]
+    fs::create_dir(&runtime)?;
+    #[cfg(target_os = "linux")]
+    {
+        let linux = runtime.join("linux");
+        fs::create_dir(&linux)?;
+        fs::create_dir(runtime.join("shader-replace"))?;
+        for (name, script) in [
+            ("common.sh", include_str!("../../../../linux/common.sh")),
+            ("setup.sh", include_str!("../../../../linux/setup.sh")),
+            ("run.sh", include_str!("../../../../linux/run.sh")),
+        ] {
+            fs::write(linux.join(name), script.replace("\r\n", "\n"))?;
+        }
+    }
+    let mut config = Config::default();
+    config.paths.larp_exe = runtime.join("vodka.exe");
+    fs::write(&config.paths.larp_exe, b"fixture")?;
+    config.paths.game_dir = env("VODKA_TEST_GAME_FOLDER")?;
+    fs::write(
+        dir.join("launcher-config.json"),
+        serde_json::to_vec(&config)?,
+    )?;
+    let launcher = Launcher::new(dir.to_owned());
+    let preview = pkg.preview(&config)?;
+    let generator = preview
+        .catalog
+        .as_ref()
+        .unwrap()
+        .generator_digest()
+        .map(str::to_owned);
+    assert!(generator.is_some());
+    assert!(preview.inputs.is_empty());
+    let token = CancellationToken::new();
+    let summary = install(
+        &launcher,
+        pkg,
+        &cache,
+        Approval {
+            preview,
+            native: true,
+            tool: None,
+            generator,
+        },
+        &token,
+        &|stage| eprintln!("Six Interiors: {stage}"),
+    )?;
+    assert_eq!((summary.installed, summary.reused), (12, 0));
+    assert!(!cache.exists());
+    let catalog = runtime.join("mods/six_mods/catalog/generated/interiors_catalog.json");
+    let data = fs::read(&catalog)?;
+    let count = interiors::validate::validate(&data)?;
+    eprintln!("Validated {count} placements ({} bytes)", data.len());
+    assert_eq!(count, 2590);
+    if let Some(reference) = std::env::var_os("VODKA_TEST_CATALOG_REFERENCE") {
+        let expected = serde_json::from_slice::<serde_json::Value>(&fs::read(reference)?)?;
+        let actual = serde_json::from_slice::<serde_json::Value>(&data)?;
+        ensure!(
+            actual == expected,
+            "Installed catalog differs from the reference"
+        );
+    }
+    assert_eq!(fs::read_dir(catalog.parent().unwrap())?.count(), 1);
+    assert!(runtime.join("mods/six_interiors.asi").is_file());
+    assert!(!runtime.join("mods/six_vehicles.asi").exists());
+    assert!(!runtime.join("tools").exists());
+    assert!(!fs::read_dir(&runtime)?.any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".six-install-")
+    }));
+    let reuse = Package::open(
+        &manifest,
+        &zip,
+        text,
+        &["interiors/catalog/existing".into()],
+        Some(catalog),
+    )?;
+    let preview = reuse.preview(&config)?;
+    assert!(preview.tool.is_none() && preview.game_dir.is_none() && preview.inputs.is_empty());
+    let result = install(
+        &launcher,
+        reuse,
+        &cache,
+        Approval {
+            preview,
+            native: true,
+            tool: None,
+            generator: None,
+        },
+        &token,
+        &|s| assert_eq!(s, "installing"),
+    )?;
+    assert_eq!((result.installed, result.reused), (0, 12));
+    assert!(!cache.exists());
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires the reviewed Six Mods package, v1.7 inputs and a local game folder"]
@@ -98,7 +294,8 @@ fn offline_six_vehicles_install() -> Result<()> {
     } else {
         "vehicles/real-car-logos"
     };
-    let open = |choice: &str| Package::open(&manifest_path, &zip, &text, &[choice.to_owned()]);
+    let open =
+        |choice: &str| Package::open(&manifest_path, &zip, &text, &[choice.to_owned()], None);
     let dir = tempfile::tempdir()?;
     let runtime = dir.path().join("Test runtime");
     let cache = dir.path().join("inputs");
@@ -126,6 +323,7 @@ fn offline_six_vehicles_install() -> Result<()> {
                 preview,
                 native: true,
                 tool,
+                generator: None,
             },
             cancel,
             &report,

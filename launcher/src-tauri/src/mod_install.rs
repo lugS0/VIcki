@@ -1,3 +1,4 @@
+mod interiors;
 mod transaction;
 mod trust;
 pub(crate) use trust::{Trust, trust};
@@ -36,6 +37,7 @@ pub(crate) struct Preview {
     inputs: Vec<String>,
     paths: Vec<String>,
     tool: Option<Tool>,
+    catalog: Option<interiors::Catalog>,
 }
 
 #[derive(Serialize)]
@@ -53,6 +55,7 @@ pub(crate) struct Summary {
 struct Package {
     review: Review,
     plan: Plan,
+    catalog_path: Option<PathBuf>,
 }
 
 impl Package {
@@ -61,14 +64,19 @@ impl Package {
         package_path: &Path,
         manifest: &str,
         selections: &[String],
+        catalog_path: Option<PathBuf>,
     ) -> Result<Self> {
         let plan = mod_plan::plan(manifest, selections)?;
         let review = mod_dependencies::review(manifest_path, package_path, Some(manifest))?;
         ensure!(
             review.trust != Trust::Unverified,
-            "Only an approved Six Vehicles package can be installed. Review the publisher and signature."
+            "Only an approved Six Mods package can be installed. Review the publisher and signature."
         );
-        Ok(Self { review, plan })
+        Ok(Self {
+            review,
+            plan,
+            catalog_path,
+        })
     }
 
     fn preview(&self, config: &Config) -> Result<Preview> {
@@ -81,7 +89,12 @@ impl Package {
             sha256: sha256.to_owned(),
         });
         ensure!(tools.next().is_none(), "Multiple tools are unsupported.");
-        let game = &config.paths.game_dir;
+        let scan = self.plan.catalog_generator().is_some();
+        let game = if scan {
+            interiors::game_folder(config)?
+        } else {
+            config.paths.game_dir.clone()
+        };
         if !game.as_os_str().is_empty()
             && let Ok(folder) = game.canonicalize()
         {
@@ -91,12 +104,11 @@ impl Package {
                 "Choose separate game and runtime folders."
             );
         }
-        let game_dir = if tool.is_some() {
-            vehicles::check_game(game)?;
-            Some(game.clone())
-        } else {
-            None
-        };
+        let catalog = interiors::preview(&self.plan, self.catalog_path.as_deref())?;
+        if tool.is_some() {
+            vehicles::check_game(&game)?;
+        }
+        let game_dir = (tool.is_some() || scan).then_some(game);
 
         // An extra folder has higher search priority. Do not install a shadowed
         // binary or turn on another copy of a deliberately disabled plugin.
@@ -131,6 +143,7 @@ impl Package {
                 .collect(),
             paths,
             tool,
+            catalog,
         })
     }
 }
@@ -139,6 +152,7 @@ struct Approval {
     preview: Preview,
     native: bool,
     tool: Option<String>,
+    generator: Option<String>,
 }
 
 impl Approval {
@@ -148,6 +162,14 @@ impl Approval {
             "The package, selection or installation folders changed. Review the installation again."
         );
         ensure!(self.native, "Approve installing native plugins first.");
+        ensure!(
+            self.generator.as_deref()
+                == current
+                    .catalog
+                    .as_ref()
+                    .and_then(interiors::Catalog::generator_digest),
+            "The interior catalog generator needs separate approval."
+        );
         ensure!(
             self.tool.as_ref() == current.tool.as_ref().map(|t| &t.sha256),
             "The preparation tool needs separate approval."
@@ -159,6 +181,65 @@ impl Approval {
 fn active(cancel: &CancellationToken) -> Result<()> {
     ensure!(!cancel.is_cancelled(), "Mod installation canceled.");
     Ok(())
+}
+
+// Only used by the two authenticated recipes. Both run in a single process
+// so cancellation can reap the worker before its private tree is removed.
+fn run_tool(
+    mut command: std::process::Command,
+    cwd: &Path,
+    label: &str,
+    timeout: std::time::Duration,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    command
+        .current_dir(cwd)
+        .env_clear()
+        .env("TEMP", cwd)
+        .env("TMP", cwd)
+        .env("TMPDIR", cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+        command
+            .env(
+                "SystemRoot",
+                std::env::var_os("SystemRoot").context("Missing SystemRoot.")?,
+            )
+            .creation_flags(CREATE_NO_WINDOW.0);
+    }
+    active(cancel)?;
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("Could not start {label}."))?;
+    let start = Instant::now();
+    let result = (|| -> Result<()> {
+        loop {
+            active(cancel)?;
+            ensure!(start.elapsed() < timeout, "{label} timed out.");
+            if let Some(status) = child.try_wait()? {
+                ensure!(
+                    status.success(),
+                    "{label} failed ({status}). Check your original game files and available disk space."
+                );
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
 }
 
 // Read exactly the saved folders without applying migrations or saving settings.
@@ -181,6 +262,7 @@ pub(crate) async fn preview_mod_install(
     package_path: PathBuf,
     manifest: String,
     selections: Vec<String>,
+    catalog_path: Option<PathBuf>,
 ) -> Reply<Preview> {
     let launcher = state.inner().clone();
     async_runtime::spawn_blocking(move || {
@@ -191,8 +273,14 @@ pub(crate) async fn preview_mod_install(
             return Err("Stop the game before installing mods.".into());
         }
         reply(
-            Package::open(&manifest_path, &package_path, &manifest, &selections)
-                .and_then(|package| package.preview(&config)),
+            Package::open(
+                &manifest_path,
+                &package_path,
+                &manifest,
+                &selections,
+                catalog_path,
+            )
+            .and_then(|package| package.preview(&config)),
         )
     })
     .await
@@ -246,6 +334,8 @@ pub(crate) async fn install_mod_package(
     preview: Preview,
     approve_native: bool,
     approved_tool: Option<String>,
+    catalog_path: Option<PathBuf>,
+    approved_generator: Option<String>,
     batch: u64,
     on_progress: Channel<Progress>,
 ) -> Reply<Summary> {
@@ -263,12 +353,14 @@ pub(crate) async fn install_mod_package(
             preview,
             native: approve_native,
             tool: approved_tool,
+            generator: approved_generator,
         };
         let package = reply(Package::open(
             &manifest_path,
             &package_path,
             &manifest,
             &selections,
+            catalog_path,
         ))?;
         reply(install(
             &launcher,

@@ -7,7 +7,7 @@ import {
   type InstallPreview, type InstallProgress, type InstallResult,
   type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary,
 } from '../mod-package'
-import { el } from '../render'
+import { el, formatDuration } from '../render'
 import { state } from '../state'
 import { views } from '../views'
 
@@ -53,9 +53,11 @@ async function review(session: ModPackage) {
       if (session.previousManifest !== next.manifest) {
         session.selections.clear()
         session.local.clear()
+        session.catalogPath = ''
       }
       session.previousManifest = next.manifest
       session.review = next
+      if (!session.trusted && session.catalogPath) session.setCatalog('')
     }
     if (!session.selections.size) { cancelStatus(); return }
     const args = { manifest: session.review.manifest, selections: [...session.selections] }
@@ -84,15 +86,30 @@ async function review(session: ModPackage) {
 }
 
 async function choose(session: ModPackage, key: string) {
+  const catalog = key === 'catalog' || key === 'generate'
+  if (catalog && (!session.trusted || !session.selections.has('interiors'))) return
+  // Invalidate a pending install preview before the dialog opens. A result
+  // for the old file must not become an approval page behind the dialog.
+  if (session.checking && session.plan) {
+    ++revision
+    session.checking = false
+    redraw()
+  }
+  const id = revision
   const file = key.startsWith('file-') || key.startsWith('clear-')
   const digest = key.slice(key.indexOf('-') + 1)
-  const path = key.startsWith('clear-') ? '' : await open({
+  const path = key.startsWith('clear-') || key === 'generate' ? '' : await open({
     multiple: false,
     filters: file ? undefined : key === 'zip'
       ? [{ name: 'ZIP', extensions: ['zip'] }]
-      : [{ name: 'vodka-mod.json', extensions: ['json'] }],
+      : [{ name: catalog ? 'interiors_catalog.json' : 'vodka-mod.json', extensions: ['json'] }],
   })
-  if (typeof path !== 'string' || current !== session || session.batch || session.confirmation) return
+  if (typeof path !== 'string' || id !== revision || current !== session || session.batch || session.confirmation) return
+  if (catalog) {
+    session.setCatalog(path)
+    await review(session)
+    return
+  }
   if (file) {
     if (!session.plan?.downloads.some(source => source.sha256 === digest)) return
     ++revision
@@ -163,6 +180,12 @@ function packageArgs(session: ModPackage) {
   return { manifestPath, packagePath, manifest: session.review!.manifest, selections: [...session.selections] }
 }
 
+// Only the two installation commands can access a user-selected catalog.
+function installArgs(session: ModPackage) {
+  const { catalogPath } = session
+  return { ...packageArgs(session), ...(catalogPath ? { catalogPath } : {}) }
+}
+
 async function previewInstall(session: ModPackage) {
   if (!session.ready) return
   const id = ++revision
@@ -170,12 +193,19 @@ async function previewInstall(session: ModPackage) {
   session.error = undefined
   redraw()
   try {
-    const preview = await invoke<InstallPreview>('preview_mod_install', packageArgs(session))
+    const preview = await invoke<InstallPreview>('preview_mod_install', installArgs(session))
     if (session !== current || id !== revision) return
     if (preview.trust !== 'pinned' && preview.trust !== 'signed') {
-      throw new Error(t('Only approved Six Vehicles packages can be installed.'))
+      throw new Error(t('Only approved Six Mods packages can be installed.'))
     }
-    session.confirmation = { preview, native: false, tool: false }
+    const expected = session.plan!.manifest.components.some(c => c.id === 'interiors')
+      ? (session.catalogPath ? 'local' : 'generate') : undefined
+    const { catalog } = preview
+    if (catalog?.source !== expected || (catalog?.source === 'generate' && (!catalog.path || !preview.gameDir))
+      || (catalog?.source === 'local' && catalog.placements == null)) {
+      throw new Error(t('Could not confirm the catalog source. Review your selection again.'))
+    }
+    session.confirmation = { preview, native: false, tool: false, generator: false }
   } catch (error) {
     if (session === current && id === revision) invalidate(session, error)
   } finally {
@@ -190,8 +220,19 @@ async function install(session: ModPackage, refreshMods: () => Promise<void>) {
   const consent = session.confirmation
   if (!consent || !session.approved) return
   const batch = Date.now()
+  let clock: ReturnType<typeof setInterval> | undefined
   const onProgress = new Channel<InstallProgress>(event => {
     if (session.batch !== batch || event.batch !== batch || consent.stage === 'installing') return
+    if (consent.stage === event.stage) return
+    clearInterval(clock)
+    if (event.stage === 'scanning') {
+      const start = performance.now()
+      consent.scanStarted = start
+      clock = setInterval(() => {
+        const timer = el('mod-scan-elapsed')
+        if (timer) timer.textContent = formatDuration(performance.now() - start)
+      }, 1000)
+    }
     consent.stage = event.stage
     redraw()
   })
@@ -202,12 +243,14 @@ async function install(session: ModPackage, refreshMods: () => Promise<void>) {
   redraw('mod-pkg-cancel')
   try {
     consent.outcome = await invoke<InstallResult>('install_mod_package', {
-      ...packageArgs(session), preview: consent.preview, approveNative: consent.native,
+      ...installArgs(session), preview: consent.preview, approveNative: consent.native,
+      ...(consent.generator ? { approvedGenerator: consent.preview.catalog!.sha256 } : {}),
       approvedTool: consent.tool ? consent.preview.tool!.sha256 : null, batch, onProgress,
     })
   } catch (error) {
     invalidate(session, error)
   } finally {
+    clearInterval(clock)
     releaseBatch(session, consent.outcome ? 'mod-pkg-back' : 'mod-pkg-retry')
   }
   if (consent.outcome) await refreshMods()
@@ -240,7 +283,9 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
     } else if (key === 'preview') await previewInstall(session)
     else if (key === 'fetch') await prepare(session)
     else if (key === 'retry') await review(session)
-    else if (key === 'manifest' || key === 'zip' || key.startsWith('file-') || key.startsWith('clear-')) await choose(session, key)
+    else if (['manifest', 'zip', 'catalog', 'generate'].includes(key) || key.startsWith('file-') || key.startsWith('clear-')) {
+      await choose(session, key)
+    }
   }
 }
 
@@ -253,7 +298,9 @@ export function wireModPackage(locked: () => boolean, refreshMods: () => Promise
     if (input.disabled || session !== current || locked()) return
     const { packageChoice, packageConsent } = input.dataset
     const consent = session.confirmation
-    if (consent && !consent.outcome && (packageConsent === 'native' || (packageConsent === 'tool' && consent.preview.tool))) {
+    if (consent && !consent.outcome && (packageConsent === 'native' ||
+      (packageConsent === 'tool' && consent.preview.tool) ||
+      (packageConsent === 'generator' && consent.preview.catalog?.source === 'generate'))) {
       consent[packageConsent] = input.checked
       // Keep keyboard focus and the user's scroll position in the file list.
       const button = el<HTMLButtonElement>('mod-pkg-install')

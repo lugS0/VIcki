@@ -184,6 +184,29 @@ fn steps(f: &Feature, tools: &mut BTreeMap<String, String>) -> Result<()> {
     ensure!(!f.prepare.is_empty(), "Missing preparation steps");
     for (i, step) in f.prepare.iter().enumerate() {
         match step {
+            Step::InteriorCatalog {
+                path,
+                sha256,
+                linux_path,
+                linux_sha256,
+            } => {
+                ensure!(
+                    f.prepare.len() == 1
+                        && !f.optional
+                        && path == "tools/six-catalog.exe"
+                        && linux_path == "tools/six-catalog"
+                        && f.install.to == "mods/six_mods/catalog/generated/"
+                        && f.install.files == ["interiors_catalog.json"]
+                        && f.install.directories.is_empty()
+                        && f.inputs.is_empty(),
+                    "Invalid interior catalog recipe"
+                );
+                for (file, pin) in [(path, sha256), (linux_path, linux_sha256)] {
+                    digest(pin)?;
+                    let prior = tools.entry(file.clone()).or_insert_with(|| pin.clone());
+                    ensure!(prior == pin, "Conflicting catalog checksums");
+                }
+            }
             Step::PackageTool {
                 platform,
                 path,
@@ -259,7 +282,7 @@ fn steps(f: &Feature, tools: &mut BTreeMap<String, String>) -> Result<()> {
         }
     }
     ensure!(used.len() == f.inputs.len(), "Unused feature input");
-    if !matches!(f.prepare.first(), Some(Step::PackageTool { .. })) {
+    if matches!(f.prepare.first(), Some(Step::CopyZipMember { .. })) {
         ensure!(
             f.install.directories.is_empty() && copies.len() == f.install.files.len(),
             "Every output of a copy-only feature must have a copy step"

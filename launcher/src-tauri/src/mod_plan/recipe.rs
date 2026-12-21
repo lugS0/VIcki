@@ -9,7 +9,7 @@ impl Manifest {
         &self.package.sha256
     }
 
-    /// Signed releases may change build metadata and the tool binary. Every
+    /// Signed releases may change build metadata and the tool binaries. Every
     /// other field, including all arguments, inputs and paths, must still match.
     pub fn matches_recipe(&self, mut reference: Manifest, allow_rebuild: bool) -> Result<bool> {
         if allow_rebuild {
@@ -26,10 +26,26 @@ impl Manifest {
                 .flat_map(|c| &mut c.features)
                 .flat_map(|f| &mut f.prepare);
             for (actual, known) in tools.zip(expected) {
-                if let (Step::PackageTool { sha256, .. }, Step::PackageTool { sha256: pin, .. }) =
-                    (actual, known)
-                {
-                    pin.clone_from(sha256);
+                match (actual, known) {
+                    (Step::PackageTool { sha256, .. }, Step::PackageTool { sha256: pin, .. }) => {
+                        pin.clone_from(sha256);
+                    }
+                    (
+                        Step::InteriorCatalog {
+                            sha256,
+                            linux_sha256,
+                            ..
+                        },
+                        Step::InteriorCatalog {
+                            sha256: pin,
+                            linux_sha256: linux_pin,
+                            ..
+                        },
+                    ) => {
+                        pin.clone_from(sha256);
+                        linux_pin.clone_from(linux_sha256);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -38,6 +54,31 @@ impl Manifest {
 }
 
 impl Plan {
+    pub fn includes(&self, component: &str) -> bool {
+        self.manifest.components.iter().any(|c| c.id == component)
+    }
+
+    pub fn catalog_generator(&self) -> Option<(&str, &str)> {
+        self.manifest
+            .components
+            .iter()
+            .flat_map(|c| &c.features)
+            .flat_map(|f| &f.prepare)
+            .find_map(|step| match step {
+                Step::InteriorCatalog {
+                    path,
+                    sha256,
+                    linux_path,
+                    linux_sha256,
+                } => match self.platform.as_str() {
+                    "windows-x86_64" => Some((path.as_str(), sha256.as_str())),
+                    "linux-x86_64" => Some((linux_path.as_str(), linux_sha256.as_str())),
+                    _ => None,
+                },
+                _ => None,
+            })
+    }
+
     pub fn files(&self) -> impl Iterator<Item = (&str, &str)> {
         self.manifest
             .components

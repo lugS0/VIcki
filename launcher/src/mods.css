@@ -147,3 +147,12 @@
 .mod-tool code { margin-block: 0 8px; }
 .mod-tool .mod-choice { padding-block: 4px; }
 .mod-tool p { margin: 0; font-size: 14px; }
+.mod-catalog { padding-block: 0 10px; }
+.mod-catalog .mod-buttons { justify-content: flex-start; gap: 6px; }
+.mod-catalog code { margin-block: 0 8px; }
+.mod-local-catalog { border-color: var(--border-strong); }
+.mod-choice + .mod-generator {
+  margin-block-start: 8px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border-strong);
+}

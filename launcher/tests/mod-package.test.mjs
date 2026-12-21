@@ -228,7 +228,7 @@ const preview = {
   packageSha256: catalog.package.sha256, inputs: [logos.sha256, names.sha256], tool: { path, sha256 },
 }
 
-test('only approved Six Vehicles selections with all inputs ready can advance to installation', () => {
+test('only approved Six Mods selections with all inputs ready can advance to installation', () => {
   const pkg = session()
   pkg.sources.cached = preview.inputs
   assert.doesNotMatch(renderPackage(pkg, false), /mod-pkg-preview/)
@@ -243,7 +243,7 @@ test('only approved Six Vehicles selections with all inputs ready can advance to
   assert.equal(pkg.ready, false)
   pkg.plan.downloads = []
   assert.equal(pkg.ready, true)
-  pkg.plan.manifest.components[1].id = 'interiors'
+  pkg.plan.manifest.components[1].id = 'unsupported'
   assert.equal(pkg.ready, false)
 })
 
@@ -266,8 +266,31 @@ test('review localizes the approvals, escapes paths and identifies the exact too
   await setLanguage('en', null)
 })
 
+function mountInstaller(render, refreshMods) {
+  let pane
+  const installButton = {}
+  globalThis.document = { getElementById: id => id === 'mod-package' ? pane : id === 'mod-pkg-install' ? installButton : null }
+  state.tab = 'Mods'
+  connectViews({ renderPane() {
+    pane = {}
+    render(renderModPackage(state.modsBusy))
+    wireModPackage(() => state.modsBusy, refreshMods)
+  } })
+  const click = async packageAction => {
+    pane.onclick({ target: { closest: () => ({ dataset: { packageAction } }) } })
+    await tick()
+  }
+  const change = async (dataset, checked = true) => {
+    pane.onchange({ target: { dataset, checked } })
+    await tick()
+  }
+  const grant = packageConsent => change({ packageConsent })
+  const select = (packageChoice, value) => change({ packageChoice }, value)
+  return { click, select, grant, installButton }
+}
+
 test('IPC binds two independent approvals to one preview, retries from scratch and refreshes only on success', async () => {
-  let html, pane, install, stale
+  let html, install, stale
   let cancellation = 'Mod installation canceled.'
   let refreshes = 0
   let withTool = true
@@ -275,15 +298,8 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
   const paths = { manifestPath: 'p/vodka-mod.json', packagePath: 'p/six.zip' }
   const files = [paths.manifestPath, paths.packagePath]
   const noTool = { ...preview, gameDir: null, tool: null, inputs: [], paths: preview.paths.slice(0, 2) }
-  const installButton = {}
+  const { click, select, grant, installButton } = mountInstaller(view => { html = view }, async () => { refreshes++ })
   globalThis.picker = () => files.shift()
-  globalThis.document = { getElementById: id => id === 'mod-package' ? pane : id === 'mod-pkg-install' ? installButton : null }
-  state.tab = 'Mods'
-  connectViews({ renderPane() {
-    pane = {}
-    html = renderModPackage(state.modsBusy)
-    wireModPackage(() => state.modsBusy, async () => { refreshes++ })
-  } })
   globalThis.backend = (name, args) => {
     calls.push(name)
     switch (name) {
@@ -310,16 +326,6 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
       default: assert.fail('Unexpected IPC ' + name)
     }
   }
-  const click = async packageAction => {
-    pane.onclick({ target: { closest: () => ({ dataset: { packageAction } }) } })
-    await tick()
-  }
-  const change = async (dataset, checked = true) => {
-    pane.onchange({ target: { dataset, checked } })
-    await tick()
-  }
-  const grant = packageConsent => change({ packageConsent })
-  const select = (packageChoice, value) => change({ packageChoice }, value)
   openModPackage()
   await click('manifest')
   await click('zip')
@@ -394,4 +400,202 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
   assert.doesNotMatch(html, /mod-pkg-install|mod-consent/)
   await click('back')
   assert.equal(html, undefined)
+})
+
+const combinedManifest = readFileSync(new URL('../../docs/examples/six-mods/vodka-mod.json', import.meta.url), 'utf8')
+const combined = JSON.parse(combinedManifest)
+Object.assign(combined.components.find(c => c.id === 'core'), { requires: [], features: [] })
+const interiors = combined.components.find(c => c.id === 'interiors')
+const generator = interiors.features[0]
+const script = generator.prepare[0]
+const existing = 'interiors/catalog/existing'
+const generated = {
+  source: 'generate', path: script.path, sha256: script.sha256, placements: null,
+}
+const reused = {
+  source: 'local', path: 'home/<mods>/interiors_catalog.json', sha256: 'a'.repeat(64), placements: 312,
+}
+
+test('the Interiors review follows host-specific inputs and localizes both catalog sources', async () => {
+  const pkg = new ModPackage()
+  pkg.review = { manifest: combinedManifest, catalog: combined, trust: 'pinned' }
+  pkg.select('interiors', true)
+  pkg.plan = {
+    manifest: { ...combined, components: [interiors] },
+    platform: 'linux-x86_64', downloads: generator.inputs,
+    estimatedOutputBytes: generator.estimatedOutputBytes,
+  }
+  pkg.sources = { cached: [], manual: [] }
+  globalThis.document = { documentElement: {} }
+  for (const [lang] of LAUNCHER_LANGUAGES) {
+    await setLanguage(lang, null)
+    const picker = renderPackage(pkg, false)
+    assert.ok(picker.includes(t('Reuse interiors_catalog.json')), lang)
+    assert.ok(picker.includes(t('Matches the reviewed Six Mods package')), lang)
+    assert.deepEqual(generator.inputs, [])
+    assert.ok(!picker.includes(script.path))
+    assert.ok(picker.includes(script.linuxPath))
+    assert.match(picker, /data-package-choice="interiors\/catalog"[^>]*checked disabled/)
+    pkg.confirmation = { preview: { ...preview, catalog: { ...generated, path: script.linuxPath, sha256: script.linuxSha256 } } }
+    const scan = renderPackage(pkg, false)
+    assert.ok(scan.includes(t('Run {0} offline with my full user permissions.', 'six-catalog')), lang)
+    assert.doesNotMatch(scan, /six-catalog\.exe|Mandy|python/i)
+    assert.ok(scan.includes(script.linuxSha256))
+    pkg.confirmation.stage = 'scanning'
+    assert.ok(renderPackage(pkg, true).includes(t('Scanning game files…')), lang)
+    pkg.confirmation = { preview: { ...preview, catalog: reused, tool: null, gameDir: null } }
+    const local = renderPackage(pkg, false)
+    assert.ok(local.includes(t('Interior placements · {0}', reused.placements)), lang)
+    assert.ok(local.includes(reused.sha256))
+    assert.match(local, /home\/&lt;mods&gt;\/interiors_catalog.json/)
+    assert.doesNotMatch(local, /mod-consent-generator|mod-consent-tool|six-catalog/)
+    pkg.confirmation = undefined
+  }
+  await setLanguage('en', null)
+  pkg.setCatalog(reused.path)
+  pkg.confirmation = { preview: { ...preview, catalog: reused }, native: true }
+  pkg.select('interiors', false)
+  assert.equal(pkg.catalogPath, '')
+  assert.equal(pkg.confirmation, undefined)
+  assert.equal(pkg.selections.size, 0)
+})
+
+test('catalog choices replan, stale pickers cannot restore a deselected path and only local installation receives it', async () => {
+  let html
+  const { click, select, grant } = mountInstaller(view => { html = view }, async () => {})
+  const late = Promise.withResolvers()
+  const previousPreview = Promise.withResolvers()
+  const replacement = Promise.withResolvers()
+  const files = ['vodka-mod.json', 'six.zip', late.promise, 'first.json', reused.path, reused.path, replacement.promise]
+  const calls = []
+  const approval = { ...preview, catalog: reused, inputs: [], tool: null, gameDir: null }
+  let firstPreview = true
+  let mismatched = true
+  globalThis.picker = () => files.shift()
+  globalThis.backend = (name, args) => {
+    calls.push({ name, args })
+    switch (name) {
+      case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'signed' }
+      case 'plan_mod_install': {
+        const component = structuredClone(interiors)
+        if (args.selections.includes(existing)) Object.assign(component.features[0], { inputs: [], prepare: [] })
+        return { manifest: { components: [component] }, downloads: component.features[0].inputs, estimatedOutputBytes: 10000000 }
+      }
+      case 'mod_dependency_status': return { cached: [], manual: [] }
+      case 'preview_mod_install':
+        if (firstPreview) {
+          firstPreview = false
+          return previousPreview.promise
+        }
+        return mismatched ? { ...approval, catalog: generated } : approval
+      case 'install_mod_package': return { installed: 3, reused: 0 }
+      default: assert.fail(name)
+    }
+  }
+  openModPackage()
+  await click('manifest')
+  await click('zip')
+  await select('interiors')
+  assert.ok(html.includes(script.path))
+  assert.doesNotMatch(html, /mod-pkg-fetch/)
+  await click('catalog')
+  await select('interiors', false)
+  await select('interiors')
+  late.resolve('stale.json')
+  await tick()
+  assert.doesNotMatch(html, /stale.json/)
+  await click('catalog')
+  assert.deepEqual(calls.at(-1).args.selections, ['interiors', 'interiors/catalog', existing])
+  assert.match(html, /first.json/)
+  await click('catalog')
+  assert.doesNotMatch(html, /first.json|six-catalog|mod-pkg-fetch/)
+  await click('generate')
+  assert.ok(!calls.at(-1).args.selections.includes(existing))
+  assert.match(html, /six-catalog/)
+  await click('catalog')
+  await click('preview')
+  await click('catalog')
+  previousPreview.resolve(approval)
+  await tick()
+  assert.doesNotMatch(html, /mod-consent/)
+  replacement.resolve(reused.path)
+  await tick()
+  await click('preview')
+  assert.match(html, /Could not confirm the catalog source/)
+  assert.doesNotMatch(html, /mod-consent/)
+  mismatched = false
+  await click('retry')
+  await click('preview')
+  assert.match(html, /Interior placements · 312/)
+  assert.doesNotMatch(html, /mod-consent-generator|mod-consent-tool/)
+  await grant('native')
+  await click('install')
+  const last = calls.at(-1)
+  assert.equal(last.name, 'install_mod_package')
+  assert.deepEqual(last.args.preview, approval)
+  assert.equal(last.args.approvedTool, null)
+  assert.ok(!('approvedGenerator' in last.args))
+  for (const { name, args } of calls) {
+    if (name === 'preview_mod_install' || name === 'install_mod_package') assert.equal(args.catalogPath, reused.path)
+    else assert.ok(!('catalogPath' in args))
+  }
+  await click('back')
+})
+
+test('mixed Interiors and Vehicles need separate native, generator and vehicle tool permissions', async () => {
+  let html, install
+  const { click, select, grant, installButton } = mountInstaller(view => { html = view }, async () => {})
+  const files = ['vodka-mod.json', 'six.zip']
+  const downloads = [...generator.inputs, logos, names]
+  const approval = { ...preview, catalog: generated, inputs: downloads.map(d => d.sha256) }
+  const result = Promise.withResolvers()
+  globalThis.picker = () => files.shift()
+  globalThis.backend = (name, args) => {
+    assert.ok(!('catalogPath' in args))
+    switch (name) {
+      case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'pinned' }
+      case 'plan_mod_install': return { manifest: combined, downloads, estimatedOutputBytes: 11000000 }
+      case 'mod_dependency_status': return { cached: approval.inputs, manual: [] }
+      case 'preview_mod_install': return approval
+      case 'install_mod_package':
+        install = args
+        return result.promise
+      default: assert.fail(name)
+    }
+  }
+  openModPackage()
+  await click('manifest')
+  await click('zip')
+  await select(all)
+  await select('interiors')
+  await click('preview')
+  await grant('native')
+  await grant('tool')
+  assert.equal(installButton.disabled, true)
+  await click('install')
+  assert.equal(install, undefined)
+  await grant('generator')
+  await click('back')
+  await click('preview')
+  assert.doesNotMatch(html, /checked/)
+  await grant('native')
+  await grant('generator')
+  assert.equal(installButton.disabled, true)
+  await grant('tool')
+  assert.equal(installButton.disabled, false)
+  await click('install')
+  assert.deepEqual(install.selections, ['vehicles', vehicles, all, 'interiors'])
+  assert.equal(install.approvedGenerator, script.sha256)
+  assert.equal(install.approvedTool, sha256)
+  assert.equal(install.approveNative, true)
+  install.onProgress.onmessage({ batch: install.batch, stage: 'scanning' })
+  assert.match(html, /Scanning game files…/)
+  assert.match(html, /Elapsed · .*role="timer">00:00/)
+  assert.match(html, /mod-pkg-cancel/)
+  install.onProgress.onmessage({ batch: install.batch, stage: 'validating' })
+  assert.doesNotMatch(html, /mod-scan-elapsed/)
+  result.resolve({ installed: 5, reused: 2 })
+  await tick()
+  assert.match(html, /New 5 · Reused 2/)
+  await click('back')
 })

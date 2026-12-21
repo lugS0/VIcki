@@ -8,12 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use larp_launcher::mod_plan::Download;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs::{self, File},
-    io::Read,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, path::Path};
 use tokio_util::sync::CancellationToken;
 use zip::ZipArchive;
 
@@ -40,20 +35,6 @@ pub(super) fn check_game(game: &Path) -> Result<()> {
         "Cannot confirm the supported game version for Six Vehicles."
     );
     Ok(())
-}
-
-fn digest(mut file: File, cancel: &CancellationToken) -> Result<String> {
-    let mut hash = Sha256::new();
-    let mut buf = vec![0; 256 * 1024];
-    loop {
-        active(cancel)?;
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
 }
 
 // SHA-256 of the sorted SHA256SUMS inventory from the independent Six Mods
@@ -96,7 +77,7 @@ fn validate(output: &Path, names: bool, cancel: &CancellationToken) -> Result<()
             remaining = remaining
                 .checked_sub(file.metadata()?.len())
                 .context("Oversized vehicle data.")?;
-            inventory.insert(format!("{folder}{name}"), digest(file, cancel)?);
+            inventory.insert(format!("{folder}{name}"), stage::digest(file, cancel)?);
         }
     }
     let mut hash = Sha256::new();
@@ -120,71 +101,21 @@ fn run(
     names: Option<&Path>,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    use std::{
-        os::windows::{fs::OpenOptionsExt, process::CommandExt},
-        process::{Command, Stdio},
-        time::{Duration, Instant},
-    };
-    use windows::Win32::{
-        Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ},
-        System::Threading::CREATE_NO_WINDOW,
-    };
-    // Keep the checked executable open without write/delete sharing until
-    // the process exits. Never use PATH resolution, a shell or elevation.
-    let locked = File::options()
-        .read(true)
-        .share_mode(FILE_SHARE_READ.0)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-        .open(exe)?;
-    ensure!(
-        digest(locked.try_clone()?, cancel)? == pin,
-        "The staged tool changed."
-    );
+    let (_locked, mut command) = stage::verified_tool(exe, pin, cancel)?;
     let cwd = exe.parent().context("Missing tools folder.")?;
-    let mut command = Command::new(exe);
     command
-        .current_dir(cwd)
-        .env_clear()
-        .env(
-            "SystemRoot",
-            std::env::var_os("SystemRoot").context("Missing SystemRoot.")?,
-        )
-        .env("TEMP", cwd)
-        .env("TMP", cwd)
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .arg("--offline")
         .arg(logos)
         .arg(game)
         .arg(output)
         .args(names);
-    active(cancel)?;
-    let mut child = command.spawn().context("Could not start six-logos.exe.")?;
-    let start = Instant::now();
-    let result = (|| -> Result<()> {
-        loop {
-            active(cancel)?;
-            ensure!(
-                start.elapsed() < Duration::from_secs(1800),
-                "Vehicle import timed out."
-            );
-            if let Some(status) = child.try_wait()? {
-                ensure!(
-                    status.success(),
-                    "six-logos.exe failed ({status}). Check your original game files and available disk space."
-                );
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    result
+    super::run_tool(
+        command,
+        cwd,
+        "six-logos.exe",
+        std::time::Duration::from_secs(30 * 60),
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

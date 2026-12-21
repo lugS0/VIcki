@@ -119,7 +119,7 @@ impl Options {
 }
 
 impl Environment {
-    pub(super) fn selected_game(&self, c: &Config) -> Result<PathBuf> {
+    pub(crate) fn selected_game(&self, c: &Config) -> Result<PathBuf> {
         let env = self;
         let opts = &c.linux;
         let input = if opts.game_file.parent() == Some(c.paths.game_dir.as_path()) {

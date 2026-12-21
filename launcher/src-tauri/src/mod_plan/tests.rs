@@ -8,6 +8,124 @@ const WINDOWS: &str = "windows-x86_64";
 const GAME: &str = "1.0.2.1";
 const LOGOS: &str = "vehicles/real-car-logos";
 const NAMES: &str = "vehicles/real-car-logos/names";
+const SIX_MODS: &str = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
+const EXISTING: &str = "interiors/catalog/existing";
+
+#[test]
+fn catalog_generation_and_reuse_need_no_external_inputs_on_either_host() -> Result<()> {
+    let resolve_for = |host, choices: &[&str]| {
+        resolve(
+            inspect(SIX_MODS)?,
+            &choices.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            host,
+            GAME,
+        )
+    };
+    let windows = resolve_for(WINDOWS, &["interiors"])?;
+    assert!(
+        windows.includes("core") && windows.includes("interiors") && !windows.includes("vehicles")
+    );
+    assert_eq!(windows.destinations().len(), 12);
+    assert!(
+        windows
+            .destinations()
+            .iter()
+            .any(|p| p == "mods/six_mods/catalog/generated/interiors_catalog.json")
+    );
+    let doc: Value = serde_json::from_str(SIX_MODS)?;
+    let tool = &doc["components"][2]["features"][0]["prepare"][0];
+    for (host, name, pin) in [
+        (WINDOWS, "tools/six-catalog.exe", "sha256"),
+        ("linux-x86_64", "tools/six-catalog", "linuxSha256"),
+    ] {
+        let scan = resolve_for(host, &["interiors"])?;
+        assert!(scan.requires_tool_approval);
+        assert_eq!(
+            scan.catalog_generator(),
+            Some((name, tool[pin].as_str().unwrap()))
+        );
+        assert!(scan.downloads.is_empty());
+        assert_eq!(scan.download_bytes, 0);
+        assert!(scan.tools().next().is_none());
+        let reuse = resolve_for(host, &[EXISTING])?;
+        assert_eq!(reuse.destinations(), windows.destinations());
+        assert_eq!(reuse.download_bytes, 0);
+        assert!(!reuse.requires_tool_approval);
+        assert!(reuse.downloads.is_empty() && reuse.catalog_generator().is_none());
+        assert!(resolve_for(host, &["interiors/catalog/missing"]).is_err());
+    }
+    assert!(resolve_for("linux-aarch64", &["interiors"]).is_err());
+    assert!(resolve_for("linux-aarch64", &[EXISTING]).is_ok());
+    let both = resolve_for(WINDOWS, &["interiors", NAMES])?;
+    assert!(both.catalog_generator().is_some());
+    assert_eq!(both.tools().count(), 1);
+    assert_eq!(both.downloads.len(), 2);
+    assert_eq!(both.download_bytes, 318855680);
+    let reuse = resolve_for(WINDOWS, &[EXISTING, LOGOS])?;
+    assert!(reuse.catalog_generator().is_none());
+    assert_eq!(reuse.downloads.len(), 1);
+    assert!(reuse.requires_tool_approval);
+    assert!(resolve_for("linux-x86_64", &[EXISTING, LOGOS]).is_err());
+    Ok(())
+}
+
+#[test]
+fn catalog_requires_fixed_output_and_checks_both_packaged_files() -> Result<()> {
+    let mut doc: Value = serde_json::from_str(SIX_MODS)?;
+    let c = doc["components"][2].clone();
+    doc["components"] = json!([c]);
+    doc["components"][0]["requires"] = json!([]);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in [
+        "optional/six_interiors.asi",
+        "tools/six-catalog.exe",
+        "tools/six-catalog",
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(name.as_bytes())?;
+    }
+    let bytes = zip.finish()?.into_inner();
+    let hash = |bytes: &[u8]| json!(format!("{:x}", Sha256::digest(bytes)));
+    doc["package"]["sha256"] = hash(&bytes);
+    let verify = |m: &Value| inspect(&m.to_string())?.verify_package(&bytes);
+    for (field, file) in [
+        ("sha256", "tools/six-catalog.exe"),
+        ("linuxSha256", "tools/six-catalog"),
+    ] {
+        doc["components"][0]["features"][0]["prepare"][0][field] = hash(file.as_bytes());
+    }
+    verify(&doc)?;
+    for field in ["sha256", "linuxSha256"] {
+        let mut bad = doc.clone();
+        bad["components"][0]["features"][0]["prepare"][0][field] = hash(b"wrong");
+        assert!(verify(&bad).is_err());
+    }
+    let mut missing_inputs = doc.clone();
+    missing_inputs["components"][0]["features"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("inputs");
+    verify(&missing_inputs)?;
+    doc["components"][0]["features"][0]["inputs"] = json!([]);
+    for (ptr, value) in [
+        ("/prepare/0/path", json!("tools/other.exe")),
+        ("/prepare/0/linuxPath", json!("tools/other")),
+        ("/prepare/0/linuxSha256", json!("none")),
+        (
+            "/inputs",
+            fixture()["components"][1]["features"][0]["inputs"].clone(),
+        ),
+        ("/install/files/0", json!("another.asi")),
+        ("/install/to", json!("mods/elsewhere/")),
+    ] {
+        let mut changed = doc.clone();
+        *changed["components"][0]["features"][0]
+            .pointer_mut(ptr)
+            .unwrap() = value;
+        assert!(inspect(&changed.to_string()).is_err(), "{ptr}");
+    }
+    Ok(())
+}
 
 fn fixture() -> Value {
     serde_json::from_str(VEHICLES).unwrap()

@@ -57,6 +57,10 @@ try {
     $nisLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/larp-gpu/src/nis/LICENSE.txt'))
     Set-FixtureFile 'crates/larp-gpu/src/nis/LICENSE.txt' $nisLicense
     $package = 'name = "larp-launcher"' + "`n" + 'version = "1.2.3"'
+    $corePackage = $package.Replace('larp-launcher', 'larp')
+    Set-FixtureFile 'version.toml' ("[project]" + [char]10 + $package.Replace('larp-launcher', 'Six VODKA'))
+    Set-FixtureFile 'apps/larp/Cargo.toml' ("[package]" + [char]10 + $corePackage)
+    Set-FixtureFile 'Cargo.lock' ("[[package]]" + [char]10 + $corePackage)
     $lock = 'launcher/src-tauri/Cargo.lock'
     Set-FixtureFile 'launcher/src-tauri/Cargo.toml' "[package]`n$package"
     Set-FixtureFile $lock "version = 4`n[[package]]`n$package"
@@ -453,6 +457,9 @@ public class ManifestFixture {
     Set-FixtureFile $lock ("[[package]]`n$package" -replace 'larp-launcher', 'other')
     Assert-PackageFailure 'Expected one larp-launcher package'
     Set-FixtureFile $lock "[[package]]`n$package"
+    Set-FixtureFile 'apps/larp/Cargo.toml' ("[package]" + [char]10 + $corePackage.Replace('1.2.3', '1.2.4'))
+    Assert-PackageFailure 'Versions disagree: .*apps/larp/Cargo.toml=1\.2\.4'
+    Set-FixtureFile 'apps/larp/Cargo.toml' ("[package]" + [char]10 + $corePackage)
     Set-FixtureFile 'launcher/package.json' '{}'
     Assert-PackageFailure 'Versions disagree'
     Set-FixtureFile 'launcher/package.json' '{"version":"1.2.3"}'

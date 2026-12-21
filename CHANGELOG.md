@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.1 - Six VODKA
+
+First Six VODKA release candidate, based on VODKA 0.8.1 for game build 1.0.2.1.
+
+- The launcher and runtime now share an independent Six version. Open **Settings → Launcher → Version** to see the release channel, upstream base, game target, platform and build identity.
+- Native keyboard and mouse controls include an editable PC keymap and action-specific prompts. USB DualSense support includes speaker audio and haptics.
+- Optional native plugins can supply textures, streamed resources, metadata and text. Install Six Mods separately.
+- Launcher updates are manual. Runtime components can be installed through **System → Runtimes**. Frame Warp requires a verified local file.
+
+The following entries preserve the upstream VODKA history.
+
 ## 0.8.1 - Launcher startup crash fix with mod proxies and native Ultrawide Auto resolution
 
 **Upgrade from v0.8.0.** Keep your shader cache. Zero shader or runtime changes (all 25,904 verified programs and existing driver pipelines stay 100% warm).

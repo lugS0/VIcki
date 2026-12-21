@@ -7,7 +7,7 @@ compiled into them (apps/larp/build.rs, launcher/src-tauri/build.rs). Before and
 the script checks that both executables carry that ID, so an executable left over from an
 earlier build or another target folder can never be packaged (v0.4.14 shipped a stale
 vodka.exe that way). It also refuses a checkout with uncommitted changes and versions that
-disagree between the launcher manifests and CHANGELOG.md.
+disagree between version.toml, either binary's manifests and CHANGELOG.md.
 .PARAMETER TargetDir
 Cargo output directory. Defaults to CARGO_TARGET_DIR, then the checkout's target directory.
 The launcher is built into <TargetDir>\launcher.
@@ -210,12 +210,14 @@ function Assert-BuildId([string]$Name, [byte[]]$Bytes, [string]$Expected) {
     }
 }
 
-# Read only the launcher's [package] or [[package]] table, never a dependency's version.
-function Get-LauncherVersion([string]$Path) {
+# Match the named project or Cargo package without picking up a dependency's version.
+function Get-ManifestVersion([string]$Path, [string]$Name, [string]$Section = 'package') {
+    $header = if ($Section -eq 'project') { '^\[project\]\s' } else { '^(?:\[package\]|\[\[package\]\])\s' }
+    $packageName = '(?m)^name\s*=\s*"' + [regex]::Escape($Name) + '"\s*$'
     $packages = @((Get-Content -LiteralPath $Path -Raw) -csplit '(?m)^(?=\[)' |
-        Where-Object { $_ -cmatch '^(?:\[package\]|\[\[package\]\])\s' -and $_ -cmatch '(?m)^name\s*=\s*"larp-launcher"\s*$' })
+        Where-Object { $_ -cmatch $header -and $_ -cmatch $packageName })
     if ($packages.Count -ne 1 -or $packages[0] -cnotmatch '(?m)^version\s*=\s*"([^"]+)"\s*$') {
-        throw "Expected one larp-launcher package with a version in '$Path'."
+        throw "Expected one $Name $Section with a version in '$Path'."
     }
     $Matches[1]
 }
@@ -263,22 +265,21 @@ if (-not $AllowDirty) {
     }
 }
 
-# One version everywhere: the launcher reads its own to offer updates.
-# Supports stable X.Y.Z and SemVer prereleases X.Y.Z-beta.N / X.Y.Z-rc.N (where
-# CHANGELOG.md may already carry the base X.Y.Z section header).
-$version = Get-LauncherVersion (Join-Path $launcherDir 'src-tauri\Cargo.toml')
-$baseVersion = ($version -split '-', 2)[0]
+# Check both binaries before compiling, including when repackaging existing builds.
+$version = Get-ManifestVersion (Join-Path $repo 'version.toml') 'Six VODKA' 'project'
 $changelogVersion = ([regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $repo 'CHANGELOG.md')), '(?m)^## (\d\S*)')).Groups[1].Value
 $versions = [ordered]@{
-    'launcher/src-tauri/Cargo.toml' = $version
-    'launcher/src-tauri/Cargo.lock' = Get-LauncherVersion (Join-Path $launcherDir 'src-tauri\Cargo.lock')
+    'version.toml' = $version
+    'apps/larp/Cargo.toml' = Get-ManifestVersion (Join-Path $repo 'apps/larp/Cargo.toml') 'larp'
+    'Cargo.lock' = Get-ManifestVersion (Join-Path $repo 'Cargo.lock') 'larp'
+    'launcher/src-tauri/Cargo.toml' = Get-ManifestVersion (Join-Path $launcherDir 'src-tauri\Cargo.toml') 'larp-launcher'
+    'launcher/src-tauri/Cargo.lock' = Get-ManifestVersion (Join-Path $launcherDir 'src-tauri\Cargo.lock') 'larp-launcher'
     'launcher/src-tauri/tauri.conf.json' = (Get-Content -Raw -LiteralPath (Join-Path $launcherDir 'src-tauri\tauri.conf.json') | ConvertFrom-Json).version
     'launcher/package.json' = (Get-Content -Raw -LiteralPath (Join-Path $launcherDir 'package.json') | ConvertFrom-Json).version
+    'CHANGELOG.md' = $changelogVersion
 }
 $mismatches = @($versions.Values | Where-Object { $_ -isnot [string] -or $_ -cne $version })
-$changelogOk = ($changelogVersion -ceq $version) -or ($version -cmatch '-(?:beta|rc)\.\d+$' -and $changelogVersion -ceq $baseVersion)
-if ($version -cnotmatch '^\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$' -or $mismatches.Count -or -not $changelogOk) {
-    $versions['CHANGELOG.md'] = $changelogVersion
+if ($version -cnotmatch '^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?$' -or $mismatches.Count) {
     throw "Versions disagree: $(($versions.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')."
 }
 

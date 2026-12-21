@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "larp-launcher"
-version = "0.8.1"
+version = "1.0.0-rc.1"
 dependencies = [
  "anyhow",
  "quick-xml",
@@ -2020,6 +2020,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "tokio-util",
+ "toml",
  "windows 0.61.3",
  "zip",
 ]

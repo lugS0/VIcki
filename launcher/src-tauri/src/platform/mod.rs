@@ -62,7 +62,7 @@ pub(crate) fn capabilities(base: &Path, c: &Config) -> Capabilities {
     let root = c.paths.larp_exe.parent().map(Path::to_owned);
     let facts = Capabilities {
         update_mode: "manual",
-        archive: "vodka-share-amd-nvidia.zip",
+        archive: crate::updater::ASSET_NAME,
         profile: true,
         agility: true,
         shortcut: true,

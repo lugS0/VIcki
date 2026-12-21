@@ -56,6 +56,31 @@ fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
     (!val.is_empty()).then_some(val)
 }
 
+fn emit_release_metadata(dir: &Path) {
+    let path = dir.join("../../version.toml");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let metadata: toml::Table = fs::read_to_string(path)
+        .expect("read version.toml")
+        .parse()
+        .expect("parse version.toml");
+    assert_eq!(
+        metadata["project"]["version"].as_str(),
+        Some(env!("CARGO_PKG_VERSION")),
+        "Run scripts/set-version.ps1 to synchronize the launcher with version.toml"
+    );
+    for (variable, field) in [
+        ("SIX_UPSTREAM_VERSION", &metadata["upstream"]["version"]),
+        ("SIX_GAME_VERSION", &metadata["compatibility"]["game"]),
+    ] {
+        let value = field.as_str().expect("version.toml versions must be strings");
+        assert!(
+            !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)),
+            "Invalid {variable} in version.toml"
+        );
+        println!("cargo:rustc-env={variable}={value}");
+    }
+}
+
 /// Loads every static import from System32 (`LOAD_LIBRARY_SEARCH_SYSTEM32`),
 /// never from the launcher's folder, where game mods may have left their own
 /// `winmm.dll` or `dxgi.dll`. Windows applies it before `main`, which limits
@@ -69,9 +94,16 @@ fn limit_imports_to_system32() {
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    emit_release_metadata(&manifest_dir);
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     println!("cargo:rerun-if-changed=../../.git/HEAD");
+    // On a normal branch, committing advances its ref without changing HEAD.
+    if let Some(branch) = git_output(&manifest_dir, &["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(path) = git_output(&manifest_dir, &["rev-parse", "--git-path", &branch]) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
     // Release identity checked by scripts/build-release.ps1 (see apps/larp/build.rs).
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
     let id = env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());

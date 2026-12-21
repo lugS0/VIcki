@@ -1,0 +1,10 @@
+[project]
+name = "Six VODKA"
+version = "1.0.0-rc.1"
+
+[upstream]
+name = "VODKA"
+version = "0.8.1"
+
+[compatibility]
+game = "1.0.2.1"

@@ -303,6 +303,23 @@ fn unknown_json_survives_a_clean_read_but_is_dropped_on_rewrite() {
 }
 
 #[test]
+fn version_card_keeps_the_launcher_identity_with_an_older_core() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("vodka.exe"), b"MZ\0VODKA-BUILD-ID:v0.8.1-legacy;").unwrap();
+    let state = Launcher::new(dir.path().to_owned());
+    let boot = load_bootstrap(&state).unwrap();
+    assert_eq!(boot.app_version, env!("CARGO_PKG_VERSION"));
+    assert!(!boot.build_detail.contains("legacy"));
+    assert!(boot.build_detail.contains(env!("SIX_UPSTREAM_VERSION")));
+    assert!(boot.build_detail.contains(env!("SIX_GAME_VERSION")));
+    assert!(boot.build_detail.contains(env!("VODKA_SOURCE_COMMIT")));
+    assert_eq!(boot.build_detail.lines().count(), 3);
+    if env!("CARGO_PKG_VERSION_PRE").starts_with("rc.") {
+        assert!(boot.build_detail.starts_with("Release candidate"));
+    }
+}
+
+#[test]
 fn malformed_json_bootstraps_with_a_notice_without_rewriting_the_file() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("launcher-config.json");

@@ -14,14 +14,14 @@ Start with [Six VODKA releases](https://github.com/lugS0/six-vodka/releases). If
 
 | File, when available | Use |
 | --- | --- |
-| `vodka-share-amd-nvidia.zip` | Portable Six package with a PC keymap, runtime components and command-line helpers. Extract it and open `vodka-runtime/`. |
-| `vodka-win64.zip` | Base portable build. Extract it and let the launcher set up missing runtime components. |
+| `vodka-win64.zip` | Public Windows build. Extract it and let the launcher download the recommended runtime components on first use. |
+| `vodka-share-amd-nvidia.zip` | Local share package with a PC keymap, runtime components and command-line helpers. Extract it and open `vodka-runtime/`. |
 | `VODKA-Setup.exe` | Per-user Windows installer. Choose a dedicated installation folder. |
 
 When a checksum is supplied, compare it with the SHA-256 of the file you downloaded before opening it. Run this in PowerShell from your download folder, substituting the actual filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\vodka-share-amd-nvidia.zip
+Get-FileHash -Algorithm SHA256 .\vodka-win64.zip
 ```
 
 ## First launch

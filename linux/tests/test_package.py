@@ -79,6 +79,19 @@ class PackageTests(unittest.TestCase):
             self.assertEqual([n for n in archive.getnames() if "launcher" in n], [item.name])
             self.assertNotIn("vodka/vodka-launcher.exe", archive.getnames())
 
+    def test_prerelease_must_match_the_embedded_version(self):
+        original = self.launcher.read_bytes()
+        for version, valid in [("1.0.0-rc.1", True), ("1.0.0-beta.12", True),
+                               ("1.0.0-rc.01", False), ("1.0.0-dev", False)]:
+            with self.subTest(version=version):
+                blob = original.replace(b"1.2.3", version.encode())
+                self.launcher.write_bytes(blob)
+                args = list(self.args)
+                args[-1] = hashlib.sha256(blob).hexdigest()
+                self.package(args=args, success=False)
+                args[5] = version
+                self.package(args=args, success=valid)
+
     def test_missing_launcher_arguments_preserve_previous_archive(self):
         self.output.write_bytes(b"previous")
         for args in ([], self.args[:2], self.args[2:]):

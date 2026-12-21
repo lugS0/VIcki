@@ -12,6 +12,8 @@ The main development branch is `custom-pack`. The instructions below produce the
 
 ## Build the portable base
 
+The build checks both binaries against [version.toml](../version.toml) and the first numbered changelog entry. See [versioning](versioning.md) for the cross-platform check and the version change command.
+
 Open PowerShell in a development directory. If you already have a clean checkout, run just the last command from its root.
 
 ```powershell

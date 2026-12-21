@@ -202,6 +202,9 @@ class Release(Offline):
 
     def test_manifests(self):
         version = "0.7.8-rc.1"
+        (self.root / "version.toml").write_text(
+            f'[project]\nname="Six VODKA"\nversion="{version}"\n'
+            '[upstream]\nname="VODKA"\nversion="0.7.8"\n[compatibility]\ngame="1.0.2.1"', "utf-8")
         for name, package in MANIFESTS.items():
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
@@ -212,9 +215,9 @@ class Release(Offline):
             else:
                 proof.atomic(path, dict(version=version))
         changelog = self.root / "CHANGELOG.md"
-        changelog.write_text("## 0.7.8 - current\n## 0.7.7 - old \u2014\n", "utf-8")
+        changelog.write_text("## 0.7.8-rc.1 - current\n## 0.7.7 - old \u2014\n", "utf-8")
         versions(self.root, version)
-        for name in [*MANIFESTS, "CHANGELOG.md"]:
+        for name in ["version.toml", *MANIFESTS, "CHANGELOG.md"]:
             with self.subTest(name=name):
                 path = self.root / name
                 original = path.read_bytes()

@@ -81,6 +81,7 @@
   user-select: none;
 }
 .brand b {
+  white-space: nowrap;
   font:
     italic 900 25px/1 Archivo,
     system-ui;
@@ -1098,6 +1099,14 @@
 }
 #settings-content .version-view h2 {
   flex-basis: 100%;
+}
+#settings-content .build-info {
+  flex-basis: 100%;
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+  line-height: 1.6;
 }
 #summary-version {
   direction: ltr;

@@ -139,7 +139,8 @@ export function renderSection(section: Section, filtering: boolean): string {
         (state.boot?.platform?.runnerChoices.length ? renderPins() : '')
     case 'version':
       return filtering ? '' : `<div class="version-view">
-        <h2>${tx('Installed v{0}', state.boot.appVersion)}</h2>
+        <h2>Six VODKA · ${tx('Installed v{0}', state.boot.appVersion)}</h2>
+        <p class="build-info" dir="ltr">${esc([state.boot.buildLabel, state.boot.buildDetail].filter(Boolean).join('\n'))}</p>
         ${state.boot.platform?.updateMode === 'manual'
           ? `<button class="btn" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>`
           : `<button class="btn" data-action="check-update">${icons.refresh}${tx('Check for updates')}</button>

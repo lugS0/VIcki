@@ -2,7 +2,7 @@
 
 Six VODKA runs the Xbox Series version of the game on Windows x64. This independent fork of the **VODKA** compatibility layer adds native PC controls, USB DualSense support and interfaces for mods to replace assets as the game loads them.
 
-**You can play without mods.** The portable package includes the launcher, runtime and replacement shaders. [Six Mods](https://github.com/lugS0/six-mods) is a separate project with optional gameplay plugins.
+**You can play without mods.** The public Windows package includes the launcher, runtime and replacement shaders. The launcher downloads recommended components on first use. [Six Mods](https://github.com/lugS0/six-mods) is a separate project with optional gameplay plugins.
 
 [Get started](#install-on-windows) · [Add Six Mods](#add-six-mods) · [Guides](#guides) · [Build from source](#build-from-source)
 
@@ -24,6 +24,7 @@ Six VODKA runs the Xbox Series version of the game on Windows x64. This independ
 | Component | Target |
 | --- | --- |
 | Game | Xbox Series build `1.0.2.1` |
+| Six VODKA | See [version.toml](version.toml) for the current development version and [the changelog](CHANGELOG.md) for release notes. |
 | VODKA base | `v0.8.1` with the changes on `custom-pack` |
 | Windows | Windows 10 or 11 x64, the primary platform |
 | CPU | x86-64-v3 with AVX2 |
@@ -35,9 +36,9 @@ Radeon support is experimental. Start with frame generation and FSR off. See [gr
 
 ## Install on Windows
 
-1. Look for `vodka-share-amd-nvidia.zip` on the [Six VODKA releases page](https://github.com/lugS0/six-vodka/releases). If there is no compatible archive yet, [build from source](#build-from-source).
-2. Extract the archive into a new, writable location outside the game directory. Keep `vodka.exe`, `vodka-launcher.exe` and `shader-replace/` together inside `vodka-runtime/`.
-3. Open `vodka-launcher.exe` and select the folder containing `game_scarlett_master.exe`. Check **System → Runtimes** for any missing components.
+1. Look for the Windows ZIP on the [Six VODKA releases page](https://github.com/lugS0/six-vodka/releases). If there is no compatible archive yet, [build from source](#build-from-source).
+2. Extract the archive into a new, writable location outside the game directory. Keep `vodka.exe`, `vodka-launcher.exe` and `shader-replace/` together.
+3. Open `vodka-launcher.exe` and select the folder containing `game_scarlett_master.exe`. Connect to the internet for first-time setup and check **System → Runtimes** for any missing components.
 4. Choose a console profile in **Settings → Graphics** and a resolution in **Settings → Display**. Start with **Series S** if you're unsure.
 5. Select **Prepare shaders**, then **Play**. The first run can take longer as the cache fills.
 
@@ -48,7 +49,7 @@ Press **F9** for frame times and **F10** for in-game settings. To change the PC 
 Six VODKA loads native plugins and exposes the game's resources to them. [Six Mods](https://github.com/lugS0/six-mods) supplies the shared `six_core.dll` and individual `.asi` plugins. For example, the vehicle plugin can ask Six VODKA to substitute a texture when the game reads it.
 
 1. Start the game once without mods, then close it and back up your saves.
-2. Follow the [Six Mods instructions](https://github.com/lugS0/six-mods#readme) to get a compatible build. Copy its `mods/` folder beside `vodka.exe`. You should see `vodka-runtime/mods/six_core.dll`.
+2. Follow the [Six Mods instructions](https://github.com/lugS0/six-mods#readme) to get a compatible build. Copy its `mods/` folder beside `vodka.exe`. You should see `mods/six_core.dll` inside the installation directory.
 3. In the launcher, open **Mods**, enable **Native mods** and check the core and the plugins you want. Start the game again.
 
 Only install native code you trust. If a problem appears, turn off **Native mods** and restart to compare. See [how the projects work together](docs/modding.md) for the folder layout, optional plugins and logs.
@@ -71,7 +72,7 @@ Reading this from a ZIP? [Open this section on GitHub](https://github.com/lugS0/
 
 ## Build from source
 
-Use the `custom-pack` branch. Follow the [Windows build guide](docs/building.md) for prerequisites and checks. The [portable packaging guide](docs/packaging.md) explains how to assemble a mod-free share ZIP from a matching build and runtime files.
+Use the `custom-pack` branch. Follow the [Windows build guide](docs/building.md) for prerequisites and checks. See [versioning](docs/versioning.md) for build identification and [local packaging](docs/packaging.md) for the separate mod-free share ZIP.
 
 ## Contributing
 

@@ -11,7 +11,7 @@ const names = [
   'installUpdate', 'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
   'requiredSetupFailure', 'syncRunnerControls', 'firstRunReady', 'launchProcess', 'changedSettings', 'resetOverrides',
   'resetSetting', 'resetActiveSettingsTab', 'refreshPcChecks', 'saveConfig', 'settingValue', 'reviewLauncherImport',
-  'resolvePendingImport', 'updateActionbar', 'firstRunPlayHint',
+  'resolvePendingImport', 'updateActionbar', 'firstRunPlayHint', 'versionInfoCard', 'renderSection',
 ]
 const functions = statements.filter(n => ts.isFunctionDeclaration(n) && names.includes(n.name.text))
 assert.equal(functions.length, names.length)
@@ -56,6 +56,21 @@ test('System opens the selected component or root by ID and never asks for a dir
     ['open_runtime_folder', { larpExe: '/install/vodka.exe', id: 'dlss' }],
     ['open_runtime_folder', { larpExe: '/install/vodka.exe', id: null }],
   ])
+})
+
+test('Six version and build provenance stay visible without enabling online updates', () => {
+  const s = fixture()
+  Object.assign(s.boot, {
+    appVersion: '1.0.0-rc.1', buildLabel: 'Build #555',
+    buildDetail: 'Release candidate · Windows x64\nBased on VODKA v0.8.1 · Game 1.0.2.1\nCommit abc1234',
+  })
+  for (const html of [s.versionInfoCard(), s.renderSection({ id: 'version' }, false)]) {
+    for (const part of ['Six VODKA', 'v1.0.0-rc.1', 'Build #555', 'Release candidate', 'v0.8.1', '1.0.2.1', 'abc1234']) {
+      assert.ok(html.includes(part), part)
+    }
+    assert.doesNotMatch(html, /check-update|previous-versions/)
+  }
+  assert.match(s.renderSection({ id: 'version' }, false), /data-link="releases"/)
 })
 
 test('manual releases exclude updater calls and Agility even with a stale catalog', async () => {

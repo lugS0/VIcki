@@ -9,13 +9,13 @@ import { el, formatDuration, tx } from './render'
 import { state } from './state'
 import { esc } from './ui'
 
-/** Private builds show a static version + build stamp instead of the online update menu. */
+/** Show the launcher's identity even when a different runtime has been selected. */
 function versionInfoCard(): string {
   const version = state.boot.appVersion
   const build = state.boot.buildLabel || 'Custom'
   const detail = state.boot.buildDetail && state.boot.buildDetail !== 'dev'
-    ? `VODKA v${version} · ${build} (${state.boot.buildDetail})`
-    : `VODKA v${version} · ${build}`
+    ? `Six VODKA v${version} · ${build}\n${state.boot.buildDetail}`
+    : `Six VODKA v${version} · ${build}`
   return `<div class="rail-update-btn is-static" id="rail-version-info" title="${esc(detail)}" aria-label="${esc(detail)}">
     <bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi>
     <span class="rail-update-label"><bdi dir="ltr">${esc(build)}</bdi></span>

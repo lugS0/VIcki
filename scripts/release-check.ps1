@@ -22,6 +22,9 @@ $releaseAdapter = @'
 import importlib
 from statistics import mean, median
 
+sys.path.insert(0, str(SCRIPTS))
+import set_version
+
 MANIFESTS = {
     "apps/larp/Cargo.toml": "larp", "Cargo.lock": "larp",
     "launcher/src-tauri/Cargo.toml": "larp-launcher",
@@ -34,7 +37,8 @@ def hygiene(text, name):
     require(not BAD.search(text), "public copy: " + name)
 
 def versions(repo, version):
-    require(re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?", version), "bad version")
+    metadata = (repo / "version.toml").read_text("utf-8-sig")
+    require(set_version.metadata(metadata) == version, "version: version.toml")
     for file, name in MANIFESTS.items():
         path = repo / file
         if name:
@@ -47,7 +51,7 @@ def versions(repo, version):
         require(found == [version], "version: " + file)
     text = (repo / "CHANGELOG.md").read_text("utf-8-sig")
     current = re.split(r"(?m)^##[ \t]+", text, maxsplit=2)[1]
-    require(current.split()[0] in (version, version.split("-")[0]), "CHANGELOG.md first heading")
+    require(current.split()[0] == version, "CHANGELOG.md first heading")
     hygiene(current, "CHANGELOG.md")
 
 def clean_build_log(log, pkg):

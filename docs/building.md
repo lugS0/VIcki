@@ -6,7 +6,7 @@ The main development branch is `custom-pack`. The instructions below produce the
 
 - Git and Rust via rustup. The checkout pins its Rust toolchain in [rust-toolchain.toml](../rust-toolchain.toml).
 - Visual Studio Build Tools with the C++ x64 workload and Windows SDK.
-- An x64 DirectX Shader Compiler on `PATH`. Set `DXC` to the executable path to choose a specific compiler.
+- An x64 DirectX Shader Compiler (DXC). The public build instructions below use the same compiler as GitHub Actions.
 - Node.js 24, pnpm 11 and WebView2 for the launcher.
 - Python 3.11 or newer on `PATH` as `python` for the public package checks.
 - NSIS for the optional installer. The portable build below skips it.
@@ -15,11 +15,14 @@ The main development branch is `custom-pack`. The instructions below produce the
 
 The build checks both binaries against [version.toml](../version.toml) and the first numbered changelog entry. See [versioning](versioning.md) for the cross-platform check and the version change command.
 
-Open PowerShell in a development directory. If you already have a clean checkout, run just the last command from its root.
+The Windows SDK can update DXC without changing its install path. A different compiler can produce different shader bytes and fail the launcher's fingerprint check. The [release installer](../scripts/install-release-dxc.ps1) verifies the Microsoft SDK package checksum and extracts DXC 1.8.2502.11 and its matching DLLs into a new folder.
+
+Open PowerShell in a development directory. For an existing clean checkout, skip the first two commands. Use a fresh checkout when changing compilers so a previous build's shader files cannot be reused.
 
 ```powershell
 git clone --branch custom-pack https://github.com/lugS0/six-vodka.git
 Set-Location six-vodka
+$env:DXC = .\scripts\install-release-dxc.ps1 -Destination (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 .\scripts\build-public.ps1
 ```
 

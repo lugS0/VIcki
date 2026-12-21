@@ -42,12 +42,15 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: Prepare the Windows build tools
+      - name: Install the pinned DirectX Shader Compiler
         run: |
-          $dxc = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
+          $dxc = .\scripts\install-release-dxc.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'release-dxc')
           & $dxc --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "DXC=$dxc" >> $env:GITHUB_ENV
+
+      - name: Prepare the Windows build tools
+        run: |
           rustc --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tools = Join-Path $env:RUNNER_TEMP 'release-tools'

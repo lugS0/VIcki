@@ -175,6 +175,15 @@ test('only explicit Six release tags can start automation on custom-pack', () =>
   assert.deepEqual(readdirSync(github).filter(file => /^dependabot\.ya?ml$/i.test(file)), [])
 })
 
+test('Windows releases export the pinned DXC before building the public ZIP', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
+  const [setup, build] = workflow.split('scripts\\build-public.ps1')
+  assert.ok(build, 'expected the public build step')
+  assert.match(setup, /\$dxc = \.\\scripts\\install-release-dxc\.ps1 -Destination .*\$env:RUNNER_TEMP/)
+  assert.match(setup, /"DXC=\$dxc" >> \$env:GITHUB_ENV/)
+  assert.doesNotMatch(setup, /Windows Kits\\/)
+})
+
 test('release permissions are isolated from the build and the share packer', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
   const [build, publish] = workflow.split(/^  publish:$/m)

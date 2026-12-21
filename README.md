@@ -1,5 +1,7 @@
 # Six VODKA
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/N2S02CUQ60)
+
 Six VODKA runs the Xbox Series version of the game on Windows x64. This independent fork of the **VODKA** compatibility layer adds native PC controls, USB DualSense support and interfaces for mods to replace assets as the game loads them.
 
 **You can play without mods.** The public Windows package includes the launcher, runtime and replacement shaders. The launcher downloads recommended components on first use. [Six Mods](https://github.com/lugS0/six-mods) is a separate project with optional gameplay plugins.

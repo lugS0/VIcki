@@ -127,3 +127,23 @@
   margin-block: 14px;
 }
 #mod-pkg-progress progress { width: 100%; accent-color: var(--accent); }
+.mod-package .mod-install h2 { margin-top: 0; }
+.mod-targets {
+  margin-block: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  list-style: none;
+  max-height: 21vh;
+  overflow: auto;
+}
+.mod-targets code { margin-block: 2px; }
+.mod-tool {
+  margin-block-start: 8px;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--warn);
+  background: var(--surface);
+}
+.mod-tool code { margin-block: 0 8px; }
+.mod-tool .mod-choice { padding-block: 4px; }
+.mod-tool p { margin: 0; font-size: 14px; }

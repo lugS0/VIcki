@@ -273,7 +273,7 @@ fn cancellation_is_batch_specific_and_removes_unpublished_files() {
     let retry = batches.start(6).unwrap();
     batches.cancel(5);
     assert!(!retry.cancel.is_cancelled());
-    batches.cancel_all();
+    assert!(batches.begin_close(|| true));
     assert!(retry.cancel.is_cancelled());
 }
 

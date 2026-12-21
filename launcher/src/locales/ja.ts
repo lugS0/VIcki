@@ -1,6 +1,18 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Review installation": "インストール内容を確認",
+  "Signed by lugS0": "lugS0 の署名付き",
+  "Matches the reviewed Six Vehicles package": "確認済みの Six Vehicles パッケージと一致",
+  "New {0} · Reused {1}": "新規 {0} · 再利用 {1}",
+  "Verifying mod files…": "MOD ファイルを検証中…",
+  "Destinations": "インストール先",
+  "Install native mods. They may load on the next launch if enabled.": "ネイティブ MOD をインストールします。有効な場合、次回起動時に読み込まれることがあります。",
+  "The tool can access this game folder.": "ツールはこのゲームフォルダーにアクセスできます。",
+  "Run {0} offline with my full user permissions.": "自分のアカウントのすべての権限で {0} をオフライン実行します。",
+  "Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.": "同一のファイルは再利用します。ファイルの上書きは行いません。ランチャーと MOD の設定は変わりません。",
+  "Only approved Six Vehicles packages can be installed.": "承認済みの Six Vehicles パッケージのみインストールできます。",
+  "Wait for the mod operation to finish before closing VODKA.": "MOD の処理が完了してから VODKA を閉じてください。",
   "Required by {0}": "{0} に必要",
   "Local file required": "ローカルファイルが必要です",
   "Files cached. No mods were activated.": "ファイルをキャッシュしました。MOD は有効化されていません。",

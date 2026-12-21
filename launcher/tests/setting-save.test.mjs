@@ -470,7 +470,7 @@ function writeFixture() {
     recommendedPreset: () => ({ console: 'series-s', texture: 'default' }),
     consoleProfileEdit: console => ({ launch: { console }, settings: { bvh_quality: 'default' } }),
     setNotice(error) { notices.push(String(error)) }, notices, calls, appWindow,
-    closing: false, closeFlushFailed: false, closeListener: undefined, updateLocksClose: () => false,
+    closing: false, closeFlushFailed: false, closeListener: undefined, updateLocksClose: () => false, modsBusy: false,
     isTauri: () => true, getCurrentWindow: () => appWindow,
     async invoke(cmd, args) {
       if (cmd === 'save_config') calls.push(args.config.launch.console)
@@ -495,6 +495,17 @@ test('PC Setup rolls back the saved console and reports a rejected INI write', a
   assert.equal(app.config.launch.console, 'series-x')
   assert.match(app.setupResults.preset, /read only/)
   assert.match(app.notices[0], /read only/)
+})
+
+test('closing during mod installation keeps the window open and explains why', async () => {
+  const app = writeFixture()
+  app.modsBusy = true
+  await app.closeAfterSaving()
+  assert.match(app.notices[0], /mod operation/)
+  assert.ok(!app.calls.includes('finish_close'))
+  app.modsBusy = false
+  await app.closeAfterSaving()
+  assert.equal(app.calls.at(-1), 'finish_close')
 })
 
 test('custom and native close drain debounce timers and call finish_close without unlistening', async () => {

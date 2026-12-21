@@ -35,7 +35,7 @@ function session() {
   const pkg = new ModPackage()
   pkg.select(all, true)
   pkg.plan = structuredClone(plan)
-  pkg.review = { manifest, catalog: pkg.plan.manifest }
+  pkg.review = { manifest, catalog: pkg.plan.manifest, trust: 'unverified' }
   pkg.sources = { cached: [], manual: [] }
   return pkg
 }
@@ -112,7 +112,7 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
   connectViews({ renderPane() {
     pane = {}
     html = renderModPackage(state.modsBusy)
-    wireModPackage(() => state.modsBusy)
+    wireModPackage(() => state.modsBusy, async () => assert.fail('Unexpected mod refresh'))
   } })
   const paths = ['package.zip', 'different/folder/vodka-mod.json', 'downloads/names.md']
   globalThis.picker = () => paths.shift()
@@ -131,7 +131,7 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
       case 'prepare_mod_dependencies':
         return new Promise((resolve, reject) => { transfer = { args, resolve, reject } })
       case 'cancel_mod_dependencies':
-        transfer.reject('cancelled')
+        transfer.reject('Mod dependency transfer canceled.')
         return
       default:
         assert.fail('Unexpected command ' + name)
@@ -218,5 +218,180 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
   assert.equal(calls.at(-1).name, 'cancel_mod_review')
   stale({ cached: [], manual: [] })
   await tick()
+  assert.equal(html, undefined)
+})
+
+const [{ path, sha256 }] = feature.prepare
+const preview = {
+  trust: 'pinned', runtime: 'C:/Games/<example>', gameDir: 'D:/My & your game',
+  paths: ['mods/six_core.dll', 'mods/six_vehicles.asi', 'mods/six_mods/vehicle-assets/'],
+  packageSha256: catalog.package.sha256, inputs: [logos.sha256, names.sha256], tool: { path, sha256 },
+}
+
+test('only approved Six Vehicles selections with all inputs ready can advance to installation', () => {
+  const pkg = session()
+  pkg.sources.cached = preview.inputs
+  assert.doesNotMatch(renderPackage(pkg, false), /mod-pkg-preview/)
+  pkg.review.trust = 'signed'
+  assert.match(renderPackage(pkg, false), /Signed by lugS0/)
+  assert.match(renderPackage(pkg, false), /mod-pkg-preview/)
+  assert.match(renderPackage(pkg, false), /Verify files/)
+  pkg.local.set(names.sha256, 'other.md')
+  assert.doesNotMatch(renderPackage(pkg, false), /mod-pkg-preview/)
+  pkg.local.clear()
+  pkg.sources.cached = [logos.sha256]
+  assert.equal(pkg.ready, false)
+  pkg.plan.downloads = []
+  assert.equal(pkg.ready, true)
+  pkg.plan.manifest.components[1].id = 'interiors'
+  assert.equal(pkg.ready, false)
+})
+
+test('review localizes the approvals, escapes paths and identifies the exact tool', async () => {
+  const pkg = session()
+  pkg.review.trust = 'pinned'
+  pkg.confirmation = { preview, native: false, tool: false }
+  globalThis.document = { documentElement: {} }
+  for (const [lang] of LAUNCHER_LANGUAGES) {
+    await setLanguage(lang, null)
+    const html = renderPackage(pkg, false)
+    assert.ok(html.includes(t('Review installation')), lang)
+    assert.ok(html.includes(t('Run {0} offline with my full user permissions.', 'six-logos.exe')), lang)
+    assert.ok(html.includes(sha256))
+    assert.match(html, /C:\/Games\/&lt;example&gt;/)
+    assert.match(html, /My &amp; your game/)
+    for (const path of preview.paths) assert.ok(html.includes(path))
+    assert.doesNotMatch(html, /<example>|mod-pkg-fetch/)
+  }
+  await setLanguage('en', null)
+})
+
+test('IPC binds two independent approvals to one preview, retries from scratch and refreshes only on success', async () => {
+  let html, pane, install, stale
+  let cancellation = 'Mod installation canceled.'
+  let refreshes = 0
+  let withTool = true
+  const calls = []
+  const paths = { manifestPath: 'p/vodka-mod.json', packagePath: 'p/six.zip' }
+  const files = [paths.manifestPath, paths.packagePath]
+  const noTool = { ...preview, gameDir: null, tool: null, inputs: [], paths: preview.paths.slice(0, 2) }
+  const installButton = {}
+  globalThis.picker = () => files.shift()
+  globalThis.document = { getElementById: id => id === 'mod-package' ? pane : id === 'mod-pkg-install' ? installButton : null }
+  state.tab = 'Mods'
+  connectViews({ renderPane() {
+    pane = {}
+    html = renderModPackage(state.modsBusy)
+    wireModPackage(() => state.modsBusy, async () => { refreshes++ })
+  } })
+  globalThis.backend = (name, args) => {
+    calls.push(name)
+    switch (name) {
+      case 'review_mod_package': return { manifest, catalog, trust: 'pinned' }
+      case 'plan_mod_install': {
+        withTool = args.selections.includes(vehicles)
+        if (withTool) return plan
+        const simple = structuredClone(plan)
+        simple.manifest.components[1].features = []
+        simple.downloads = []
+        return simple
+      }
+      case 'mod_dependency_status': return { cached: preview.inputs, manual: [] }
+      case 'preview_mod_install':
+        assert.deepEqual(args, { ...paths, manifest, selections: withTool ? ['vehicles', vehicles, all] : ['vehicles'] })
+        if (!stale) return new Promise(resolve => { stale = resolve })
+        return withTool ? preview : noTool
+      case 'install_mod_package':
+        return new Promise((resolve, reject) => { install = { args, resolve, reject } })
+      case 'cancel_mod_dependencies':
+        assert.equal(args.batch, install.args.batch)
+        install.reject(cancellation)
+        return
+      default: assert.fail('Unexpected IPC ' + name)
+    }
+  }
+  const click = async packageAction => {
+    pane.onclick({ target: { closest: () => ({ dataset: { packageAction } }) } })
+    await tick()
+  }
+  const change = async (dataset, checked = true) => {
+    pane.onchange({ target: { dataset, checked } })
+    await tick()
+  }
+  const grant = packageConsent => change({ packageConsent })
+  const select = (packageChoice, value) => change({ packageChoice }, value)
+  openModPackage()
+  await click('manifest')
+  await click('zip')
+  await select(all)
+  assert.equal(calls.at(-1), 'mod_dependency_status')
+  await click('preview')
+  await select(vehicles, false)
+  stale(preview)
+  await tick()
+  assert.doesNotMatch(html, /mod-consent/)
+  await select(all)
+  await click('preview')
+  assert.match(html, /mod-pkg-install"[^>]+disabled/)
+  await grant('tool')
+  await click('install')
+  assert.equal(install, undefined)
+  await click('back')
+  await click('preview')
+  assert.doesNotMatch(html, /checked/)
+  await grant('native')
+  assert.equal(installButton.disabled, true)
+  await click('install')
+  assert.equal(install, undefined)
+  await grant('tool')
+  assert.equal(install, undefined)
+  assert.equal(installButton.disabled, false)
+  await click('install')
+  const { batch, onProgress, ...args } = install.args
+  assert.deepEqual(args, {
+    ...paths, manifest, selections: ['vehicles', vehicles, all], preview,
+    approveNative: true, approvedTool: sha256,
+  })
+  assert.equal(state.modsBusy, true)
+  onProgress.onmessage({ batch, stage: 'preparing' })
+  assert.match(html, /Preparing…/)
+  onProgress.onmessage({ batch: batch + 1, stage: 'installing' })
+  assert.match(html, /mod-pkg-cancel/)
+  await click('cancel')
+  assert.match(html, /Operation canceled/)
+  assert.equal(refreshes, 0)
+  await click('retry')
+  await click('preview')
+  await grant('native')
+  await grant('tool')
+  await click('install')
+  cancellation = 'Mod installation canceled. Rollback was incomplete. Check .mod-recovery-test.'
+  await click('cancel')
+  assert.match(html, /Rollback was incomplete.*\.mod-recovery-test/)
+  assert.doesNotMatch(html, /Operation canceled/)
+  assert.equal(refreshes, 0)
+  await click('retry')
+  assert.equal(calls.at(-1), 'mod_dependency_status')
+  await click('preview')
+  assert.doesNotMatch(html, /checked/)
+  await click('back')
+  await select(vehicles, false)
+  await click('preview')
+  assert.doesNotMatch(html, /mod-consent-tool|checked/)
+  await grant('native')
+  await click('install')
+  assert.equal(install.args.approvedTool, null)
+  assert.deepEqual(install.args.preview, noTool)
+  install.args.onProgress.onmessage({ batch: install.args.batch, stage: 'installing' })
+  assert.doesNotMatch(html, /mod-pkg-cancel/)
+  await click('cancel')
+  assert.equal(calls.at(-1), 'install_mod_package')
+  install.resolve({ installed: 1, reused: 1 })
+  await tick()
+  assert.equal(state.modsBusy, false)
+  assert.equal(refreshes, 1)
+  assert.match(html, /New 1 · Reused 1/)
+  assert.doesNotMatch(html, /mod-pkg-install|mod-consent/)
+  await click('back')
   assert.equal(html, undefined)
 })

@@ -54,16 +54,25 @@ If the launcher lists no plugins, check for an extra `mods/mods/` level. Keep se
 
 ## Review a mod package and get its dependencies
 
-In a launcher build with **Mods → Install mod**, you can review a ZIP and cache verified dependencies before setup. The button opens a review screen. The launcher does not yet run preparation tools, copy plugins into the game or enable them. Keep using the manual installation steps above to play.
+Open **Mods → Install mod** to review a ZIP. Any supported manifest can be reviewed and its dependencies cached. The launcher can install Six Core and Six Vehicles from the [reviewed package or a matching signed build](mod-manifest.md#approved-six-vehicles-installations). Use the manual instructions above for other plugins.
 
 1. Choose the mod ZIP and its matching `vodka-mod.json` file. A checksum match means the ZIP matches the description. Check that you trust the publisher before proceeding.
 2. Select components and optional features. The launcher includes required components automatically. Selecting **Six Vehicles** alone needs no external files. Select **Real Car Logos** to include its v1.7 ZIP and optionally **VEHICLES.md** to add the display names.
-3. Check each source, size and SHA-256. Use **Choose file** beside a dependency if you already have it or prefer to work offline. Keep ZIPs intact. The **New downloads** total excludes cached and locally selected files. **Estimated output** is the space a future preparation step would use.
+3. Check each source, size and SHA-256. Use **Choose file** beside a dependency if you already have it or prefer to work offline. Keep ZIPs intact. **New downloads** excludes cached and locally selected files. Allow space for **Estimated output** plus temporary copies of the inputs.
 4. Choose **Download and verify** or **Verify files**. You can cancel an active transfer. A failed file stays out of the cache. Completed inputs remain available. **Retry** reviews the package and checks the cache again before you approve another transfer.
 
 If the package has no manifest, use the mod author's manual instructions. If a digest check fails, confirm the ZIP, manifest and dependencies came from the same supported release. Never edit a digest to make a mismatched file pass.
 
 See the [manifest guide and Six Vehicles example](mod-manifest.md) for the supported sources, cache location and command-line preview.
+
+## Install Six Vehicles from the launcher
+
+1. Stop the game. Save the correct runtime and game folders in launcher settings. For a signed package, leave the matching `vodka-mod.json.sig` next to `vodka-mod.json`. Select the ZIP and JSON as described above. If you only need the plugin, leave **Real Car Logos** unchecked.
+2. Once any selected inputs are verified, choose **Review installation**. Check the publisher or reviewed build, runtime path, and destination list. The launcher uses the runtime's default `mods/` folder. A directory ending in `/` counts as one destination.
+3. Approve the native files only if you trust them. The optional Windows x64 import also needs separate permission to run `six-logos.exe`. It uses the original game files and verified local inputs to prepare about 3.1 GiB of assets. Like other native programs, the tool runs with your user permissions. The Linux launcher supports the plugin-only selection.
+4. Choose **Install**. You can cancel during preparation or validation. On success, check the refreshed **Mods** list. The launcher leaves **Native mods** and your existing settings unchanged. New plugins can load the next time you play if native loading is enabled.
+
+The installer adds missing files and reuses identical regular files. It stops on a different file, a disabled plugin, an overlapping extra-folder plugin or an existing `vehicle-assets/` directory. Back up your data and resolve conflicts before retrying. The launcher does not upgrade or remove an existing asset directory.
 
 ## Write a native provider
 

@@ -9,6 +9,7 @@ mod first_run;
 mod hardware;
 mod instance;
 mod mod_dependencies;
+mod mod_install;
 mod mods;
 mod native_keymap;
 mod pcsetup;
@@ -1033,10 +1034,9 @@ fn finish_close(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Launcher>,
 ) -> Result<bool, String> {
-    if state.runner.busy() || !updater::begin_close() {
+    if state.runner.busy() || !state.mod_inputs.begin_close(updater::begin_close) {
         return Ok(false);
     }
-    state.mod_inputs.cancel_all();
     window_state::flush_window(&window.as_ref().window());
     window.destroy().map_err(|error| error.to_string())?;
     Ok(true)
@@ -1096,7 +1096,8 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
-                && (window.state::<Launcher>().runner.busy() || updater::busy())
+                && (window.state::<Launcher>().runner.busy()
+                    || window.state::<Launcher>().mod_inputs.installing() || updater::busy())
             {
                 api.prevent_close();
             }
@@ -1149,6 +1150,8 @@ fn main() {
             mod_dependencies::cancel_mod_review,
             mod_dependencies::prepare_mod_dependencies,
             mod_dependencies::cancel_mod_dependencies,
+            mod_install::preview_mod_install,
+            mod_install::install_mod_package,
             check_mods_dir,
             toggle_mod,
             open_mods_folder,

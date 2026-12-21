@@ -1,5 +1,17 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Review installation": "Проверить установку",
+  "Signed by lugS0": "Подпись lugS0",
+  "Matches the reviewed Six Vehicles package": "Совпадает с проверенным пакетом Six Vehicles",
+  "New {0} · Reused {1}": "Новых {0} · Использовано повторно {1}",
+  "Verifying mod files…": "Проверка файлов модов…",
+  "Destinations": "Пути установки",
+  "Install native mods. They may load on the next launch if enabled.": "Установить нативные моды. Если они включены, то могут загрузиться при следующем запуске.",
+  "The tool can access this game folder.": "Инструмент может обращаться к этой папке игры.",
+  "Run {0} offline with my full user permissions.": "Запустить {0} без подключения к сети со всеми правами моей учётной записи.",
+  "Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.": "Одинаковые файлы используются повторно. Файлы не перезаписываются. Настройки лаунчера и модов сохраняются.",
+  "Only approved Six Vehicles packages can be installed.": "Можно установить только одобренные пакеты Six Vehicles.",
+  "Wait for the mod operation to finish before closing VODKA.": "Дождитесь завершения операции с модами, прежде чем закрывать VODKA.",
   "Required by {0}": "Требуется для {0}",
   "Local file required": "Нужен локальный файл",
   "Files cached. No mods were activated.": "Файлы сохранены в кэше. Моды не активированы.",

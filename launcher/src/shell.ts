@@ -673,6 +673,10 @@ function listenForClose(): void {
 
 async function closeAfterSaving(): Promise<void> {
   if (closing || updateLocksClose()) return
+  if (state.modsBusy) {
+    setNotice(t('Wait for the mod operation to finish before closing VODKA.'))
+    return
+  }
   closing = true
   let timer: ReturnType<typeof setTimeout> | undefined
   try {

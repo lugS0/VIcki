@@ -1,6 +1,7 @@
 //! Schema 1. A plan describes untrusted requests, never authority to apply them.
 //! No filesystem, network, process or launcher state is available to the planner.
 
+mod recipe;
 mod validate;
 mod verify;
 pub use verify::MAX_PACKAGE_BYTES;

@@ -29,21 +29,32 @@ pub(crate) struct Batches(Arc<Mutex<Slot>>);
 #[derive(Default)]
 struct Slot {
     active: Option<(u64, CancellationToken)>,
+    installing: bool,
+    closing: bool,
     scan: CancellationToken,
     // The async command may still be waiting to start when Cancel arrives.
     cancelled: Option<u64>,
 }
 
-struct Batch {
+pub(crate) struct Batch {
     batches: Batches,
     id: u64,
-    cancel: CancellationToken,
+    pub(crate) cancel: CancellationToken,
 }
 
 impl Batches {
     fn start(&self, id: u64) -> Result<Batch> {
+        self.reserve(id, false)
+    }
+
+    pub(crate) fn start_install(&self, id: u64) -> Result<Batch> {
+        self.reserve(id, true)
+    }
+
+    fn reserve(&self, id: u64, installing: bool) -> Result<Batch> {
         ensure!((1..1_u64 << 53).contains(&id), "Invalid transfer ID");
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        ensure!(!slot.closing, "Launcher is closing.");
         ensure!(slot.active.is_none(), "A mod transfer is already running.");
         ensure!(
             slot.cancelled != Some(id),
@@ -52,6 +63,7 @@ impl Batches {
         slot.scan.cancel();
         let cancel = CancellationToken::new();
         slot.active = Some((id, cancel.clone()));
+        slot.installing = installing;
         Ok(Batch {
             batches: self.clone(),
             id,
@@ -88,28 +100,35 @@ impl Batches {
             .cancel();
     }
 
-    pub(crate) fn cancel_all(&self) {
-        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    pub(crate) fn installing(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).installing
+    }
+
+    pub(crate) fn begin_close(&self, allow: impl FnOnce() -> bool) -> bool {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.installing || !allow() {
+            return false;
+        }
+        slot.closing = true;
         slot.scan.cancel();
         if let Some((_, token)) = &slot.active {
             token.cancel();
         }
+        true
     }
 }
 
 impl Drop for Batch {
     fn drop(&mut self) {
-        self.batches
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active = None;
+        let mut slot = self.batches.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.active = None;
+        slot.installing = false;
     }
 }
 
 // Only explicitly picked files or fixed digest paths in the private cache reach here.
 // Reject links in parent directories and open the leaf without following a replacement.
-fn regular_file(path: &Path) -> Result<File> {
+pub(crate) fn regular_file(path: &Path) -> Result<File> {
     let parent = path.parent().context("Choose a local file.")?;
     ensure!(
         path.file_name()
@@ -148,7 +167,7 @@ fn regular_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn read_selected(path: &Path, extension: &str, limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_selected(path: &Path, extension: &str, limit: usize) -> Result<Vec<u8>> {
     ensure!(
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
@@ -171,10 +190,17 @@ fn read_selected(path: &Path, extension: &str, limit: usize) -> Result<Vec<u8>> 
 #[derive(Serialize)]
 pub(crate) struct Review {
     manifest: String,
-    catalog: Manifest,
+    pub(crate) catalog: Manifest,
+    pub(crate) trust: crate::mod_install::Trust,
+    #[serde(skip)]
+    pub(crate) archive: Vec<u8>,
 }
 
-fn review(manifest_path: &Path, package_path: &Path, expected: Option<&str>) -> Result<Review> {
+pub(crate) fn review(
+    manifest_path: &Path,
+    package_path: &Path,
+    expected: Option<&str>,
+) -> Result<Review> {
     let manifest = String::from_utf8(read_selected(manifest_path, "json", MAX_MANIFEST_BYTES)?)
         .context("Expected a UTF-8 mod manifest.")?;
     ensure!(
@@ -182,11 +208,38 @@ fn review(manifest_path: &Path, package_path: &Path, expected: Option<&str>) -> 
         "Manifest changed. Review the package again."
     );
     let catalog = mod_plan::inspect(&manifest)?;
-    catalog.verify_package(&read_selected(package_path, "zip", MAX_PACKAGE_BYTES)?)?;
-    Ok(Review { manifest, catalog })
+    let archive = read_selected(package_path, "zip", MAX_PACKAGE_BYTES)?;
+    catalog.verify_package(&archive)?;
+    let trust = crate::mod_install::trust(manifest_path, &manifest, &catalog);
+    Ok(Review {
+        manifest,
+        catalog,
+        trust,
+        archive,
+    })
 }
 
-fn cache_root(app: &AppHandle) -> Reply<PathBuf> {
+/// Revalidate cache bytes while copying into a private work directory. An
+/// install can never fall back to the network or use a user-supplied path.
+pub(crate) fn snapshot(
+    root: &Path,
+    input: &mod_plan::Download,
+    to: &Path,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let mut output = File::create_new(to)?;
+    let result = transfer::transfer(
+        transfer::Source::Local(&root.join(&input.sha256)),
+        input,
+        &mut output,
+        cancel,
+        |_| {},
+    );
+    ensure!(!cancel.is_cancelled(), "Mod installation canceled.");
+    result.context("Dependency unavailable or changed. Check the package inputs again.")
+}
+
+pub(crate) fn cache_root(app: &AppHandle) -> Reply<PathBuf> {
     Ok(app
         .path()
         .app_cache_dir()

@@ -1,5 +1,17 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Review installation": "检查安装内容",
+  "Signed by lugS0": "由 lugS0 签名",
+  "Matches the reviewed Six Vehicles package": "与已审核的 Six Vehicles 包一致",
+  "New {0} · Reused {1}": "新增 {0} · 复用 {1}",
+  "Verifying mod files…": "正在验证模组文件…",
+  "Destinations": "安装位置",
+  "Install native mods. They may load on the next launch if enabled.": "安装原生模组。如果已启用，这些模组可能会在下次启动时加载。",
+  "The tool can access this game folder.": "此工具可以访问以下游戏文件夹。",
+  "Run {0} offline with my full user permissions.": "使用我的账户的全部权限离线运行 {0}。",
+  "Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.": "相同的文件将被复用。不会覆盖任何文件。启动器和模组的设置保持不变。",
+  "Only approved Six Vehicles packages can be installed.": "仅可安装已批准的 Six Vehicles 包。",
+  "Wait for the mod operation to finish before closing VODKA.": "请等模组操作完成后再关闭 VODKA。",
   "Required by {0}": "{0} 需要此项",
   "Local file required": "需要本地文件",
   "Files cached. No mods were activated.": "文件已缓存。未启用任何模组。",

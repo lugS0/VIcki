@@ -80,7 +80,7 @@ function renderModsPage(): string {
 }
 
 function wireModKeys(): void {
-  wireModPackage(modsLocked)
+  wireModPackage(modsLocked, refreshMods)
   for (const row of document.querySelectorAll<HTMLElement>('.mods-page .mod-row')) {
     row.onkeydown = event => {
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Enter') {

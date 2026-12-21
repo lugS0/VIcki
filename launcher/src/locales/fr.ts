@@ -1,6 +1,18 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Review installation": "Vérifier l’installation",
+  "Signed by lugS0": "Signé par lugS0",
+  "Matches the reviewed Six Vehicles package": "Correspond au paquet Six Vehicles vérifié",
+  "New {0} · Reused {1}": "Nouvelles {0} · Réutilisées {1}",
+  "Verifying mod files…": "Vérification des fichiers des mods…",
+  "Destinations": "Destinations",
+  "Install native mods. They may load on the next launch if enabled.": "Installer les mods natifs. S’ils sont activés, ils peuvent se charger au prochain lancement.",
+  "The tool can access this game folder.": "L’outil peut accéder à ce dossier du jeu.",
+  "Run {0} offline with my full user permissions.": "Exécuter {0} hors ligne avec tous les droits de mon compte.",
+  "Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.": "Les fichiers identiques sont réutilisés. Aucun fichier n’est écrasé. Les paramètres du lanceur et des mods sont conservés.",
+  "Only approved Six Vehicles packages can be installed.": "Seuls les paquets Six Vehicles approuvés peuvent être installés.",
+  "Wait for the mod operation to finish before closing VODKA.": "Attendez la fin de l’opération sur les mods avant de fermer VODKA.",
   "Required by {0}": "Requis par {0}",
   "Local file required": "Fichier local requis",
   "Files cached. No mods were activated.": "Fichiers en cache. Aucun mod activé.",

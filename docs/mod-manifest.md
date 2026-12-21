@@ -1,6 +1,6 @@
 # Mod installation plans
 
-**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. The command-line preview remains read-only. Preparation tools and plugin installation still require manual setup.
+**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. It also supports [installing approved Six Vehicles packages](modding.md#install-six-vehicles-from-the-launcher). The command-line preview remains read-only.
 
 ## Try Six Vehicles
 
@@ -100,6 +100,22 @@ The plan contains a filtered `manifest`, the host `platform`, unique `downloads`
 
 `mod_dependency_status` returns cached and manual-only digests for a selection. `cancel_mod_review` stops an obsolete cache check. `prepare_mod_dependencies` takes the two package paths, reviewed manifest, selectors, local files keyed by digest, approved download digests, batch ID and progress channel. `cancel_mod_dependencies` targets only the matching batch. A successful batch reports verified, imported, downloaded and reused counts.
 
-Neither a matching digest nor a tool approval flag authenticates a publisher. Treat every manifest, string and tool as untrusted. A future installer must check publisher trust, actual file contents, output containment, conflicts with existing installations and user approval at the point of use. A preview is never an executable instruction.
+## Approved Six Vehicles installations
 
-[Planner and tests](../launcher/src-tauri/src/mod_plan/) · [Transfers and cache](../launcher/src-tauri/src/mod_dependencies.rs) · [Six Vehicles example](examples/six-vehicles/vodka-mod.json) · [Manual mod setup](modding.md)
+The launcher supports a single reviewed recipe. `review_mod_package` also reports the trust decision for the complete package, including unselected components.
+
+| Result | Requirement |
+| --- | --- |
+| `pinned` | No signature file. The complete parsed manifest, including the ZIP and tool hashes, matches the built-in [Six Vehicles example](examples/six-vehicles/vodka-mod.json). |
+| `signed` | The adjacent `vodka-mod.json.sig` authenticates the exact JSON bytes with the built-in lugS0 SSH signing key in the `six-vodka-mod-v1` namespace. Only the release version, ZIP hash and tool hash may differ from the recipe. |
+| `unverified` | All other cases, including invalid signatures. Review and cache only. |
+
+The [Six Mods build instructions](https://github.com/lugS0/six-mods/blob/main/docs/releasing.md#launcher-manifest-and-optional-signing) cover generating and signing the sidecar. Changing the recipe or key requires launcher review. An author-supplied checksum alone never grants execution permission.
+
+`preview_mod_install` reopens the selected files, resolves the plan and checks the configured destination. `install_mod_package` checks that same preview against the newly verified package, selected input digests, saved folders, destinations and helper. It requires native-code approval and, for an import, the exact approved tool digest. These calls never download dependencies.
+
+The installer stages only selected files in a temporary directory on the runtime volume. For an import it rechecks local input bytes while copying, runs the approved Windows helper directly with `--offline`, the local ZIP, game folder, new output folder and optional names list, and copies the original credits. The helper runs under the current user account without a sandbox. The launcher verifies all generated files against the expected SHA-256 inventory, including the optional names file when selected.
+
+Installation holds the runtime lock. It uses no-replace moves, rolls back new files on cancellation or failure, and publishes the complete generated directory in the last move. Files changed concurrently are retained and incomplete recovery is reported. Recovery covers handled failures during installation. It does not cover power loss, forced termination or side effects of native code. Verified inputs remain cached.
+
+[Planner and tests](../launcher/src-tauri/src/mod_plan/) · [Transfers and cache](../launcher/src-tauri/src/mod_dependencies.rs) · [Installer](../launcher/src-tauri/src/mod_install.rs) · [Mod setup](modding.md)

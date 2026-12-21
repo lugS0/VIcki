@@ -1,6 +1,18 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Review installation": "설치 내용 검토",
+  "Signed by lugS0": "lugS0 서명 확인",
+  "Matches the reviewed Six Vehicles package": "검토된 Six Vehicles 패키지와 일치",
+  "New {0} · Reused {1}": "신규 {0} · 재사용 {1}",
+  "Verifying mod files…": "모드 파일 확인 중…",
+  "Destinations": "설치 위치",
+  "Install native mods. They may load on the next launch if enabled.": "네이티브 모드를 설치합니다. 활성화된 모드는 다음 실행 시 로드될 수 있습니다.",
+  "The tool can access this game folder.": "이 도구는 다음 게임 폴더에 접근할 수 있습니다.",
+  "Run {0} offline with my full user permissions.": "내 계정의 모든 권한으로 {0}을(를) 오프라인에서 실행합니다.",
+  "Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.": "동일한 파일은 재사용합니다. 기존 파일을 덮어쓰지 않으며 런처와 모드의 설정은 그대로 유지됩니다.",
+  "Only approved Six Vehicles packages can be installed.": "승인된 Six Vehicles 패키지만 설치할 수 있습니다.",
+  "Wait for the mod operation to finish before closing VODKA.": "모드 작업이 끝난 후 VODKA를 닫으세요.",
   "Required by {0}": "{0}에 필요",
   "Local file required": "로컬 파일 필요",
   "Files cached. No mods were activated.": "파일을 캐시에 저장했습니다. 모드를 활성화하지 않았습니다.",

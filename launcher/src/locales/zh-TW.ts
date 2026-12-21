@@ -1,6 +1,18 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Review installation": "檢查安裝內容",
+  "Signed by lugS0": "由 lugS0 簽署",
+  "Matches the reviewed Six Vehicles package": "與已審核的 Six Vehicles 套件相符",
+  "New {0} · Reused {1}": "新增 {0} · 重複使用 {1}",
+  "Verifying mod files…": "正在驗證模組檔案…",
+  "Destinations": "安裝位置",
+  "Install native mods. They may load on the next launch if enabled.": "安裝原生模組。若已啟用，這些模組可能會在下次啟動時載入。",
+  "The tool can access this game folder.": "此工具可以存取以下遊戲資料夾。",
+  "Run {0} offline with my full user permissions.": "使用我的帳戶的所有權限離線執行 {0}。",
+  "Identical files are reused. No files are overwritten. Launcher and mod settings stay unchanged.": "相同的檔案將重複使用。不會覆寫任何檔案。啟動器和模組設定維持不變。",
+  "Only approved Six Vehicles packages can be installed.": "只能安裝已核准的 Six Vehicles 套件。",
+  "Wait for the mod operation to finish before closing VODKA.": "請等待模組作業完成後再關閉 VODKA。",
   "Required by {0}": "{0} 需要此項目",
   "Local file required": "需要本機檔案",
   "Files cached. No mods were activated.": "檔案已快取。未啟用任何模組。",

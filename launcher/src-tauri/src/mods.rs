@@ -127,7 +127,7 @@ pub(crate) fn check_dir(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-fn runner(config: &Config) -> Result<&Path> {
+pub(crate) fn runner(config: &Config) -> Result<&Path> {
     let exe = &config.paths.larp_exe;
     let dir = exe.parent().context("Choose the VODKA core in Settings → Launcher → Folders first.")?;
     ensure!(
@@ -697,7 +697,7 @@ pub fn open_target(config: &Config, kind: &str) -> Result<PathBuf> {
 // std::fs::rename can overwrite a destination created between the check and the
 // move. Use the OS's no-replace operation even under the launcher's command lock.
 #[cfg(windows)]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -714,7 +714,7 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     unsafe extern "C" {
         fn renameat2(
@@ -735,7 +735,7 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
+pub(crate) fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 

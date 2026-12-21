@@ -39,7 +39,7 @@ pub(crate) fn resolve_game_path(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
     }
 }
 
-fn inspect(path: &Path) -> Reply<Option<String>> {
+pub(crate) fn inspect(path: &Path) -> Reply<Option<String>> {
     let (folder, file) = resolve_game_path(path.to_owned())?;
     Ok(image_version(&file).or_else(|| manifest_version(&folder)))
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import limits from '../../.github/scripts/pr-limits.cjs'
 
@@ -157,8 +157,10 @@ test('distinguish a delayed PR timestamp from a genuine reply', () => {
   assert.deepEqual(limits.plan(lag, false, [conflict, reminder, reply], 168 * hour), [])
 })
 
-test('policy helpers stay offline', () => {
-  for (const policy of ['limits', 'size', 'disclosure']) {
-    assert.equal(existsSync(new URL('../../.github/workflows/pr-' + policy + '.yml', import.meta.url)), false)
-  }
+test('custom-pack keeps GitHub workflows and Dependabot updates disabled', () => {
+  const github = new URL('../../.github/', import.meta.url)
+  const workflows = new URL('workflows/', github)
+  const files = existsSync(workflows) ? readdirSync(workflows, { recursive: true }) : []
+  assert.deepEqual(files.filter(file => /\.ya?ml$/i.test(file)), [])
+  assert.deepEqual(readdirSync(github).filter(file => /^dependabot\.ya?ml$/i.test(file)), [])
 })

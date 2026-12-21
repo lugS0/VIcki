@@ -1,4 +1,4 @@
-// Keep pagination, classification and positive pair indexing in the scheduled reader.
+// Keep pagination, classification and positive pair indexing in the shared reader.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'

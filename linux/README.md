@@ -99,7 +99,15 @@ The dependency check reports the required Rust toolchain and target if missing. 
 
 ### Building the shared launcher
 
-Use a clean checkout of the release commit on x86-64 Ubuntu 22.04 with the pinned Rust toolchain, Node 24, pnpm 11.21.0 and the native dependencies listed in `.github/workflows/linux.yml`. Run `bash linux/build-native.sh`. It builds the shared frontend and the native release executable, then prints the build ID, path and SHA-256. To match an existing Windows build, set `VODKA_BUILD_ID` to that build’s ID before running the script.
+Use a clean checkout of the release commit on x86-64 Ubuntu 22.04 with the pinned Rust toolchain, Node 24 and pnpm 11.21.0. Install the native dependencies with the following command.
+
+```bash
+sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev \
+  libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+  xvfb xauth dbus-x11 x11-utils
+```
+
+Run `bash linux/build-native.sh`. It builds the shared frontend and the native release executable, then prints the build ID, path and SHA-256. To match an existing Windows build, set `VODKA_BUILD_ID` to that build’s ID before running the script.
 
 Transfer the binary and independently recorded digest from a trusted build to the Windows release host. Run `scripts/build-release.ps1 -WithLinux -LinuxLauncher <file> -LinuxLauncherSha256 <digest> -BuildId <id>` on the same clean commit. With `-SkipBuild` the executable IDs must still match. The packager requires Python 3.10+ and verifies ELF architecture, embedded commit and version, build identity and SHA-256. Only the Linux archive includes the native Linux executable.
 
@@ -111,6 +119,6 @@ python3 -B linux/package.py /path/to/vodka-win64 vodka-linux-x86_64.tar.gz \
   --commit "$(git rev-parse HEAD)" --version "$version" --build-id "$BuildId"
 ```
 
-Run `python3 -B -m unittest discover -s linux/tests` for archive checks. After building the frontend, run `cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml`. The Linux workflow also tests the extracted launcher under Xvfb and a private D-Bus session with a simulated runner.
+Run `python3 -B -m unittest discover -s linux/tests` for archive checks. After building the frontend, run `cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml`. To test the extracted launcher with a simulated runner, use `dbus-run-session -- xvfb-run -a python3 -B linux/tests/native_smoke.py <native> <commit> <build_id> <sha256>`.
 
 Thanks to [HadesX23](https://github.com/skuza-oss/vodka/pull/1103) for the GE-Proton selection improvements and [XiRIseven](https://github.com/skuza-oss/vodka/pull/204) for the Proton launch flow, compiler source, Opus cross-build fixes and NVIDIA testing, [LarpCity](https://github.com/larpcity/larp) for the original Linux scripts, portastorta for independent build testing and theolindqvistcode for the Wine GPU and shader investigations ([#745](https://github.com/skuza-oss/vodka/pull/745), [#746](https://github.com/skuza-oss/vodka/pull/746)).

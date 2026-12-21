@@ -1,0 +1,49 @@
+# Install and update Six VODKA
+
+Use this guide for Windows. For the experimental Linux setup, see [Proton and Wine](../linux/README.md). The Windows share ZIP includes the Linux command-line scripts. The native Linux launcher requires a separate Linux build.
+
+## Hardware and drivers
+
+Use Windows 10 or 11 x64, an x86-64-v3 processor with AVX2 and a GPU with at least 8 GB of VRAM. NVIDIA RTX is the primary Windows target. AMD Radeon RX 6000 and newer cards are experimental.
+
+Check for a Direct3D 12 driver with enhanced barriers, Shader Model 6.6, Resource Binding Tier 3 and 32-lane waves. Missing mesh shader support can cause objects to disappear. Hardware ray tracing needs DXR. See the [Direct3D capability requirements](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability) and [Radeon notes](graphics.md#radeon).
+
+## Choose a build
+
+Start with [Six VODKA releases](https://github.com/lugS0/six-vodka/releases). If the release you want has no Windows binaries, follow the [build guide](building.md). A GitHub source archive contains the project files and requires compilation.
+
+| File, when available | Use |
+| --- | --- |
+| `vodka-share-amd-nvidia.zip` | Portable Six package with a PC keymap, runtime components and command-line helpers. Extract it and open `vodka-runtime/`. |
+| `vodka-win64.zip` | Base portable build. Extract it and let the launcher set up missing runtime components. |
+| `VODKA-Setup.exe` | Per-user Windows installer. Choose a dedicated installation folder. |
+
+When a checksum is supplied, compare it with the SHA-256 of the file you downloaded before opening it. Run this in PowerShell from your download folder, substituting the actual filename.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\vodka-share-amd-nvidia.zip
+```
+
+## First launch
+
+1. Extract the complete package into a fresh, writable folder outside the game folder. Keep the launcher, runtime and `shader-replace/` from the same build together.
+2. For launcher settings that travel with the installation, create an empty `vodka-portable.txt` beside `vodka-launcher.exe` before opening it. [Data and cache locations](configuration.md#data-and-cache-locations) are separate settings.
+3. Open `vodka-launcher.exe`. Choose your own game folder containing `game_scarlett_master.exe` and its accompanying files. Check **Settings → Launcher → Folders** if the launcher points to an older core or data directory.
+4. Check **System → Runtimes**. Windows needs the Direct3D 12 Agility SDK beside the runtime. The launcher can install recommended components for your GPU. Select **Repair** for a failed verification, or disable **Install runtimes automatically** under **Settings → Launcher** to manage downloads yourself.
+5. In **Settings → Graphics**, choose **Console quality** and a separate **Quality preset**. Set resolution and frame rate in **Settings → Display**. Try **Series S** with frame generation off for the first session.
+6. Select **Prepare shaders**, let it finish, then select **Play**. Check that the game opens before [installing mods](modding.md).
+
+For missing WebView2, driver issues or a mismatched core, see [troubleshooting](troubleshooting.md).
+
+## Change builds or roll back
+
+Updates are manual. **Settings → Launcher → Version → Open releases** opens this fork's releases page. Installing graphics components in **System → Runtimes** is independent of changing the launcher and core.
+
+1. Close the game. Record your active data and cache directories and use **Saves** to back up progress. Close the launcher. Keep a copy of your keymap, settings, custom shaders and `mods/six_mods/` data.
+2. Extract the desired build into a separate folder. Check **VODKA core** in **Settings → Launcher → Folders** before you start. Use the bundled shaders. An override can still point to the old installation.
+3. Confirm the expected save directory is selected. Two installations can share data, so keep the backup even when testing in another folder.
+4. Start the game without mods. Restore compatible plugins and their data after the base build works. Keep the previous installation until you confirm the change.
+
+To roll back, reopen the previous launcher and check its core and data paths. Older builds may ignore newer settings. See [cache reuse](performance.md#shader-preparation) before clearing a cache.
+
+[Back to Six VODKA](../README.md)

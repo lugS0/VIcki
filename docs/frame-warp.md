@@ -1,6 +1,8 @@
 # Frame Warp experiments
 
-VODKA uses NVIDIA NGX directly for Frame Warp. It looks for the optional `nvngx_latewarp.dll` at startup (available as a 1-click SHA-256-verified download in the launcher under **System → Runtimes**, or via `scripts/get-runtimes.ps1 -Components DLSSLATEWARP`). The Streamline Latewarp bridge is unnecessary.
+Six VODKA uses NVIDIA NGX directly for Frame Warp. To import a local copy of `nvngx_latewarp.dll` (310.7), open **System → Runtimes**, find **NVIDIA Reflex 2 Frame Warp** and choose **⋯ → Import file…**. The launcher verifies the file before installing it. Restart the game after importing.
+
+The component is excluded from automatic downloads. From the runtime directory, `scripts/get-runtimes.ps1 -Components DLSSLATEWARP` verifies an existing copy under `dlss/`. The Streamline Latewarp bridge is unnecessary.
 
 Frame Warp stays off by default. Turn it on with `frame_warp = on` in `settings.ini` or use **F10 → Graphics → Reflex Frame Warp** while playing. It needs an NVIDIA RTX GPU, `nvngx_latewarp.dll` in `dlss/` or `streamline/` (or beside `vodka.exe`) and an active upscaler. It works alone and, experimentally, with DLSS Frame Generation. FSR and XeSS frame generation take no distortion field, so the warp pauses while either runs. **F10 → Advanced → Frame Warp reach** (`frame_warp_reach`, 1.0 to 4.0 degrees, default 1.9) caps the turn per frame before the third-person, vehicle, frame-rate and zoom limits. Values above 1.9 leave NGX's clean single-pass gather kernel and can smear screen edges.
 

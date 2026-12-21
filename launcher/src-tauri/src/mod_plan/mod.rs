@@ -135,10 +135,10 @@ struct Output {
 }
 
 #[derive(Debug, Serialize)]
-struct Download {
-    sha256: String,
-    bytes: u64,
-    url: String,
+pub struct Download {
+    pub sha256: String,
+    pub bytes: u64,
+    pub url: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,7 +146,7 @@ struct Download {
 pub struct Plan {
     manifest: Manifest,
     platform: String,
-    downloads: Vec<Download>,
+    pub downloads: Vec<Download>,
     download_bytes: u64,
     estimated_output_bytes: u64,
     requires_tool_approval: bool,

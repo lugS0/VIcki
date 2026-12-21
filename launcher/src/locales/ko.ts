@@ -1,6 +1,22 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Required by {0}": "{0}에 필요",
+  "Local file required": "로컬 파일 필요",
+  "Files cached. No mods were activated.": "파일을 캐시에 저장했습니다. 모드를 활성화하지 않았습니다.",
+  "Download and verify": "다운로드 및 검증",
+  "Verify files": "파일 검증",
+  "No dependencies required.": "필요한 종속 항목이 없습니다.",
+  "Select components to review dependencies.": "구성 요소를 선택하여 종속 항목을 검토하세요.",
+  "Publisher unverified. Only use files you trust.": "게시자가 확인되지 않았습니다. 신뢰하는 파일만 사용하세요.",
+  "New downloads": "새 다운로드",
+  "Estimated output": "예상 출력 크기",
+  "Tool requires approval": "도구 실행에 승인 필요",
+  "Install mod": "모드 설치",
+  "Review and cache dependencies. No mod will be installed or run.": "종속 항목을 검토하고 캐시에 저장합니다. 모드를 설치하거나 실행하지 않습니다.",
+  "Components": "구성 요소",
+  "Dependencies": "종속 항목",
+  "Choose the mod ZIP and its vodka-mod.json manifest.": "모드 ZIP 파일과 해당 vodka-mod.json 매니페스트를 선택하세요.",
   "Launcher and core builds differ. Shader preparation may fail.": "런처와 코어의 빌드가 다릅니다. 셰이더 준비에 실패할 수 있습니다.",
   "No matching bundled vodka.exe found.": "빌드가 일치하는 동봉된 vodka.exe를 찾지 못했습니다.",
   "Use bundled vodka.exe": "동봉된 vodka.exe 사용",

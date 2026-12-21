@@ -4,6 +4,7 @@ import { saveConfig } from '../persistence'
 import { el, isBusyProcess } from '../render'
 import { state } from '../state'
 import { type Page, views } from '../views'
+import { openModPackage, renderModPackage, wireModPackage } from './mod-package'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 
@@ -74,10 +75,12 @@ async function chooseModFolder(clear: boolean): Promise<void> {
 }
 
 function renderModsPage(): string {
-  return renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, modsLocked())
+  return renderModPackage(modsLocked()) ??
+    renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, modsLocked())
 }
 
 function wireModKeys(): void {
+  wireModPackage(modsLocked)
   for (const row of document.querySelectorAll<HTMLElement>('.mods-page .mod-row')) {
     row.onkeydown = event => {
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Enter') {
@@ -99,6 +102,9 @@ const modsPage: Page = {
 
 async function runModAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
   switch (name) {
+    case 'mods-install':
+      if (!modsLocked()) openModPackage()
+      break
     case 'mods-refresh':
       await refreshMods()
       break

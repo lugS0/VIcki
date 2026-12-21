@@ -77,7 +77,7 @@ fn is_reparse_point(attributes: u32) -> bool {
 }
 
 // symlink_metadata also sees dangling links, which must never count as free names.
-fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+pub(crate) fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -100,7 +100,7 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
 
 /// Check each ancestor before descending. Missing directories are allowed only for
 /// the fixed default folder and safe relative VISE folders, which Open can create.
-fn check_dir(dir: &Path) -> Result<bool> {
+pub(crate) fn check_dir(dir: &Path) -> Result<bool> {
     ensure!(
         dir.is_absolute() && dir.parent().is_some(),
         "Choose a local folder, not a drive root"

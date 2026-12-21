@@ -1,6 +1,22 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Required by {0}": "{0} 需要此項目",
+  "Local file required": "需要本機檔案",
+  "Files cached. No mods were activated.": "檔案已快取。未啟用任何模組。",
+  "Download and verify": "下載並驗證",
+  "Verify files": "驗證檔案",
+  "No dependencies required.": "無需相依項目。",
+  "Select components to review dependencies.": "請選取元件以查看相依項目。",
+  "Publisher unverified. Only use files you trust.": "發行者未經驗證。請只使用信任的檔案。",
+  "New downloads": "新增下載量",
+  "Estimated output": "預估輸出大小",
+  "Tool requires approval": "工具需要授權",
+  "Install mod": "安裝模組",
+  "Review and cache dependencies. No mod will be installed or run.": "檢查並快取相依項目。不會安裝或執行任何模組。",
+  "Components": "元件",
+  "Dependencies": "相依項目",
+  "Choose the mod ZIP and its vodka-mod.json manifest.": "請選取模組的 ZIP 壓縮檔及其對應的 vodka-mod.json 資訊清單。",
   "Launcher and core builds differ. Shader preparation may fail.": "啟動器與核心的組建版本不同，著色器準備可能失敗。",
   "No matching bundled vodka.exe found.": "找不到相符的隨附 vodka.exe。",
   "Use bundled vodka.exe": "使用隨附的 vodka.exe",

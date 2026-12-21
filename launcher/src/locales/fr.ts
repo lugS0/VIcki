@@ -1,6 +1,22 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Required by {0}": "Requis par {0}",
+  "Local file required": "Fichier local requis",
+  "Files cached. No mods were activated.": "Fichiers en cache. Aucun mod activé.",
+  "Download and verify": "Télécharger et vérifier",
+  "Verify files": "Vérifier les fichiers",
+  "No dependencies required.": "Aucune dépendance requise.",
+  "Select components to review dependencies.": "Sélectionnez des composants pour voir leurs dépendances.",
+  "Publisher unverified. Only use files you trust.": "Éditeur non vérifié. Utilisez uniquement des fichiers de confiance.",
+  "New downloads": "Nouveaux téléchargements",
+  "Estimated output": "Taille de sortie estimée",
+  "Tool requires approval": "Outil soumis à autorisation",
+  "Install mod": "Installer un mod",
+  "Review and cache dependencies. No mod will be installed or run.": "Vérifiez les dépendances et mettez-les en cache. Aucun mod ne sera installé ni exécuté.",
+  "Components": "Composants",
+  "Dependencies": "Dépendances",
+  "Choose the mod ZIP and its vodka-mod.json manifest.": "Sélectionnez le ZIP du mod et son manifeste vodka-mod.json.",
   "Launcher and core builds differ. Shader preparation may fail.": "Le lanceur et le cœur proviennent de versions différentes. La préparation des shaders risque d’échouer.",
   "No matching bundled vodka.exe found.": "Aucun fichier vodka.exe fourni ne correspond au lanceur.",
   "Use bundled vodka.exe": "Utiliser le vodka.exe fourni",

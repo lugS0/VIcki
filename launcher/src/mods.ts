@@ -99,6 +99,7 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
     </div>
     <aside class="side-card">
       <h2>${esc(t('Add a mod'))}</h2>
+      <button type="button" class="btn primary" id="mods-install" data-action="mods-install" ${busy ? 'disabled' : ''}>${icons.mods}${esc(t('Install mod'))}</button>
       <p>${esc(t('Only add mods you trust. Copy .dll or .asi files directly into the mods folder.'))}</p>
       ${list.folders.some(dir => dir.default) ? openButton('default', t('Open mods folder')) : ''}
       ${refresh}

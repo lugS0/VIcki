@@ -1,6 +1,22 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Required by {0}": "{0} に必要",
+  "Local file required": "ローカルファイルが必要です",
+  "Files cached. No mods were activated.": "ファイルをキャッシュしました。MOD は有効化されていません。",
+  "Download and verify": "ダウンロードして検証",
+  "Verify files": "ファイルを検証",
+  "No dependencies required.": "依存ファイルは不要です。",
+  "Select components to review dependencies.": "コンポーネントを選択して依存関係を確認してください。",
+  "Publisher unverified. Only use files you trust.": "発行元は未確認です。信頼できるファイルだけを使用してください。",
+  "New downloads": "新規ダウンロード",
+  "Estimated output": "推定出力サイズ",
+  "Tool requires approval": "ツールの実行には承認が必要です",
+  "Install mod": "MOD をインストール",
+  "Review and cache dependencies. No mod will be installed or run.": "依存ファイルを確認し、キャッシュします。MOD のインストールや実行は行いません。",
+  "Components": "コンポーネント",
+  "Dependencies": "依存関係",
+  "Choose the mod ZIP and its vodka-mod.json manifest.": "MOD の ZIP と対応するマニフェスト vodka-mod.json を選択してください。",
   "Launcher and core builds differ. Shader preparation may fail.": "ランチャーとコアのビルドが異なります。シェーダーの準備に失敗する可能性があります。",
   "No matching bundled vodka.exe found.": "一致する同梱の vodka.exe が見つかりません。",
   "Use bundled vodka.exe": "同梱の vodka.exe を使う",

@@ -36,3 +36,94 @@
   .mod-head, .mod-folder { align-items: flex-start; gap: 8px; }
   .mod-row, .mod-folder { padding-inline: 6px; }
 }
+
+#mods-install + p { margin-top: 18px; }
+.mod-package { overflow-wrap: anywhere; }
+.mod-package .btn {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 36px;
+}
+.mod-package .page-main h2 {
+  margin: 24px 0 6px;
+  font: 800 18px/1.2 var(--font-sans);
+}
+.mod-package .page-head p { line-height: 1.4; }
+.mod-component, .mod-dependency, .mod-package-files {
+  border-bottom: 1px solid var(--border);
+  padding-block: 8px;
+}
+.mod-options {
+  margin-inline-start: 8px;
+  padding-inline-start: 20px;
+  border-inline-start: 1px solid var(--border-strong);
+}
+.mod-choice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding-block: 9px;
+  font: 500 15px/1.4 var(--font-sans);
+}
+.mod-component > .mod-choice { font-weight: 700; font-size: 16px; }
+.mod-choice input {
+  margin: 2px 0 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.mod-choice:has(:enabled), .mod-choice input:enabled { cursor: pointer; }
+.mod-choice:has(:enabled):hover, .mod-choice:focus-within { color: var(--accent); }
+.mod-choice small {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+.mod-dependency { padding-block: 14px; }
+.mod-package summary { width: fit-content; }
+.mod-package code, .mod-dependency .mod-path {
+  display: block;
+  font: 13px/1.45 var(--font-mono);
+  user-select: text;
+  color: var(--fg-muted);
+}
+.mod-package code { margin-top: 6px; }
+.mod-dependency details { margin-block: 6px 10px; font-size: 13px; }
+.mod-source, .mod-review dl > div {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 14px;
+}
+.mod-source > :first-child { margin-inline-end: auto; }
+.mod-source strong { font-size: 15px; }
+.mod-review dl {
+  display: grid;
+  gap: 6px;
+  margin-block: 12px;
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
+}
+.mod-review dt { color: var(--fg-muted); }
+.mod-review dd { margin-inline-start: auto; font-variant-numeric: tabular-nums; font-weight: 700; }
+.mod-review p:not(:first-child) { margin-top: 10px; }
+.mod-review p.mod-caution, .mod-source .mod-caution { color: var(--warn); }
+.mod-review p.mod-verified {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+  font-weight: 650;
+}
+#mod-pkg-progress {
+  display: grid;
+  font: 500 14px/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  margin-block: 14px;
+}
+#mod-pkg-progress progress { width: 100%; accent-color: var(--accent); }

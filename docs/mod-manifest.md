@@ -1,6 +1,6 @@
 # Mod installation plans
 
-**Developer preview · schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can inspect that description and calculate a plan without a game installation. The current Mods page still uses [manual installation](modding.md). No launcher command downloads dependencies, executes mod tools or applies a plan in this preview.
+**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. The command-line preview remains read-only. Preparation tools and plugin installation still require manual setup.
 
 ## Try Six Vehicles
 
@@ -81,12 +81,25 @@ Feature `install.to` names a data directory beneath `mods/`. List the individual
 
 Use relative paths with forward slashes, a trailing slash for directories and a maximum length of 240 bytes. Use ASCII letters, digits, dots, spaces, underscores, plus signs and hyphens. Avoid leading or trailing dots or spaces and reserved Windows device names. Destination ownership includes whole generated directories. Paths must be disjoint even after case folding, including across different optional features.
 
-## Preview API and trust
+## Dependency downloads
+
+The launcher checks the manifest and package when both files are selected and repeats the check on transfer. It resolves the plan from the original text. Changing a selection stops the previous cache scan. Reviewing a package does not start any download.
+
+- Automatic transfers support HTTPS GitHub release assets at `github.com/OWNER/REPO/releases/download/TAG/FILE` and files at `raw.githubusercontent.com/OWNER/REPO/REF/PATH`. Use simple ASCII path segments with letters, digits, dots, underscores, hyphens or plus signs. Omit queries and fragments. Release downloads may follow one HTTPS redirect to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. Raw files must be served directly.
+- Other accepted HTTPS sources require a file chosen by the user. Local files must be regular files on a local path. A bad local choice fails without a network fallback. Each new download requires approval for that specific digest.
+- Select at most 64 distinct inputs, 2 GiB per input and 4 GiB combined. The launcher verifies exact length and SHA-256 while streaming to a temporary file. Only a complete verified input replaces its cache entry. A failed or canceled batch can leave earlier verified inputs available for reuse.
+- The launcher stores opaque files named by lowercase SHA-256 under `six-mod-inputs-v1/` in its per-user application cache. This cache is separate from the game and shader caches. Contents are rechecked on reuse. To clear downloaded inputs, close the launcher and remove only that subfolder. Keep a separate backup of files you need offline.
+
+## Launcher API and trust
 
 The Tauri commands receive the original manifest as a string to preserve duplicate field detection. `inspect_mod_manifest({manifest})` returns the validated catalog. `plan_mod_install({manifest, selections})` accepts 1–512 unique selectors. Specify `component`, `component/feature` or `component/feature/input`. Selecting a child includes its parents. Unknown selectors fail.
 
 The plan contains a filtered `manifest`, the host `platform`, unique `downloads` in first-use order, `downloadBytes`, `estimatedOutputBytes` and `requiresToolApproval`. Requests with the same checksum count once. The total assumes an empty download cache. The plan omits unselected arguments and merges selected input checks into `install.required`. Planning grants no permission to run code.
 
-The optional command-line ZIP check verifies the whole archive digest, presence of declared regular files and the contents of declared tools. It limits the ZIP and aggregate decompressed tools to 256 MiB each. Neither a matching digest nor a tool approval flag authenticates a publisher. Treat every manifest, string and tool as untrusted. A future installer must check publisher trust, download destinations and redirects, actual file contents, output containment, conflicts with existing installations and user approval at the point of use. A preview is never an executable instruction.
+`review_mod_package` reads the selected JSON and ZIP. The launcher and optional command-line ZIP check verify the archive digest, presence of declared regular files and contents of declared tools. They limit the ZIP and aggregate decompressed tools to 256 MiB each.
 
-[Planner and tests](../launcher/src-tauri/src/mod_plan/) · [Six Vehicles example](examples/six-vehicles/vodka-mod.json) · [Manual mod setup](modding.md)
+`mod_dependency_status` returns cached and manual-only digests for a selection. `cancel_mod_review` stops an obsolete cache check. `prepare_mod_dependencies` takes the two package paths, reviewed manifest, selectors, local files keyed by digest, approved download digests, batch ID and progress channel. `cancel_mod_dependencies` targets only the matching batch. A successful batch reports verified, imported, downloaded and reused counts.
+
+Neither a matching digest nor a tool approval flag authenticates a publisher. Treat every manifest, string and tool as untrusted. A future installer must check publisher trust, actual file contents, output containment, conflicts with existing installations and user approval at the point of use. A preview is never an executable instruction.
+
+[Planner and tests](../launcher/src-tauri/src/mod_plan/) · [Transfers and cache](../launcher/src-tauri/src/mod_dependencies.rs) · [Six Vehicles example](examples/six-vehicles/vodka-mod.json) · [Manual mod setup](modding.md)

@@ -1,5 +1,5 @@
-//! Optional local preflight. The caller explicitly supplies the bytes. Only the
-//! offline example uses this, and no archive entry is written to disk.
+//! Local preflight for the launcher and the offline example. Callers supply the
+//! bytes explicitly and no archive entry is written to disk.
 
 use super::{Manifest, Step};
 use anyhow::{Context, Result, ensure};

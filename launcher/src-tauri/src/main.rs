@@ -8,6 +8,7 @@ mod diagnostics;
 mod first_run;
 mod hardware;
 mod instance;
+mod mod_dependencies;
 mod mods;
 mod native_keymap;
 mod pcsetup;
@@ -42,6 +43,7 @@ use tauri::{AppHandle, Manager, State, WindowEvent, async_runtime};
 struct Launcher {
     base: PathBuf,
     operations: Arc<Mutex<()>>,
+    mod_inputs: mod_dependencies::Batches,
     runtime_batch: Arc<Mutex<(u64, Option<runtimes::InstallBatch>)>>,
     auto_runtime: Arc<(Mutex<usize>, Condvar)>,
     pc_checks: Arc<Mutex<()>>,
@@ -55,6 +57,7 @@ impl Launcher {
         Self {
             base,
             operations: Arc::default(),
+            mod_inputs: mod_dependencies::Batches::default(),
             runtime_batch: Arc::default(),
             auto_runtime: Arc::default(),
             pc_checks: Arc::default(),
@@ -1033,6 +1036,7 @@ fn finish_close(
     if state.runner.busy() || !updater::begin_close() {
         return Ok(false);
     }
+    state.mod_inputs.cancel_all();
     window_state::flush_window(&window.as_ref().window());
     window.destroy().map_err(|error| error.to_string())?;
     Ok(true)
@@ -1140,6 +1144,11 @@ fn main() {
             list_mods,
             inspect_mod_manifest,
             plan_mod_install,
+            mod_dependencies::review_mod_package,
+            mod_dependencies::mod_dependency_status,
+            mod_dependencies::cancel_mod_review,
+            mod_dependencies::prepare_mod_dependencies,
+            mod_dependencies::cancel_mod_dependencies,
             check_mods_dir,
             toggle_mod,
             open_mods_folder,

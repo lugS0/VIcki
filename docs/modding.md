@@ -52,9 +52,18 @@ If the launcher lists no plugins, check for an extra `mods/mods/` level. Keep se
 
 **Native mods** and **VISE** are separate. Disabling native mods leaves VISE active. If VISE is installed, manage its loader, plugins and scripts in its own section. Luau scripts need `vise-luau.asi`. The launcher leaves conflicting files alone.
 
-## Preview a mod package
+## Review a mod package and get its dependencies
 
-Mod authors can [describe dependencies and preview an installation plan](mod-manifest.md) using the Six Vehicles example. The preview is read-only. Keep using the manual installation steps above to play.
+In a launcher build with **Mods → Install mod**, you can review a ZIP and cache verified dependencies before setup. The button opens a review screen. The launcher does not yet run preparation tools, copy plugins into the game or enable them. Keep using the manual installation steps above to play.
+
+1. Choose the mod ZIP and its matching `vodka-mod.json` file. A checksum match means the ZIP matches the description. Check that you trust the publisher before proceeding.
+2. Select components and optional features. The launcher includes required components automatically. Selecting **Six Vehicles** alone needs no external files. Select **Real Car Logos** to include its v1.7 ZIP and optionally **VEHICLES.md** to add the display names.
+3. Check each source, size and SHA-256. Use **Choose file** beside a dependency if you already have it or prefer to work offline. Keep ZIPs intact. The **New downloads** total excludes cached and locally selected files. **Estimated output** is the space a future preparation step would use.
+4. Choose **Download and verify** or **Verify files**. You can cancel an active transfer. A failed file stays out of the cache. Completed inputs remain available. **Retry** reviews the package and checks the cache again before you approve another transfer.
+
+If the package has no manifest, use the mod author's manual instructions. If a digest check fails, confirm the ZIP, manifest and dependencies came from the same supported release. Never edit a digest to make a mismatched file pass.
+
+See the [manifest guide and Six Vehicles example](mod-manifest.md) for the supported sources, cache location and command-line preview.
 
 ## Write a native provider
 

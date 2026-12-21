@@ -932,6 +932,17 @@ fn list_mods(config: Config) -> mods::ModList {
     mods::list(&config)
 }
 
+// These commands accept JSON text only. No filename supplied by a mod is opened.
+#[tauri::command]
+fn inspect_mod_manifest(manifest: String) -> Reply<larp_launcher::mod_plan::Manifest> {
+    reply(larp_launcher::mod_plan::inspect(&manifest))
+}
+
+#[tauri::command]
+fn plan_mod_install(manifest: String, selections: Vec<String>) -> Reply<larp_launcher::mod_plan::Plan> {
+    reply(larp_launcher::mod_plan::plan(&manifest, &selections))
+}
+
 // Serialize changes with Play, shader preparation, save imports and updates.
 fn change_mod<T>(state: &Launcher, change: impl FnOnce() -> Result<T>) -> Reply<T> {
     let (_operation, _settings) =
@@ -1127,6 +1138,8 @@ fn main() {
             open_logs,
             open_cache,
             list_mods,
+            inspect_mod_manifest,
+            plan_mod_install,
             check_mods_dir,
             toggle_mod,
             open_mods_folder,

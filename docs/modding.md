@@ -52,6 +52,10 @@ If the launcher lists no plugins, check for an extra `mods/mods/` level. Keep se
 
 **Native mods** and **VISE** are separate. Disabling native mods leaves VISE active. If VISE is installed, manage its loader, plugins and scripts in its own section. Luau scripts need `vise-luau.asi`. The launcher leaves conflicting files alone.
 
+## Preview a mod package
+
+Mod authors can [describe dependencies and preview an installation plan](mod-manifest.md) using the Six Vehicles example. The preview is read-only. Keep using the manual installation steps above to play.
+
 ## Write a native provider
 
 Native loading builds on LarpCity. The provider interfaces are experimental and target Windows x64 and game build `1.0.2.1`. Restart after changing providers or assets.

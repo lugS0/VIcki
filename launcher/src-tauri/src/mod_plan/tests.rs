@@ -1,0 +1,376 @@
+use super::*;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::io::{Cursor, Write};
+
+const VEHICLES: &str = include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
+const WINDOWS: &str = "windows-x86_64";
+const GAME: &str = "1.0.2.1";
+const LOGOS: &str = "vehicles/real-car-logos";
+const NAMES: &str = "vehicles/real-car-logos/names";
+
+fn fixture() -> Value {
+    serde_json::from_str(VEHICLES).unwrap()
+}
+
+fn preview(text: &str, choices: &[&str]) -> Result<Value> {
+    let items = choices.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    Ok(serde_json::to_value(resolve(
+        inspect(text)?,
+        &items,
+        WINDOWS,
+        GAME,
+    )?)?)
+}
+
+fn change(pointer: &str, value: Value) -> String {
+    let mut m = fixture();
+    *m.pointer_mut(pointer).unwrap() = value;
+    m.to_string()
+}
+
+#[test]
+fn vehicles_only_adds_core_without_any_tool_or_download() {
+    let p = preview(VEHICLES, &["vehicles"]).unwrap();
+    assert_eq!(p["downloadBytes"], 0);
+    assert_eq!(p["downloads"], json!([]));
+    assert_eq!(p["estimatedOutputBytes"], 0);
+    assert_eq!(p["requiresToolApproval"], false);
+    let components = &p["manifest"]["components"];
+    assert_eq!(components[0]["id"], "core");
+    assert_eq!(components[1]["id"], "vehicles");
+    assert_eq!(components[1]["install"][0]["to"], "mods/six_vehicles.asi");
+    assert_eq!(components[1]["features"], json!([]));
+    assert_eq!(
+        preview(VEHICLES, &["core"]).unwrap()["manifest"]["components"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn optional_inputs_are_removed_from_the_plan_and_the_argument_list() {
+    let p = preview(VEHICLES, &[LOGOS]).unwrap();
+    assert_eq!(p["downloadBytes"], 318848170);
+    assert_eq!(p["estimatedOutputBytes"], 3309232301_u64);
+    assert_eq!(p["requiresToolApproval"], true);
+    let f = &p["manifest"]["components"][1]["features"][0];
+    assert_eq!(f["inputs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        f["prepare"][0]["args"],
+        json!([
+            {"literal":"--offline"}, {"input":"logos","omitIfAbsent":false},
+            {"path":"gameDir"}, {"path":"newOutputDir"}
+        ])
+    );
+    assert_eq!(f["prepare"][1]["to"], "real-car-logos-credits.txt");
+    let full = preview(VEHICLES, &[NAMES]).unwrap();
+    assert_eq!(
+        full,
+        preview(VEHICLES, &["core", "vehicles", LOGOS, NAMES]).unwrap()
+    );
+    assert_eq!(full["downloadBytes"], 318855680);
+    assert_eq!(full["downloads"].as_array().unwrap().len(), 2);
+    let feature = &full["manifest"]["components"][1]["features"][0];
+    assert_eq!(feature["inputs"][1]["id"], "names");
+    assert_eq!(feature["prepare"][0]["args"][4]["input"], "names");
+    assert_eq!(feature["dataFormat"], 1);
+    assert_eq!(feature["dataVersion"], "1.7.0");
+    let needs_models = |f: &Value| {
+        f["install"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file == "vehicle-assets/models.json")
+    };
+    assert!(!needs_models(f));
+    assert!(needs_models(feature));
+}
+
+#[test]
+fn copy_only_features_must_produce_every_declared_output() {
+    let mut m = fixture();
+    let f = &mut m["components"][1]["features"][0];
+    f["prepare"].as_array_mut().unwrap().remove(0);
+    f["inputs"].as_array_mut().unwrap().pop();
+    assert!(inspect(&m.to_string()).is_err());
+    m["components"][1]["features"][0]["install"] = json!({
+        "to":"mods/six_mods/", "files":["real-car-logos-credits.txt"]
+    });
+    assert_eq!(
+        preview(&m.to_string(), &[LOGOS]).unwrap()["requiresToolApproval"],
+        false
+    );
+}
+
+#[test]
+fn only_selected_tools_must_match_the_host_and_the_game_must_match() {
+    let linux = |choice: &str| {
+        resolve(
+            inspect(VEHICLES).unwrap(),
+            &[choice.into()],
+            "linux-x86_64",
+            GAME,
+        )
+    };
+    assert!(linux("vehicles").is_ok());
+    assert!(linux(LOGOS).is_err());
+    assert!(
+        resolve(
+            inspect(VEHICLES).unwrap(),
+            &["vehicles".into()],
+            WINDOWS,
+            "1.0.0.0"
+        )
+        .is_err()
+    );
+    let required = change("/components/1/features/0/optional", json!(false));
+    assert_eq!(
+        preview(&required, &["vehicles"]).unwrap()["downloadBytes"],
+        318848170
+    );
+    assert_eq!(preview(&required, &["core"]).unwrap()["downloadBytes"], 0);
+}
+
+#[test]
+fn rejects_unknown_duplicate_or_empty_selections() {
+    for items in [
+        &[][..],
+        &[""],
+        &["core", "core"],
+        &["other"],
+        &["vehicles/"],
+        &["vehicles/unknown"],
+        &["core/real-car-logos"],
+        &["vehicles/real-car-logos/bad"],
+        &["vehicles/real-car-logos/names/extra"],
+    ] {
+        assert!(preview(VEHICLES, items).is_err(), "{items:?}");
+    }
+}
+
+#[test]
+fn dependencies_are_transitive_deduplicated_and_stably_ordered() {
+    let component = |id: &str, requires: &[&str]| {
+        json!({
+            "id":id, "name":id, "requires":requires,
+            "install":[{"from":format!("{id}.asi"),"to":format!("mods/{id}.asi")}]
+        })
+    };
+    let doc = change(
+        "/components",
+        json!([
+            component("top", &["b", "a"]),
+            component("a", &["base"]),
+            component("b", &["base"]),
+            component("base", &[]),
+            component("unrelated", &[])
+        ]),
+    );
+    let p = preview(&doc, &["top", "base"]).unwrap();
+    let ids: Vec<_> = p["manifest"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["id"])
+        .collect();
+    assert_eq!(ids, ["base", "a", "b", "top"]);
+}
+
+#[test]
+fn validates_the_whole_graph_including_unselected_components() {
+    for deps in [
+        json!(["missing"]),
+        json!(["vehicles"]),
+        json!(["core", "core"]),
+    ] {
+        assert!(preview(&change("/components/1/requires", deps), &["core"]).is_err());
+    }
+    let mut m = fixture();
+    m["components"][0]["requires"] = json!(["vehicles"]);
+    assert!(
+        inspect(&m.to_string())
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("cycle")
+    );
+    assert!(inspect(&change("/components/1/id", json!("core"))).is_err());
+}
+
+#[test]
+fn same_input_digest_counts_once_across_features() {
+    let mut m = fixture();
+    let mut f = m["components"][1]["features"][0].clone();
+    f["id"] = json!("extra");
+    f["install"]["to"] = json!("mods/extra/");
+    m["components"][1]["features"]
+        .as_array_mut()
+        .unwrap()
+        .push(f);
+    let p = preview(&m.to_string(), &[LOGOS, "vehicles/extra"]).unwrap();
+    assert_eq!(p["downloadBytes"], 318848170);
+    assert_eq!(p["estimatedOutputBytes"], 6618464602_u64);
+    assert_eq!(p["downloads"].as_array().unwrap().len(), 1);
+    let mut bad_size = m.clone();
+    bad_size["components"][1]["features"][1]["inputs"][0]["bytes"] = json!(1);
+    assert!(inspect(&bad_size.to_string()).is_err());
+    m["components"][1]["features"][1]["inputs"][0]["sha256"] = json!("a".repeat(64));
+    assert!(inspect(&m.to_string()).is_err());
+}
+
+#[test]
+fn strict_versioned_json_and_bounded_sizes() {
+    assert!(inspect(&change("/package", json!(["example.zip", "a".repeat(64)]))).is_err());
+    assert!(
+        inspect(&change(
+            "/components/1/install/0",
+            json!(["x.asi", "mods/x.asi"])
+        ))
+        .is_err()
+    );
+    assert!(
+        inspect(&change(
+            "/components/1/features/0/inputs/1/requiredOutputs",
+            json!(["../outside"])
+        ))
+        .is_err()
+    );
+    assert!(inspect(&" ".repeat(MAX_MANIFEST_BYTES + 1)).is_err());
+    assert!(
+        inspect(&VEHICLES.replacen("\"schema\": 1", "\"schema\": 1, \"schema\": 1", 1)).is_err()
+    );
+    let mut extra = fixture();
+    extra["components"][0]["script"] = json!("run");
+    assert!(inspect(&extra.to_string()).is_err());
+    for (pointer, value) in [
+        ("/schema", json!(2)),
+        ("/version", json!("latest")),
+        ("/gameBuild", json!("1")),
+        ("/package/sha256", json!("x".repeat(64))),
+        ("/package/file", json!("../file.zip")),
+        ("/components/1/features/0/dataFormat", json!(0)),
+        ("/components/1/features/0/inputs/1/id", json!("logos")),
+        ("/components/1/features/0/inputs/1/bytes", json!(0)),
+        ("/components/1/features/0/inputs/1/bytes", json!(u64::MAX)),
+        (
+            "/components/1/features/0/estimatedOutputBytes",
+            json!(9007199254740991_u64),
+        ),
+    ] {
+        assert!(inspect(&change(pointer, value)).is_err(), "{pointer}");
+    }
+}
+
+#[test]
+fn rejects_unusable_sources_tools_or_ambiguous_arguments() {
+    for url in [
+        "file:///cache.zip",
+        "http://example.org/file",
+        "https://127.0.0.1/file",
+        "https://localhost./file",
+        "https://foo.localhost./file",
+        "https://bad..domain/file",
+        "https://user@example.org/file",
+        "https://example.org/file#suffix",
+        "https://example.org:9000/file",
+    ] {
+        assert!(
+            inspect(&change("/components/1/features/0/inputs/0/url", json!(url))).is_err(),
+            "{url}"
+        );
+    }
+    for (field, value) in [
+        ("0/type", json!("shell")),
+        ("0/path", json!("scripts/setup.cmd")),
+        ("0/sha256", json!("bad")),
+        ("0/args/0", json!({"literal":"--offline && run"})),
+        ("0/args/0", json!({"input":"logos","literal":"--extra"})),
+        ("0/args/1", json!({"input":"other"})),
+        ("0/args/2", json!({"path":"systemDir"})),
+        ("0/args/3", json!({"path":"gameDir"})),
+        ("0/args/4", json!({"input":"names"})),
+        ("1/input", json!("names")),
+        ("1/member", json!("../credits")),
+        ("1/to", json!("other.txt")),
+    ] {
+        let doc = change(&format!("/components/1/features/0/prepare/{field}"), value);
+        assert!(inspect(&doc).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn rejects_unsafe_or_overlapping_destinations_on_every_host() {
+    for to in [
+        "x.asi",
+        "/mods/x.asi",
+        "mods/../a",
+        "mods/dir\\x",
+        "mods//file",
+        "mods/C:/dll",
+        "mods/COM1.ini",
+        "mods/a. ",
+        "mods/a:stream",
+        "mods/SIX_CORE.dll",
+        "mods/six_core.dll/a",
+        "mods/SIX_MODS",
+        "mods/six_mods/VEHICLE-assets/x",
+    ] {
+        assert!(
+            inspect(&change("/components/1/install/0/to", json!(to))).is_err(),
+            "{to}"
+        );
+    }
+    for (field, value) in [
+        ("required/0", "outside.json"),
+        ("cache/0", "vehicle-assets/"),
+        ("cache/0", "vehicle-assets/tables.json/"),
+        ("directories/0", "../"),
+        ("to", "mods/"),
+    ] {
+        let doc = change(
+            &format!("/components/1/features/0/install/{field}"),
+            json!(value),
+        );
+        assert!(inspect(&doc).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn preflight_checks_archive_digest_declared_members_and_tool_bytes() {
+    let mut fixture = fixture();
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in [
+        "mods/core.dll",
+        "optional/six_vehicles.asi",
+        "tools/six-logos.exe",
+    ] {
+        archive
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"fixture").unwrap();
+    }
+    let bytes = archive.finish().unwrap().into_inner();
+    fixture["package"]["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    fixture["components"][0]["install"] = json!([{"from":"mods/core.dll","to":"mods/core.dll"}]);
+    let verify = |m: &Value| inspect(&m.to_string()).unwrap().verify_package(&bytes);
+    assert!(
+        verify(&fixture)
+            .unwrap_err()
+            .to_string()
+            .contains("Tool SHA-256")
+    );
+    fixture["components"][1]["features"][0]["prepare"][0]["sha256"] =
+        json!(format!("{:x}", Sha256::digest(b"fixture")));
+    verify(&fixture).unwrap();
+    assert!(
+        inspect(&fixture.to_string())
+            .unwrap()
+            .verify_package(b"changed")
+            .is_err()
+    );
+    fixture["components"][0]["install"][0]["from"] = json!("missing.dll");
+    assert!(verify(&fixture).is_err());
+}

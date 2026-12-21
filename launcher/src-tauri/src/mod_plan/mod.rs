@@ -1,0 +1,268 @@
+//! Schema 1. A plan describes untrusted requests, never authority to apply them.
+//! No filesystem, network, process or launcher state is available to the planner.
+
+mod validate;
+mod verify;
+pub use verify::MAX_PACKAGE_BYTES;
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Manifest {
+    schema: u8,
+    id: String,
+    version: String,
+    game_build: String,
+    package: Package,
+    components: Vec<Component>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Package {
+    file: String,
+    sha256: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Component {
+    id: String,
+    name: String,
+    #[serde(default)]
+    requires: Vec<String>,
+    install: Vec<FileMapping>,
+    #[serde(default)]
+    features: Vec<Feature>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FileMapping {
+    from: String,
+    to: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Feature {
+    id: String,
+    name: String,
+    #[serde(default)]
+    optional: bool,
+    data_version: String,
+    data_format: u32,
+    estimated_output_bytes: u64,
+    inputs: Vec<Input>,
+    prepare: Vec<Step>,
+    install: Output,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    id: String,
+    version: String,
+    #[serde(default)]
+    optional: bool,
+    url: String,
+    bytes: u64,
+    sha256: String,
+    #[serde(
+        default,
+        rename = "requiredOutputs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    required_outputs: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, tag = "type", rename_all = "kebab-case")]
+enum Step {
+    PackageTool {
+        platform: String,
+        path: String,
+        sha256: String,
+        args: Vec<Argument>,
+    },
+    CopyZipMember {
+        input: String,
+        member: String,
+        to: String,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, untagged)]
+enum Argument {
+    Literal {
+        literal: String,
+    },
+    Path {
+        path: ContextPath,
+    },
+    Input {
+        input: String,
+        #[serde(default, rename = "omitIfAbsent")]
+        omit_if_absent: bool,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ContextPath {
+    GameDir,
+    NewOutputDir,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Output {
+    to: String,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    directories: Vec<String>,
+    #[serde(default)]
+    required: Vec<String>,
+    #[serde(default)]
+    cache: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct Download {
+    sha256: String,
+    bytes: u64,
+    url: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    manifest: Manifest,
+    platform: String,
+    downloads: Vec<Download>,
+    download_bytes: u64,
+    estimated_output_bytes: u64,
+    requires_tool_approval: bool,
+}
+
+pub fn inspect(text: &str) -> Result<Manifest> {
+    ensure!(text.len() <= MAX_MANIFEST_BYTES, "Manifest exceeds 256 KiB");
+    let mut manifest: Manifest = serde_json::from_str(text).context("Invalid mod manifest JSON")?;
+    validate::object_fields(text)?;
+    validate::manifest(&mut manifest)?;
+    Ok(manifest)
+}
+
+pub fn plan(text: &str, selections: &[String]) -> Result<Plan> {
+    let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    resolve(inspect(text)?, selections, &host, env!("SIX_GAME_VERSION"))
+}
+
+fn resolve(mut manifest: Manifest, selections: &[String], host: &str, game: &str) -> Result<Plan> {
+    ensure!(
+        manifest.game_build == game,
+        "Unsupported game build, expected {game}"
+    );
+    ensure!(
+        (1..=512).contains(&selections.len()),
+        "Select between 1 and 512 items"
+    );
+    let mut selected = BTreeSet::new();
+    let mut requested = BTreeSet::new();
+    for item in selections {
+        ensure!(
+            item.len() <= 194 && requested.insert(item),
+            "Invalid or duplicate selection"
+        );
+        let parts: Vec<_> = item.split('/').collect();
+        ensure!((1..=3).contains(&parts.len()), "Invalid selection");
+        let c = manifest
+            .components
+            .iter()
+            .find(|c| c.id == parts[0])
+            .context("Unknown component selection")?;
+        if let Some(id) = parts.get(1) {
+            let f = c
+                .features
+                .iter()
+                .find(|f| f.id == *id)
+                .context("Unknown feature selection")?;
+            if let Some(input) = parts.get(2) {
+                ensure!(
+                    f.inputs.iter().any(|i| i.id == *input),
+                    "Unknown input selection"
+                );
+            }
+        }
+        for len in 1..=parts.len() {
+            selected.insert(parts[..len].join("/"));
+        }
+    }
+
+    // Validation put prerequisites first. Walking backwards closes transitive dependencies.
+    for c in manifest.components.iter().rev() {
+        if selected.contains(&c.id) {
+            selected.extend(c.requires.iter().cloned());
+        }
+    }
+    manifest.components.retain(|c| selected.contains(&c.id));
+    let mut download_bytes = 0;
+    let mut estimated_output_bytes = 0;
+    let mut requires_tool_approval = false;
+    let mut seen = BTreeSet::new();
+    let mut downloads = Vec::new();
+    for c in &mut manifest.components {
+        c.features
+            .retain(|f| !f.optional || selected.contains(&format!("{}/{}", c.id, f.id)));
+        for f in &mut c.features {
+            f.inputs.retain(|i| {
+                !i.optional || selected.contains(&format!("{}/{}/{}", c.id, f.id, i.id))
+            });
+            for step in &mut f.prepare {
+                if let Step::PackageTool { platform, args, .. } = step {
+                    ensure!(
+                        platform == host,
+                        "Feature {}/{} requires {platform}",
+                        c.id,
+                        f.id
+                    );
+                    requires_tool_approval = true;
+                    args.retain(|arg| match arg {
+                        Argument::Input { input, .. } => f.inputs.iter().any(|i| &i.id == input),
+                        _ => true,
+                    });
+                }
+            }
+            estimated_output_bytes += f.estimated_output_bytes;
+            for input in &mut f.inputs {
+                f.install.required.append(&mut input.required_outputs);
+                if seen.insert(&input.sha256) {
+                    download_bytes += input.bytes;
+                    downloads.push(Download {
+                        sha256: input.sha256.clone(),
+                        bytes: input.bytes,
+                        url: input.url.clone(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(Plan {
+        manifest,
+        platform: host.to_owned(),
+        downloads,
+        download_bytes,
+        estimated_output_bytes,
+        requires_tool_approval,
+    })
+}
+
+#[cfg(test)]
+mod tests;

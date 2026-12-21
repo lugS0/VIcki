@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "id": "six-mods",
+  "version": "0.1.0",
+  "gameBuild": "1.0.2.1",
+  "package": {
+    "file": "six-mods-win64.zip",
+    "sha256": "b97d6d4d65c7bc89b716611d92b0ebb5a809d5237237e34916140ab30d425e83"
+  },
+  "components": [
+    {
+      "id": "core",
+      "name": "Six Core",
+      "install": [
+        { "from": "mods/six_core.dll", "to": "mods/six_core.dll" },
+        { "from": "mods/six_mods/catalog/coop/missions_coop.json", "to": "mods/six_mods/catalog/coop/missions_coop.json" },
+        { "from": "mods/six_mods/catalog/overrides/flagship_venues.json", "to": "mods/six_mods/catalog/overrides/flagship_venues.json" },
+        { "from": "mods/six_mods/catalog/properties/leonida_properties.json", "to": "mods/six_mods/catalog/properties/leonida_properties.json" },
+        { "from": "mods/six_mods/catalog/robberies/leonida_scores.json", "to": "mods/six_mods/catalog/robberies/leonida_scores.json" },
+        { "from": "mods/six_mods/districts.example.json", "to": "mods/six_mods/districts.example.json" },
+        { "from": "mods/six_mods/feature-notices.txt", "to": "mods/six_mods/feature-notices.txt" },
+        { "from": "mods/six_mods/gps.example.json", "to": "mods/six_mods/gps.example.json" },
+        { "from": "mods/six_mods/story.example.json", "to": "mods/six_mods/story.example.json" },
+        { "from": "mods/six_mods/vehicles.example.json", "to": "mods/six_mods/vehicles.example.json" }
+      ]
+    },
+    {
+      "id": "vehicles",
+      "name": "Six Vehicles",
+      "requires": [
+        "core"
+      ],
+      "install": [
+        { "from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi" }
+      ],
+      "features": [
+        {
+          "id": "real-car-logos",
+          "name": "Real Car Logos",
+          "optional": true,
+          "dataVersion": "1.7.0",
+          "dataFormat": 1,
+          "estimatedOutputBytes": 3309232301,
+          "inputs": [
+            {
+              "id": "logos",
+              "version": "1.7",
+              "url": "https://github.com/robin00795/gta6-real-car-logos/releases/download/v1.7/Vrais-Logos-Voitures-1.7.zip",
+              "bytes": 318848170,
+              "sha256": "d86df184e6d18bbd22597e15004a0dc45fa37bb9a78a99ba6da1ff7c11080402"
+            },
+            {
+              "id": "names",
+              "version": "1.7",
+              "optional": true,
+              "url": "https://raw.githubusercontent.com/robin00795/gta6-real-car-logos/v1.7/docs/VEHICLES.md",
+              "bytes": 7510,
+              "sha256": "ab03a5960abc88af63f8992c4b61cea43d385d443bff4b76dc694e871ab0c4d3",
+              "requiredOutputs": ["vehicle-assets/models.json"]
+            }
+          ],
+          "prepare": [
+            {
+              "type": "package-tool",
+              "platform": "windows-x86_64",
+              "path": "tools/six-logos.exe",
+              "sha256": "894c11c6a671862fe1093ca38f42dd50617962e283406b14233e047a833f522c",
+              "args": [
+                { "literal": "--offline" },
+                { "input": "logos" },
+                { "path": "gameDir" },
+                { "path": "newOutputDir" },
+                {
+                  "input": "names",
+                  "omitIfAbsent": true
+                }
+              ]
+            },
+            {
+              "type": "copy-zip-member",
+              "input": "logos",
+              "member": "Vrais-Logos-Voitures-1.7/CREDITS.txt",
+              "to": "real-car-logos-credits.txt"
+            }
+          ],
+          "install": {
+            "to": "mods/six_mods/",
+            "files": [
+              "vehicle-textures.six",
+              "real-car-logos-credits.txt"
+            ],
+            "directories": [
+              "vehicle-assets/"
+            ],
+            "required": [
+              "vehicle-assets/catalog.json",
+              "vehicle-assets/labels.json",
+              "vehicle-assets/tables.json",
+              "vehicle-assets/vehicles_cars_sport.zmt"
+            ],
+            "cache": [
+              "vehicle-assets/stream/"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

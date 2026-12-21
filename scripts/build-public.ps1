@@ -67,6 +67,9 @@ def verify_public(expected):
     else:
         require(pkg["buildId"] == expected, "unexpected build ID")
         require(not dirty, "checkout changed during build")
+        if "GITHUB_OUTPUT" in os.environ:
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as output:
+                output.write(f"build_id={expected}\n")
     print(f"Verified Six VODKA v{version}, build {pkg['buildId']}, {len(pkg['files'])} files")
     print(f"{proof.sha(dist / ZIP)}  {ZIP}")
     return 0

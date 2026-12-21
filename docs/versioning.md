@@ -41,12 +41,12 @@ The command accepts an optional leading `v` and stores the version without it. I
 3. Review `git diff` and run the version check. Run `python -B scripts/tests/test_set_version.py` on Windows to test synchronization in temporary checkouts.
 4. Commit the reviewed files together before creating a [clean build](building.md).
 
-The version command only edits local files. To publish a reviewed build, follow the [Windows release guide](releasing.md).
+The version command only edits local files. To publish a reviewed build, follow the [release guide](releasing.md).
 
 ## Identify an exact build
 
 The release version describes the code users receive. A build ID identifies one compilation of the launcher and runtime. The Windows build uses the first 12 hexadecimal digits of the source commit followed by a hyphen and a 14-digit UTC timestamp. Both executables must share this ID. The display build number defaults to the Git commit count and can differ in shallow clones. Use the build ID when investigating a mismatch.
 
-The public Windows build uses the launcher to download recommended runtime components during setup. The [local share packer](packaging.md) retains its separate runtime profiles and excludes mods. After a version change, rebuild both binaries together. The version change alone leaves the shader cache format unchanged.
+The Linux launcher uses the same version, commit and build ID as the Windows pair. Both packages contain the same `vodka.exe` and shaders. The public Windows build uses the launcher to download recommended runtime components during setup. The [local share packer](packaging.md) retains its separate runtime profiles and excludes mods. After a version change, rebuild the launchers and runtime together. The version change alone leaves the shader cache format unchanged.
 
 [Back to Six VODKA](../README.md)

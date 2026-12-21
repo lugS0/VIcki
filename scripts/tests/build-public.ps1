@@ -55,14 +55,19 @@ class PublicZip(unittest.TestCase):
         changes = "?? launcher/src-tauri/icons/icon-2.png"
         def fake_git(*args):
             return self.revision if args[0] == "rev-parse" else changes
-        with patch.dict(globals(), REPO=self.repo, git=fake_git), patch("builtins.print"), \
+        output = self.repo / "outputs"
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), \
+                patch.dict(globals(), REPO=self.repo, git=fake_git), patch("builtins.print"), \
                 patch.object(set_version, "synchronize", return_value="1.0.0-rc.1"):
+            self.assertEqual(verify_public("check"), 0)
+            self.assertFalse(output.exists())
             self.assertEqual(verify_public(self.marker), 0)
             with self.assertRaisesRegex(ValueError, "unexpected build ID"):
                 verify_public("aaaaaaaaaaaa-20261216112234")
             changes = " M launcher/src-tauri/icons/icon-2.png"
             with self.assertRaisesRegex(ValueError, "checkout changed"):
                 verify_public(self.marker)
+        self.assertEqual(output.read_bytes(), f"build_id={self.marker}\n".encode())
 
     def test_reject_extras_even_with_new_checksums(self):
         for extra in ("mods/", "mods/six_core.dll", "a.asi", "D3D12/D3D12Core.dll", "SDL3.dll",

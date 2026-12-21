@@ -6,7 +6,7 @@ Six VODKA runs the Xbox Series version of the game on Windows x64. This independ
 
 **You can play without mods.** The public Windows package includes the launcher, runtime and replacement shaders. The launcher downloads recommended components on first use. [Six Mods](https://github.com/lugS0/six-mods) is a separate project with optional gameplay plugins.
 
-[Get started](#install-on-windows) · [Add Six Mods](#add-six-mods) · [Guides](#guides) · [Build from source](#build-from-source)
+[Windows](#install-on-windows) · [Linux](#install-on-linux-experimental) · [Add Six Mods](#add-six-mods) · [Guides](#guides) · [Build from source](#build-from-source)
 
 > [!IMPORTANT]
 > You need your own copy of the game, including the original executable and assets. Neither this repository nor the standard Six VODKA package includes game files. This project is independent of the game's developer and publisher.
@@ -45,6 +45,12 @@ Radeon support is experimental. Start with frame generation and FSR off. See [gr
 5. Select **Prepare shaders**, then **Play**. The first run can take longer as the cache fills.
 
 Press **F9** for frame times and **F10** for in-game settings. To change the PC keymap before playing, open **Settings → Controls → Key bindings**. When saving is available, **Pause → Game → Exit** returns you to the desktop.
+
+## Install on Linux (experimental)
+
+Choose `vodka-linux-x86_64.tar.gz` on the [releases page](https://github.com/lugS0/six-vodka/releases) when available. Verify the checksum, extract into a new folder and run `./vodka-launcher` inside `vodka/`. The launcher runs natively on Linux. The same Windows runtime and shaders run through Proton or Wine.
+
+Follow the [Linux guide](linux/README.md#desktop-quick-start) to set up the runner and shader compiler. Releases with only a Windows ZIP, including `v1.0.0-rc.1`, support the [terminal launch path](linux/README.md#terminal-quick-start-with-proton). Test gameplay on your hardware before adding [Six Mods on Linux](linux/README.md#six-mods-and-gameplay-checks).
 
 ## Add Six Mods
 

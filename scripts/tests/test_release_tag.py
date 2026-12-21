@@ -54,6 +54,9 @@ class ReleaseTag(unittest.TestCase):
         self.assertIn("### Controls\n\n- A → B", notes)
         self.assertIn("/blob/v1.0.0-rc.1/docs/installation.md", notes)
         self.assertIn("vodka-win64.zip", notes)
+        self.assertIn("vodka-linux-x86_64.tar.gz", notes)
+        self.assertIn("/blob/v1.0.0-rc.1/linux/README.md#desktop-quick-start", notes)
+        self.assertIn("Proton or Wine", notes)
         self.assertNotIn("Old notes", notes)
         self.assertNotIn("upstream VODKA history", notes)
 

@@ -23,6 +23,7 @@ jobs:
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       commit: ${{ steps.tag.outputs.commit }}
+      build_id: ${{ steps.package.outputs.build_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +74,7 @@ jobs:
           }
 
       - name: Build and verify the public Windows ZIP
+        id: package
         shell: powershell
         run: .\scripts\build-public.ps1
 
@@ -93,8 +95,96 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  publish:
+  linux:
     needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      VODKA_BUILD_ID: ${{ needs.build.outputs.build_id }}
+      VODKA_SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/windows
+
+      - name: Verify the Windows build before reusing its runtime and shader pack
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$VODKA_SOURCE_COMMIT"
+          test -n "$VODKA_BUILD_ID"
+          cd "$RUNNER_TEMP/windows"
+          test "$(tr -d '\r' < SHA256SUMS.txt)" = "$(sha256sum vodka-win64.zip)"
+          unzip -q vodka-win64.zip -d "$RUNNER_TEMP/portable"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare Linux build and virtual desktop tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb xauth dbus-x11 x11-utils fonts-dejavu-core
+          npm install --prefix "$RUNNER_TEMP/release-tools" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund pnpm@12.29.0
+          echo "$RUNNER_TEMP/release-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "RUSTFLAGS=--remap-path-prefix=$PWD=/six-vodka --remap-path-prefix=$HOME=/user" >> "$GITHUB_ENV"
+
+      - name: Build and test the native Linux launcher
+        shell: bash
+        run: |
+          bash linux/tests/launcher.sh
+          python3 -B -m unittest discover -s linux/tests
+          bash linux/build-native.sh
+          mkdir -p target
+          cp -r "$RUNNER_TEMP/portable/shader-replace" target/
+          cargo test --locked --release --manifest-path launcher/src-tauri/Cargo.toml
+          cargo test --locked --release --manifest-path launcher/src-tauri/Cargo.toml pcsetup::shared_tests -- --ignored
+
+      - name: Package and start the extracted launcher on a virtual display
+        id: package
+        shell: bash
+        run: |
+          native=launcher/src-tauri/target/release/larp-launcher
+          sha=$(sha256sum < "$native")
+          portable="$RUNNER_TEMP/portable"
+          mkdir -p dist
+          archive=dist/vodka-linux-x86_64.tar.gz
+          python3 -I -B linux/package.py "$portable" "$archive" --native "$native" --sha256 "${sha%% *}" \
+            --commit "$VODKA_SOURCE_COMMIT" --version "${GITHUB_REF_NAME#v}" --build-id "$VODKA_BUILD_ID"
+          dbus-run-session -- xvfb-run -a python3 -I -B linux/tests/native_smoke.py \
+            "$native" "$VODKA_SOURCE_COMMIT" "$VODKA_BUILD_ID" "${sha%% *}" --release "$portable" "$archive"
+          hash=$(sha256sum < "$archive")
+          echo "sha256=${hash%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Transfer only the tested Linux archive
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ github.run_attempt }}
+          path: dist/vodka-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [build, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -107,13 +197,21 @@ jobs:
           digest-mismatch: error
           path: release
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: release/linux
+
       # Keep the write token away from the checkout and all build commands.
-      - name: Verify the tag and publish the two public files
+      - name: Verify both archives and the live tag before publishing
         shell: pwsh
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
@@ -126,9 +224,13 @@ jobs:
           if ((Get-Content -LiteralPath SHA256SUMS.txt -Raw).TrimEnd() -cne "$hash  $zip") {
             throw 'The Windows ZIP checksum does not match.'
           }
+          $linux = 'vodka-linux-x86_64.tar.gz'
+          $linuxHash = (Get-FileHash -LiteralPath "linux/$linux" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($linuxHash -cne $env:LINUX_SHA256) { throw 'The Linux archive checksum does not match.' }
+          @("$hash  $zip", "$linuxHash  $linux") | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
           if (!(Get-Content -LiteralPath release-notes.md -Raw).Trim()) { throw 'Empty release notes.' }
           $remote = gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha
           if ($LASTEXITCODE -or $remote -cne $env:BUILD_COMMIT) { throw 'Tag moved or disappeared.' }
           $flags = @()
           if ($tag.Contains('-')) { $flags = @('--prerelease', '--latest=false') }
-          gh release create $tag --repo $repo --verify-tag --title "Six VODKA $tag" --notes-file release-notes.md @flags $zip SHA256SUMS.txt
+          gh release create $tag --repo $repo --verify-tag --title "Six VODKA $tag" --notes-file release-notes.md @flags $zip "linux/$linux" SHA256SUMS.txt

@@ -36,7 +36,7 @@ To inspect an existing build from the same commit without launching it, run the 
 .\scripts\build-public.ps1 -CheckOnly
 ```
 
-The check verifies the checksum, file list, executable build IDs, shader fingerprint and staged file hashes. It also looks for the local checkout and user profile paths in the binaries. A successful check confirms the package contents. It does not publish files or verify gameplay. See [publishing a Windows release](releasing.md) for GitHub tags and automation.
+The check verifies the checksum, file list, executable build IDs, shader fingerprint and staged file hashes. It also looks for the local checkout and user profile paths in the binaries. A successful check confirms the package contents. It does not publish files or verify gameplay.
 
 ### Test first launch
 
@@ -44,6 +44,10 @@ The check verifies the checksum, file list, executable build IDs, shader fingerp
 2. Create an empty `vodka-portable.txt` beside the launcher to isolate this test from saved settings. Open `vodka-launcher.exe` with an internet connection.
 3. In **System → Runtimes**, confirm that the Agility SDK, SDL3 and components recommended for the selected GPU and settings reach **Verified**. An optional local import such as Frame Warp can remain absent.
 4. Close the launcher and reopen it. Verified files should stay in place. Follow the [installation guide](installation.md#first-launch) for the game and shader checks. This packaging change preserves the existing shader cache format.
+
+## Build the Linux archive
+
+Keep the verified Windows ZIP, its checksum, the full commit and the build ID printed above. Follow [Building the shared launcher](../linux/README.md#building-the-shared-launcher) in a clean Linux checkout of that commit. The [release workflow](releasing.md) performs these steps on separate Windows and Linux runners. It reuses the verified Windows executable and shaders, so Linux packaging requires no second DXC build.
 
 ## Build options
 

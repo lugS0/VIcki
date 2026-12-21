@@ -44,6 +44,7 @@ printf '%s\n' "$PWD" "$WINEDLLOVERRIDES" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" \
     "$LARP_SHADER_REPLACE" "${PRESSURE_VESSEL_FILESYSTEMS_RW:-}" "${PROTONPATH:-}" "$WINEPREFIX" > "$RECORD.env"
 printf '%s\n' "${LARP_FSR_PATH:-}" "${LARP_DLSS_PATH:-}" "${LARP_MNK_BINDINGS:-}" > "$RECORD.paths"
 printf '%s\n' "${LARP_LOG_FILE:-}" > "$RECORD.log-path"
+printf '%s\n' "${LARP_MODS_DIR:-}" "${LARP_NO_MODS:-0}" > "$RECORD.mods"
 exit "${STATUS:-0}"
 STUB
 cp "$scratch/bin/umu-run" "$scratch/bin/wine"
@@ -52,7 +53,7 @@ export HOME="$scratch/home" PATH="$scratch/bin:/usr/bin:/bin" RECORD="$scratch/a
 export PROTONPATH="$scratch/Proton" VODKA_RUNNER=proton WINEPREFIX="$scratch/prefix"
 export LARP_LINUX_DATA="$scratch/saves" LARP_LINUX_CACHE="$scratch/cache"
 export WINEDLLOVERRIDES='test=n' PRESSURE_VESSEL_FILESYSTEMS_RW='/existing'
-unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE
+unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE LARP_MODS_DIR LARP_NO_MODS
 cd -- "$scratch"
 
 reject() {
@@ -237,6 +238,20 @@ grep -Fxq 'C:\native\dlss' "$RECORD.paths"
 grep -Fxq "Z:${scratch//\//\\}\\my keys.ini" "$RECORD.paths"
 grep -Fq '/run/media/deck/External Drive/fsr' "$RECORD.env"
 
+# Keep external Six Mods visible to the runner, including paths with spaces.
+mods="/run/media/deck/Six Mods"
+check_mods() {
+    local disabled=$1
+    local -a recorded
+    LARP_MODS_DIR="$mods" LARP_NO_MODS="$disabled" bash "$run" "$game"
+    mapfile -t recorded < "$RECORD.mods"
+    [[ ${recorded[0]} == "Z:${mods//\//\\}" && ${recorded[1]} == "$disabled" ]]
+}
+check_mods 0
+grep -Fq "$mods" "$RECORD.env"
+check_mods 1
+reject 'absolute Linux' env LARP_MODS_DIR=relative bash "$run" "$game"
+
 # Native launcher compatibility modes use the same normalization as --prepare.
 reject 'absolute Linux path' bash "$run" --translate 'Title %1'
 reject 'Invalid game path' bash "$run" "$game"$'\n'
@@ -294,6 +309,8 @@ for dll in d3d12 d3d12core dxgi; do fake_pe '' '\x64\x86' > "$bin/$dll.dll"; don
 bash "$run" --config
 grep -Fxq '' "$RECORD.log-path"
 grep -Fxq 'test=n;d3d12,d3d12core,dxgi=n;d3dcompiler_47=n' "$RECORD.env"
+check_mods 0
+check_mods 1
 LARP_LOG_FILE="$scratch/wine log.txt" bash "$run" --config
 grep -Fxq "Z:${scratch//\//\\}\\wine log.txt" "$RECORD.log-path"
 bash "$run" "$game"

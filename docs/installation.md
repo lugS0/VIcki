@@ -1,6 +1,6 @@
 # Install and update Six VODKA
 
-Use this guide for Windows. For the experimental Linux setup, see [Proton and Wine](../linux/README.md). The Windows share ZIP includes the Linux command-line scripts. The native Linux launcher requires a separate Linux build.
+Use this guide for Windows. On Linux, use the [native launcher with Proton or Wine](../linux/README.md#desktop-quick-start). The public Windows ZIP also includes the [Linux terminal scripts](../linux/README.md#terminal-quick-start-with-proton).
 
 ## Hardware and drivers
 
@@ -15,6 +15,7 @@ Start with [Six VODKA releases](https://github.com/lugS0/six-vodka/releases). If
 | File, when available | Use |
 | --- | --- |
 | `vodka-win64.zip` | Public Windows build. Extract it and let the launcher download the recommended runtime components on first use. |
+| `vodka-linux-x86_64.tar.gz` | Experimental Linux build with a native launcher. Install the runner separately and follow the shader compiler prompt in **System**. |
 | `vodka-share-amd-nvidia.zip` | Local share package with a PC keymap, runtime components and command-line helpers. Extract it and open `vodka-runtime/`. |
 | `VODKA-Setup.exe` | Per-user Windows installer. Choose a dedicated installation folder. |
 

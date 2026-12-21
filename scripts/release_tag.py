@@ -1,4 +1,4 @@
-"""Check the GitHub tag event and prepare notes for the Windows release."""
+"""Check the GitHub tag event and prepare Windows and Linux release notes."""
 import argparse
 import os
 from pathlib import Path
@@ -43,12 +43,17 @@ def release_notes(changelog, version):
     if not notes:
         raise ValueError("Fill in the changelog before tagging this version")
 
-    guide = f"https://github.com/lugS0/six-vodka/blob/v{version}/docs/installation.md#first-launch"
+    root = f"https://github.com/lugS0/six-vodka/blob/v{version}"
     return (
         f"{notes}\n\n## Windows x64\n\n"
         "Download **vodka-win64.zip** and verify it against **SHA256SUMS.txt**. "
-        f"[Extract the archive and open the launcher]({guide}) with an internet connection. "
-        "It downloads the recommended components on first use. Six Mods are optional and distributed separately.\n"
+        f"[Extract the archive and open the launcher]({root}/docs/installation.md#first-launch) "
+        "with an internet connection. It downloads the recommended components on first use.\n\n"
+        "## Linux x86-64 (experimental)\n\n"
+        "Download **vodka-linux-x86_64.tar.gz** and verify it against **SHA256SUMS.txt**. "
+        f"Follow the [Linux setup guide]({root}/linux/README.md#desktop-quick-start) to run "
+        "the native launcher with Proton or Wine and install the shader compiler.\n\n"
+        "Six Mods are optional and distributed separately for both packages.\n"
     )
 
 

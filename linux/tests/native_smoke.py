@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "linux"))
 import package  # noqa: E402
 
+CONFIG = json.loads((ROOT / "launcher/src-tauri/tauri.conf.json").read_text("utf-8"))
+WINDOW_TITLE = CONFIG["app"]["windows"][0]["title"]
+
 
 def close_window(window):
     # Send WM_DELETE_WINDOW only to the fixture PID on this isolated display.
@@ -53,7 +56,7 @@ def run(binary, cwd, env, ready):
                 # GTK window alone does not prove the frontend initialized.
                 if not ready and (Path(env["HOME"]) / "ui-check").exists():
                     info = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
-                    found = re.findall(r'^\s*(0x[0-9a-f]+) "VODKA":', info, re.M)
+                    found = re.findall(r'^\s*(0x[0-9a-f]+) "' + re.escape(WINDOW_TITLE) + r'":', info, re.M)
                     for window in found:
                         prop = subprocess.check_output(["xprop", "-id", window, "_NET_WM_PID"], text=True)
                         if prop.strip().endswith(f"= {child.pid}"):
@@ -74,7 +77,7 @@ def run(binary, cwd, env, ready):
                 child.wait()
 
 
-def smoke(args, base):
+def fixture(args, base):
     stage = base / "staged"
     for name in package.REQUIRED:
         path = stage / name
@@ -86,21 +89,43 @@ def smoke(args, base):
     (stage / "vodka.exe").write_bytes(f"VODKA-BUILD-ID:{args.build_id};".encode())
     (stage / "shader-replace").mkdir()
     (stage / "shader-replace/1234567890abcdef.pixel.dxil").write_bytes(b"fixture")
-    output = base / "vodka-linux-x86_64.tar.gz"
+    return stage
+
+
+def smoke(args, base):
     version = json.loads((ROOT / "launcher/package.json").read_text())["version"]
-    package.package(stage, output, args.native, args.sha256, args.commit, version, args.build_id)
+    if args.release:
+        stage, output = args.release
+    else:
+        stage = fixture(args, base)
+        output = base / "vodka-linux-x86_64.tar.gz"
+        package.package(stage, output, args.native, args.sha256, args.commit, version, args.build_id)
+    expected = {"vodka/" + name: path for name, path in package.payload(stage).items()}
+    expected["vodka/" + package.LAUNCHER] = args.native
     with tarfile.open(output) as archive:
-        # Only the allowlisted, freshly generated archive above is extracted.
         for item in archive:
-            if item.isfile():
-                dest = base / item.name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(archive.extractfile(item).read())
-                dest.chmod(item.mode)
+            if item.isdir():
+                continue
+            source = expected.pop(item.name, None)
+            if not item.isfile() or source is None:
+                raise RuntimeError(f"Unexpected archive member: {item.name}")
+            data = source.read_bytes()
+            if item.name.endswith(".sh"):
+                data = data.replace(b"\r\n", b"\n")
+            mode = 0o755 if source == args.native or item.name.endswith(".sh") else 0o644
+            blob = archive.extractfile(item).read()
+            if blob != data or item.mode != mode:
+                raise RuntimeError(f"Archived bytes or mode changed: {item.name}")
+            dest = base / item.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(blob)
+            dest.chmod(mode)
+    if expected:
+        raise RuntimeError(f"Missing archive members: {sorted(expected)}")
     install = base / "vodka"
     launcher = install / "vodka-launcher"
-    if launcher.read_bytes() != args.native.read_bytes():
-        raise RuntimeError("ELF changed during packaging")
+    package.native_digest(launcher.read_bytes(), args.sha256, args.commit, version, args.build_id)
+    package.check_identity((install / "vodka.exe").read_bytes(), args.build_id)
     # Substitute a fixture compiler digest in this extracted test copy only.
     common = install / "linux/common.sh"
     compiler = b"fixture compiler"
@@ -112,12 +137,17 @@ def smoke(args, base):
     tools.mkdir(parents=True)
     game = home / "fixture.exe"
     game.write_bytes(b"fixture")
+    mods = home / "Six Mods"
+    mods.mkdir()
+    for name in ("six_core.dll", "six_interiors.asi", "six_vehicles.asi.disabled"):
+        (mods / name).write_bytes(b"fixture")
     ready = home / "ready"
     (tools / "proton").write_text("#!/bin/sh\nexit 99\n")
     (tools / "umu-run").write_text("""#!/bin/bash
 set -eu
 [[ $1 == *'\\vodka.exe' && $2 == run && $3 == *'\\fixture.exe' && $4 == --execute ]]
 [[ $LARP_LOG_FILE == *'\\vodka\\last-run.log' ]]
+[[ $LARP_MODS_DIR == 'Z:'*'\\Six Mods' && ${LARP_NO_MODS:-0} == 0 ]]
 touch "$HOME/ready"
 for _ in {1..200}; do
     if [[ -f $HOME/ready.ack ]]; then exit 0; fi
@@ -134,7 +164,7 @@ exit 88
     env.update(HOME=str(home), PATH=f"{tools}:/usr/bin:/bin", XDG_CONFIG_HOME=str(home / "config"),
                XDG_RUNTIME_DIR=str(runtime), XDG_CACHE_HOME=str(home / "cache"),
                XDG_DATA_HOME=str(home / "data"), VODKA_RUNNER="proton", PROTONPATH=str(tools),
-               LARP_GAME_EXE=str(game), GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1",
+               LARP_GAME_EXE=str(game), LARP_MODS_DIR=str(mods), GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1",
                WEBKIT_DISABLE_DMABUF_RENDERER="1", NO_AT_BRIDGE="1")
     if os.getuid() == 0:
         # Only the disposable root WSL fixture lacks an unprivileged WebKit sandbox.
@@ -157,5 +187,7 @@ if __name__ == "__main__":
     parser.add_argument("commit")
     parser.add_argument("build_id")
     parser.add_argument("sha256")
+    parser.add_argument("--release", type=Path, nargs=2, metavar=("PORTABLE", "ARCHIVE"),
+                        help="test the final tarball against the extracted Windows ZIP")
     with tempfile.TemporaryDirectory(prefix="VODKA smoke ") as temporary:
         smoke(parser.parse_args(), Path(temporary))

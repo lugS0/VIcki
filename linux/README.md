@@ -9,11 +9,10 @@ You need an x86-64-v3 CPU with AVX2, a current 64-bit Vulkan driver, a supported
 Use a graphical Linux session with GTK 3, WebKitGTK 4.1, desktop fonts and `xdg-utils` for opening folders and links. On Ubuntu 22.04 the runtime packages include `libgtk-3-0` and `libwebkit2gtk-4.1-0`. Keep the launcher, `vodka.exe`, `linux/` and `shader-replace/` together.
 
 1. Install Bash, coreutils, grep, curl, cabextract, [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and a recent [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) or Proton Experimental. For plain Wine, see [Existing Wine installation](#existing-wine-installation).
-2. Download `vodka-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from the same release. Check the archive against its SHA-256 entry. Extract in a new, writable directory on a Linux filesystem apart from your game files.
+2. Download `vodka-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from the same [Six VODKA release](https://github.com/lugS0/six-vodka/releases). If only the Windows ZIP is available, use the [terminal instructions](#terminal-quick-start-with-proton). Check the archive in a new, writable directory on a Linux filesystem apart from your game files. Proceed only if the Linux filename is marked `OK`.
 
 ```bash
-sha256sum vodka-linux-x86_64.tar.gz
-# Compare with the published checksum before extracting.
+sha256sum --ignore-missing -c SHA256SUMS.txt
 tar -xzf vodka-linux-x86_64.tar.gz
 cd vodka
 ./vodka-launcher
@@ -30,6 +29,15 @@ Use **Saves** to import existing saves, back up current progress or restore a ba
 Settings live in `$XDG_CONFIG_HOME/vodka/launcher-config.json` (usually `~/.config/vodka/launcher-config.json`), with launcher logs under `logs/` in the same directory. For portable settings, create `vodka-portable.txt` beside the launcher before first use. **Inherit** preserves environment variables and in-game settings. Explicit graphics overrides pin the corresponding F10 settings until you switch back to **Inherit**. Blank paths use the defaults below. An exported `WINEPREFIX` applies only to the runner selected by `VODKA_RUNNER` in the shell (Proton by default).
 
 **Compatibility** remains experimental. For example, [#1107](https://github.com/skuza-oss/vodka/issues/1107) reported gameplay on a Radeon RX 6700 XT with GE-Proton 11-17 on v0.7.0, along with facial animation problems and a later crash. Linux updates are manual. Extract the new package into a fresh folder, retain your configuration, prefixes, saves and cache, then repeat the setup checks. If the previous installation is still present and the launcher reports a different core, choose **Use bundled core** to select the new copy of `vodka.exe`.
+
+## Six Mods and gameplay checks
+
+Both public packages exclude mods. On Linux the Windows runtime loads the same Windows x64 plugins under Proton or Wine. Actual plugin and GPU compatibility needs in-game testing.
+
+1. Start with a fresh folder, separate saves, prefix and cache. Confirm the selected runner and the GPU reported by `vulkaninfo --summary`. On NVIDIA, note the driver version and whether the log reports hardware ray tracing. Test with frame generation off.
+2. Launch once without mods, reach gameplay, exit normally and start again with the same settings. Check that the second start reuses the shader cache. Back up saves before trying mods.
+3. Close the game and copy a trusted [Six Mods](https://github.com/lugS0/six-mods) build into `mods/` next to `vodka.exe`. Keep `mods/six_core.dll`, the selected `.asi` files and the `mods/six_mods/` data together. Preserve filename case. In **Mods**, enable **Native mods** and check the list. For a separate plugin folder, use its absolute Linux path in the launcher or set `LARP_MODS_DIR` in the terminal.
+4. Test the same session with the core and one plugin. Check the runtime and plugin logs. If the behavior changes, turn off **Native mods** and retry. Include the launcher or terminal path used, release, distribution, runner version, GPU, driver and enabled plugins in reports. Remove personal paths before sharing logs.
 
 ## Terminal quick start with Proton
 
@@ -99,12 +107,12 @@ The dependency check reports the required Rust toolchain and target if missing. 
 
 ### Building the shared launcher
 
-Use a clean checkout of the release commit on x86-64 Ubuntu 22.04 with the pinned Rust toolchain, Node 24 and pnpm 11.21.0. Install the native dependencies with the following command.
+Use a clean, full-history checkout of the release commit on x86-64 Ubuntu 22.04 with the pinned Rust toolchain, Node 24 and pnpm 12.29.0. Install the native dependencies with the following command.
 
 ```bash
 sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev \
   libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-  xvfb xauth dbus-x11 x11-utils
+  xvfb xauth dbus-x11 x11-utils fonts-dejavu-core
 ```
 
 Run `bash linux/build-native.sh`. It builds the shared frontend and the native release executable, then prints the build ID, path and SHA-256. To match an existing Windows build, set `VODKA_BUILD_ID` to that build’s ID before running the script.
@@ -119,6 +127,12 @@ python3 -B linux/package.py /path/to/vodka-win64 vodka-linux-x86_64.tar.gz \
   --commit "$(git rev-parse HEAD)" --version "$version" --build-id "$BuildId"
 ```
 
-Run `python3 -B -m unittest discover -s linux/tests` for archive checks. After building the frontend, run `cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml`. To test the extracted launcher with a simulated runner, use `dbus-run-session -- xvfb-run -a python3 -B linux/tests/native_smoke.py <native> <commit> <build_id> <sha256>`.
+Run `python3 -B -m unittest discover -s linux/tests` for archive checks. After building the frontend, run `cargo test --locked --release --manifest-path launcher/src-tauri/Cargo.toml`. Check the final archive against the extracted ZIP and launch the desktop UI with a simulated runner on a private display.
+
+```bash
+dbus-run-session -- xvfb-run -a python3 -I -B linux/tests/native_smoke.py \
+  "$LinuxLauncher" "$(git rev-parse HEAD)" "$BuildId" "$LinuxLauncherSha256" \
+  --release /path/to/vodka-win64 vodka-linux-x86_64.tar.gz
+```
 
 Thanks to [HadesX23](https://github.com/skuza-oss/vodka/pull/1103) for the GE-Proton selection improvements and [XiRIseven](https://github.com/skuza-oss/vodka/pull/204) for the Proton launch flow, compiler source, Opus cross-build fixes and NVIDIA testing, [LarpCity](https://github.com/larpcity/larp) for the original Linux scripts, portastorta for independent build testing and theolindqvistcode for the Wine GPU and shader investigations ([#745](https://github.com/skuza-oss/vodka/pull/745), [#746](https://github.com/skuza-oss/vodka/pull/746)).

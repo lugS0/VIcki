@@ -28,8 +28,7 @@ use crate::platform::LaunchContext;
 #[cfg(target_os = "linux")]
 pub(crate) use environment::dry_check;
 #[cfg(windows)]
-pub(crate) use environment::is_managed_larp_env;
-pub(crate) use environment::LAUNCH_RT;
+pub(crate) use environment::{LAUNCH_RT, is_managed_larp_env};
 use environment::*;
 mod evidence;
 use evidence::*;

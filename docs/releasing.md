@@ -1,6 +1,6 @@
-# Publish a Windows release
+# Publish a Six VODKA release
 
-**Pushing a new release tag publishes the Windows build** when GitHub Actions is enabled. Ordinary branch pushes, pull requests and local tags do not start the [release workflow](../.github/workflows/release.yml).
+**Pushing a new release tag publishes both archives after both builds pass** when GitHub Actions is enabled. Ordinary branch pushes, pull requests and local tags do not start the [release workflow](../.github/workflows/release.yml).
 
 | Tag example | GitHub release |
 | --- | --- |
@@ -16,7 +16,7 @@
 
 ## Prepare and review
 
-Use the [version command](versioning.md) and write the release notes under the first numbered heading in [CHANGELOG.md](../CHANGELOG.md). The workflow takes that section only and adds Windows download and setup instructions. Preview the result locally without creating a tag.
+Use the [version command](versioning.md) and write the release notes under the first numbered heading in [CHANGELOG.md](../CHANGELOG.md). The workflow takes that section only and adds Windows and Linux setup instructions. Preview the result locally without creating a tag.
 
 ```powershell
 python -I -B scripts/release_tag.py --preview
@@ -46,11 +46,13 @@ git push origin refs/tags/v1.0.0-rc.1
 
 ## What gets published
 
-The Windows job checks that the event, tag and checked-out commit agree and that the commit is in the history of `custom-pack`. It checks the manifests and changelog, runs the packaging tests, builds the public ZIP and runs the frontend tests. The launcher and runtime share a fresh build ID. A second job checks the transferred archive, checksum and live tag before creating the [GitHub release](https://github.com/lugS0/six-vodka/releases).
+1. The Windows job verifies that the event, tag and checkout match a commit on `custom-pack`. It checks the manifests and changelog, runs the packaging tests, builds the public ZIP and runs the frontend tests. The launcher and runtime share a fresh build ID.
+2. The Linux job checks out the same commit with full history and verifies the Windows ZIP before extraction. It builds a native launcher with the same ID, checks the runner scripts and shader fingerprint, then packages the Windows runtime and shader files with the native launcher. A virtual desktop test verifies the archived payload, opens the UI and exercises quick play with a simulated runner. Test [gameplay and Six Mods](../linux/README.md#six-mods-and-gameplay-checks) on real hardware separately.
+3. The publishing job downloads the exact artifacts by ID, verifies both checksums and checks the live tag again. It creates the [GitHub release](https://github.com/lugS0/six-vodka/releases) without checking out source or running build tools.
 
-The two uploaded files are **`vodka-win64.zip`** and **`SHA256SUMS.txt`**. The release notes become the release description. Runtime dependencies download on first use. Six Mods, game files and the [local share archive](packaging.md) stay separate.
+The three assets are **`vodka-win64.zip`**, **`vodka-linux-x86_64.tar.gz`** and **`SHA256SUMS.txt`**. The release notes become the release description. Six Mods, game files and the [local share archive](packaging.md) stay separate.
 
-After publication, download both files from the release page and compare `Get-FileHash -Algorithm SHA256 .\vodka-win64.zip` with the entry in `SHA256SUMS.txt`. The hosted build has its own build ID and checksum, even if a local build used the same commit.
+After publication, download all three files to one directory and run `sha256sum -c SHA256SUMS.txt` on Linux. Both archives must pass. The hosted build has its own build ID and checksums, even if a local build used the same commit.
 
 ## If a run fails
 

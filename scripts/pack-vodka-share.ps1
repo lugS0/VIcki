@@ -8,7 +8,7 @@
     a shareable ZIP. Excludes machine-specific launcher-config.json, launcher-window.json,
     logs, backups, webview cache, and shader/PSO caches by default. Mods are excluded
     in every profile. Finds the newest complete VODKA_BUILD_ID pair for Git HEAD,
-    allowing only changes to this packer and its tests since the build.
+    allowing only changes to this packer, its tests and the root .gitignore since the build.
     Runtime inputs and dist default to sibling directories of this checkout.
     -VodkaExePath and -LauncherExePath can pin candidates but must still match.
 #>

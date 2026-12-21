@@ -121,9 +121,11 @@ class SharePackage(unittest.TestCase):
         self.pack("-VodkaExePath", CORE, "-LauncherExePath", UPSTREAM_GUI, error="No matching runtime")
         self.assertFalse(self.zip.exists())
 
-    def test_packer_only_commits_preserve_the_build_until_sources_change(self):
+    def test_packer_and_ignore_changes_preserve_the_build_until_sources_change(self):
         self.commit("scripts/pack-vodka-share.cmd", "scripts/pack-vodka-share.ps1")
-        packager = self.commit("scripts/vodka-share-inputs.ps1")
+        self.commit("scripts/vodka-share-inputs.ps1")
+        self.put("vodka/.gitignore", b"/mods/\n")
+        packager = self.commit(".gitignore")
         self.pack()
         with zipfile.ZipFile(self.zip) as z:
             info = z.read("vodka-runtime/BUILD.txt").decode()

@@ -7,6 +7,13 @@ node_modules/
 /launcher/src-tauri/target/
 /launcher/dist/
 
+# Python tooling and unfinished share archives.
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.zip.tmp
+
 *.log
 *.part
 *.zip
@@ -22,8 +29,11 @@ node_modules/
 # Local runtime downloads and game-derived data.
 /D3D12/
 /dlss/
+/dlss-int8/
 /fsr/
+/mfg/
 /streamline/
+/xess/
 /sdl3-license.txt
 /.cache/
 /cache/
@@ -33,6 +43,18 @@ node_modules/
 /logs/
 /saves/
 /storage/
+
+# Local installs only. Keep source directories such as apps/larp/src/mods visible.
+/mods/
+/shader-replace/
+/webview/
+/.vodka-install.lock
+/bindings.ini
+/game-dir.txt
+/keymappings.xml
+/launcher-config.json
+/launcher-window.json
+/ultrawide/uw-options.ini
 
 # Private developer captures include game-derived data.
 *.vkr

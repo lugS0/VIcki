@@ -4,6 +4,7 @@ function Get-ShareRevisions {
     # Follow only the checked-out branch's first parents. Any other file change
     # (including a merge that changes the source tree) requires a new build.
     $base = & git -C $Repo log -1 --first-parent --format=%H $Head -- . @(
+        ':(exclude,top,literal).gitignore'
         ':(exclude)scripts/pack-vodka-share.cmd'
         ':(exclude)scripts/pack-vodka-share.ps1'
         ':(exclude)scripts/vodka-share-inputs.ps1'

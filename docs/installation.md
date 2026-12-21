@@ -38,7 +38,9 @@ For missing WebView2, driver issues or a mismatched core, see [troubleshooting](
 
 ## Change builds or roll back
 
-Updates are manual. **Settings → Launcher → Version → Open releases** opens this fork's releases page. Installing graphics components in **System → Runtimes** is independent of changing the launcher and core.
+In the version menu or **Settings → Launcher → Version**, select **Check for updates** to query the public releases of `lugS0/six-vodka`. Opening the launcher or the menu makes no release request. The check looks for a Windows ZIP or Linux archive for your platform and a checksum file. Stable builds check stable versions. Prerelease builds also check release candidates. If no suitable archive exists, the launcher names the missing file.
+
+Use **Open releases** to download and verify the archive yourself. Earlier builds such as `v1.0.0-rc.1` have only this button. Installing graphics components in **System → Runtimes** is independent of changing the launcher and core.
 
 1. Close the game. Record your active data and cache directories and use **Saves** to back up progress. Close the launcher. Keep a copy of your keymap, settings, custom shaders and `mods/six_mods/` data.
 2. Extract the desired build into a separate folder. Check **VODKA core** in **Settings → Launcher → Folders** before you start. Use the bundled shaders. An override can still point to the old installation.

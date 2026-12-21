@@ -381,6 +381,7 @@ export default {
   "Memory is low. Worker limit reduced to {0}.": "メモリが不足しています。ワーカー数の上限を {0} に下げました。",
   "Microsoft shader compiler": "Microsoft シェーダーコンパイラー",
   "Open releases": "リリースを開く",
+  "No matching release for {0}.": "{0} に対応するリリースはありません。",
   "Overrides lock the corresponding F10 controls. Choose Inherit to use the environment or game settings.": "上書き設定を使うと、対応する F10 の項目はロックされます。環境変数やゲームの設定を使う場合は「継承」を選んでください。",
   "Path to the VODKA core": "VODKA コアのパス",
   "Pinned in Settings → Game & Launcher": "「設定 → ゲームとランチャー」で固定済み",

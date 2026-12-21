@@ -1034,11 +1034,7 @@ function mountShell(): void {
   const menu = el('update-menu')
   if (menu) {
     menu.addEventListener('beforetoggle', drawUpdateUi)
-    menu.addEventListener('toggle', event => {
-      positionUpdateMenu()
-      // Opening the version menu is the check. Known updates are offered at once.
-      if ((event as ToggleEvent).newState === 'open' && !state.updateInfo?.updateAvailable) void checkForUpdates(true)
-    })
+    menu.addEventListener('toggle', () => positionUpdateMenu())
   }
   el('canvas')!.addEventListener('scroll', positionUpdateMenu)
   shellObserver?.disconnect()

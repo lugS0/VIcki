@@ -32,17 +32,15 @@ function releaseSummary(info: UpdateInfo): string {
 }
 
 function updateMenu(): string {
-  return `<button type="button" class="rail-update-btn" id="rail-update-btn" popovertarget="update-menu"
-      aria-label="${tx('VODKA version')}"></button>
-    <div class="action-menu" popover id="update-menu" role="group" aria-label="${tx('VODKA update')}">
+  return `<div class="action-menu" popover id="update-menu" role="group" aria-label="${tx('VODKA update')}">
       <p>${tx('Installed v{0}', state.boot.appVersion)}</p>
+      <button type="button" data-action="check-update" id="menu-check">${icons.refresh}${tx('Check for updates')}</button>
       ${state.boot.platform?.updateMode === 'manual' ? `
       <p>${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>
       <button type="button" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>` : `
       <button type="button" data-action="review-update" id="menu-update" hidden></button>
-      <button type="button" data-action="check-update" id="menu-check">${icons.refresh}${tx('Check for updates')}</button>
-      <button type="button" data-action="previous-versions" id="menu-versions">${icons.revert}${tx('Other versions')}</button>
-      <p role="status" id="update-result" hidden></p>`}
+      <button type="button" data-action="previous-versions" id="menu-versions">${icons.revert}${tx('Other versions')}</button>`}
+      <p role="status" id="update-result" hidden></p>
     </div>`
 }
 
@@ -66,14 +64,18 @@ function drawUpdateUi(): void {
   const close = document.querySelector<HTMLButtonElement>('[data-action="win-close"]')
   if (close) close.disabled = updateLocksClose()
   const info = state.updateInfo
-  const available = state.boot.platform?.updateMode !== 'manual' && info?.updateAvailable ? info : null
+  const manual = state.boot.platform?.updateMode === 'manual'
+  const available = !manual && info?.updateAvailable ? info : null
   const version = state.boot.appVersion
   const rail = el<HTMLButtonElement>('rail-update-btn')
-  if (rail) {
+  if (rail && manual) {
+    // Preserve the installed version and build details while showing availability.
+    rail.classList.toggle('has-update', !!info?.updateAvailable)
+  } else if (rail) {
     rail.disabled = state.updateInstalling
     rail.classList.toggle('has-update', !!available && !state.updateInstalling)
     const label = state.updateInstalling ? t('Updating…') : state.updateChecking ? t('Checking…')
-      : available ? t('Update v{0}', available.latestVersion) : state.boot.platform?.updateMode === 'manual' ? t('Updates') : t('Check for updates')
+      : available ? t('Update v{0}', available.latestVersion) : t('Check for updates')
     rail.innerHTML = `<bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi><span class="rail-update-label">${esc(label)}</span>`
     rail.title = `VODKA v${version} · ${label}`
     rail.setAttribute('aria-label', rail.title)
@@ -84,8 +86,9 @@ function drawUpdateUi(): void {
     review.disabled = updateBusy() || state.updateChecking
     if (available) review.innerHTML = icons.download + tx('Update v{0}', available.latestVersion)
   }
-  const check = el<HTMLButtonElement>('menu-check')
-  if (check) check.setAttribute('aria-disabled', String(state.updateChecking || state.updateInstalling))
+  for (const id of ['menu-check', 'version-check']) {
+    el<HTMLButtonElement>(id)?.setAttribute('aria-disabled', String(state.updateChecking || state.updateInstalling))
+  }
   const versions = el<HTMLButtonElement>('menu-versions')
   if (versions) versions.disabled = updateBusy()
   const progress = el('update-progress')
@@ -140,22 +143,29 @@ function drawInstallProgress(banner: HTMLElement): void {
 }
 
 function showCheckResult(text: string, error = false, pending = false): void {
-  const result = el('update-result')
-  if (!result) return
-  result.hidden = false
-  result.classList.toggle('error', error)
-  result.textContent = text
-  if (!pending && !el('update-menu')?.matches(':popover-open')) setNotice(text, error)
+  const settings = state.boot.platform?.updateMode === 'manual' ? el('version-check-result') : null
+  for (const result of [el('update-result'), settings]) {
+    if (!result) continue
+    result.hidden = false
+    result.classList.toggle('error', error)
+    result.textContent = text
+  }
+  if (!pending && !settings && !el('update-menu')?.matches(':popover-open')) setNotice(text, error)
 }
 
 async function checkForUpdates(manual: boolean): Promise<void> {
-  if (state.boot?.platform?.updateMode === 'manual') return
+  if (!manual && state.boot?.platform?.updateMode === 'manual') return
   if (state.updateChecking || state.updateInstalling || (!manual && state.updateInfo)) return
   state.updateChecking = true
   if (manual) showCheckResult(t('Checking…'), false, true)
   drawUpdateUi()
   try {
-    const info = await invoke<UpdateInfo>('check_update')
+    const info = await invoke<UpdateInfo | null>('check_update')
+    if (!info) {
+      state.updateInfo = undefined
+      if (manual) showCheckResult(t('No matching release for {0}.', state.boot.platform.archive))
+      return
+    }
     state.updateInfo = info
     if (!state.dismissedVersion) {
       try { state.dismissedVersion = localStorage.getItem(laterKey) ?? '' } catch { /* session only */ }

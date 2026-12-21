@@ -247,7 +247,7 @@ export const settingCopy: Record<string, SettingCopy> = {
     label: 'Desktop shortcut',
     description: 'Starts the game directly, without opening the launcher.',
   },
-  version: { label: 'Version', description: 'Open releases' },
+  version: { label: 'Version', description: 'Check for updates' },
   gameDir: { label: 'Game', description: 'The folder with game_scarlett_master.exe.' },
   larpExe: { label: 'VODKA core' },
   dataDir: { label: 'Saves and settings' },

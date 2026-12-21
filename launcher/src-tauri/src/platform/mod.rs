@@ -62,7 +62,7 @@ pub(crate) fn capabilities(base: &Path, c: &Config) -> Capabilities {
     let root = c.paths.larp_exe.parent().map(Path::to_owned);
     let facts = Capabilities {
         update_mode: "manual",
-        archive: crate::updater::ASSET_NAME,
+        archive: crate::updater::PLATFORM_ARCHIVE,
         profile: true,
         agility: true,
         shortcut: true,

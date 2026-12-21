@@ -141,10 +141,12 @@ export function renderSection(section: Section, filtering: boolean): string {
       return filtering ? '' : `<div class="version-view">
         <h2>Six VODKA · ${tx('Installed v{0}', state.boot.appVersion)}</h2>
         <p class="build-info" dir="ltr">${esc([state.boot.buildLabel, state.boot.buildDetail].filter(Boolean).join('\n'))}</p>
+        <button class="btn" data-action="check-update" id="version-check">${icons.refresh}${tx('Check for updates')}</button>
         ${state.boot.platform?.updateMode === 'manual'
-          ? `<button class="btn" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>`
-          : `<button class="btn" data-action="check-update">${icons.refresh}${tx('Check for updates')}</button>
-            <button class="btn" data-action="previous-versions">${icons.revert}${tx('Other versions')}</button>`}
+          ? `<button class="btn" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>
+            <p class="build-info" role="status" id="version-check-result" hidden></p>
+            <p class="build-info">${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>`
+          : `<button class="btn" data-action="previous-versions">${icons.revert}${tx('Other versions')}</button>`}
       </div>`
     case 'experimental': {
       const count = experimentalOverrides().length

@@ -385,6 +385,7 @@ export default {
   "Microsoft shader compiler": "Shader-Compiler von Microsoft",
   "Missing shader-replace folder. Extract the complete Linux archive or select a shader folder.": "Der Ordner shader-replace fehlt. Entpacke das vollständige Linux-Archiv oder wähle einen Shader-Ordner.",
   "Open releases": "Versionen anzeigen",
+  "No matching release for {0}.": "Keine passende Veröffentlichung für {0} gefunden.",
   "Overrides lock the corresponding F10 controls. Choose Inherit to use the environment or game settings.": "Vorgaben sperren die jeweiligen Optionen im F10-Menü. Wähle „Übernehmen“, um die Einstellungen der Umgebung oder des Spiels zu verwenden.",
   "Path to the VODKA core": "Pfad zum VODKA Core",
   "Pinned in Settings → Game & Launcher": "Unter „Einstellungen → Spiel & Launcher“ festgelegt",

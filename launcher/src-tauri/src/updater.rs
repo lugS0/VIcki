@@ -19,7 +19,7 @@ use crate::config::Config;
 
 mod history;
 mod install;
-pub use history::previous_releases;
+pub use history::{check_available, previous_releases};
 
 pub const RELEASES: &str = "https://github.com/lugS0/six-vodka/releases";
 const RELEASE_API: &str = "https://api.github.com/repos/lugS0/six-vodka/releases";
@@ -41,6 +41,12 @@ pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
 }
 
 pub const ASSET_NAME: &str = "vodka-win64.zip";
+const LINUX_ARCHIVE: &str = "vodka-linux-x86_64.tar.gz";
+pub const PLATFORM_ARCHIVE: &str = if cfg!(target_os = "linux") {
+    LINUX_ARCHIVE
+} else {
+    ASSET_NAME
+};
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -71,7 +77,7 @@ pub struct UpdateProgress {
     pub total: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
     draft: bool,
@@ -84,7 +90,7 @@ struct GitHubRelease {
     assets: Vec<GitHubAsset>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GitHubAsset {
     name: String,
     browser_download_url: String,
@@ -246,6 +252,8 @@ fn allowed_response_url(url: &Url) -> bool {
 
 fn allowed_redirect(previous: &[Url], next: &Url) -> bool {
     previous.len() <= 10
+        // Metadata stays on the fork's fixed API endpoint, even on a repo rename.
+        && previous.first().is_some_and(|url| url.host_str() != Some("api.github.com"))
         && previous.last().is_some_and(allowed_response_url)
         && allowed_response_url(next)
 }
@@ -828,6 +836,10 @@ mod tests {
         assert!(crate::COMMUNITY_LINKS.contains(&("releases", RELEASES)));
         assert!(allowed_update_url(&format!("{RELEASE_API}/latest")));
         assert!(allowed_update_url(&format!("{RELEASE_API}?per_page=100")));
+        assert!(!allowed_redirect(
+            &[url(&format!("{RELEASE_API}?per_page=100"))],
+            &url("https://objects.githubusercontent.com/metadata"),
+        ));
         assert!(!allowed_update_url("https://github.com/other/repo/releases/download/v1/test.zip"));
         assert!(!allowed_update_url("https://api.github.com/repos/other/repo/releases/latest"));
     }

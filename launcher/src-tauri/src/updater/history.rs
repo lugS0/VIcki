@@ -1,4 +1,4 @@
-//! Release selection is repeated at install time. The UI supplies a tag, never URLs.
+//! Check the fork's release metadata on demand. The UI never supplies URLs.
 use super::*;
 use serde::de::DeserializeOwned;
 
@@ -60,6 +60,11 @@ fn info(release: GitHubRelease, requested: Option<&str>) -> Result<UpdateInfo> {
             "Requested {expected}, but GitHub returned {tag}"
         );
     }
+    archive_info(release, ASSET_NAME)
+}
+
+fn archive_info(release: GitHubRelease, archive: &str) -> Result<UpdateInfo> {
+    let tag = release.tag_name.as_str();
     let page = RELEASES;
     let release_url = format!("{page}/tag/{tag}");
     ensure!(release.html_url == release_url, "Unexpected release page");
@@ -81,10 +86,10 @@ fn info(release: GitHubRelease, requested: Option<&str>) -> Result<UpdateInfo> {
         );
         Ok(file)
     };
-    let zip = asset(ASSET_NAME)?;
+    let package = asset(archive)?;
     let sums = asset(CHECKSUMS_NAME)?;
     ensure!(
-        (1..=MAX_RELEASE_ZIP).contains(&zip.size) && (1..=65536).contains(&sums.size),
+        (1..=MAX_RELEASE_ZIP).contains(&package.size) && (1..=65536).contains(&sums.size),
         "Invalid release asset size"
     );
     let latest_version = tag[1..].to_owned();
@@ -98,11 +103,48 @@ fn info(release: GitHubRelease, requested: Option<&str>) -> Result<UpdateInfo> {
             .unwrap_or_else(|| tag.to_owned()),
         release_url,
         notes: release.body.unwrap_or_default(),
-        asset_url: Some(zip.browser_download_url.clone()),
-        asset_size: Some(zip.size),
+        asset_url: Some(package.browser_download_url.clone()),
+        asset_size: Some(package.size),
         checksums_url: Some(sums.browser_download_url.clone()),
         source: "GitHub".to_owned(),
     })
+}
+
+// GitHub's latest endpoint omits RCs. Compare versions numerically even if
+// releases were published out of order or a tag only has a Windows archive.
+fn candidate(release: &GitHubRelease, include_rc: bool) -> Option<SemVer> {
+    if release.draft {
+        return None;
+    }
+    let tag = &release.tag_name;
+    if !release.prerelease {
+        return stable(tag);
+    }
+    if !include_rc {
+        return None;
+    }
+    let (base, serial) = tag.split_once("-rc.")?;
+    stable(base)?;
+    if serial.parse::<u64>().ok()?.to_string() != serial {
+        return None;
+    }
+    parse_semver(tag)
+}
+
+fn newest(releases: Vec<GitHubRelease>, include_rc: bool, archive: &str) -> Option<UpdateInfo> {
+    releases
+        .into_iter()
+        .filter_map(|release| {
+            let version = candidate(&release, include_rc)?;
+            Some((version, archive_info(release, archive).ok()?))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, info)| info)
+}
+
+pub fn check_available() -> Result<Option<UpdateInfo>> {
+    let current = parse_semver(CURRENT_VERSION).context("Invalid launcher version")?;
+    Ok(newest(fetch("?per_page=100")?, !current.pre.is_empty(), PLATFORM_ARCHIVE))
 }
 
 pub(super) fn release(tag: Option<&str>) -> Result<UpdateInfo> {
@@ -216,6 +258,46 @@ mod tests {
                 })
                 .into(),
         }
+    }
+
+    #[test]
+    fn manual_check_selects_the_newest_eligible_platform_build() {
+        let mut rc = fixture("v1.0.0-rc.10");
+        rc.prerelease = true;
+        let mut earlier = fixture("v1.0.0-rc.2");
+        earlier.prerelease = true;
+        let mut stable = fixture("v0.9.0");
+        stable.assets.push(GitHubAsset {
+            name: LINUX_ARCHIVE.into(),
+            size: 42,
+            browser_download_url: format!("{RELEASES}/download/v0.9.0/{LINUX_ARCHIVE}"),
+        });
+        let releases = vec![rc, stable, earlier];
+        assert_eq!(newest(releases.clone(), true, ASSET_NAME).unwrap().latest_version, "1.0.0-rc.10");
+        assert_eq!(newest(releases.clone(), false, ASSET_NAME).unwrap().latest_version, "0.9.0");
+        let linux = newest(releases.clone(), true, LINUX_ARCHIVE).unwrap();
+        assert_eq!(linux.latest_version, "0.9.0");
+        assert!(linux.asset_url.unwrap().ends_with(LINUX_ARCHIVE));
+        let mut promoted = releases;
+        promoted.push(fixture("v1.0.0"));
+        assert_eq!(newest(promoted, true, ASSET_NAME).unwrap().latest_version, "1.0.0");
+    }
+
+    #[test]
+    fn manual_check_skips_unavailable_or_invalid_releases() {
+        for tag in ["v1.2.3-rc.01", "v1.2.3-rc.x", "v1.2.3-beta.1", "v1.2.3", "v1.2-rc.2"] {
+            let mut bad = fixture(tag);
+            bad.prerelease = true;
+            assert!(newest(vec![bad], true, ASSET_NAME).is_none(), "{tag}");
+        }
+        let mut missing = fixture("v1.1.0");
+        missing.assets.pop();
+        let mut draft = fixture("v1.2.0");
+        draft.draft = true;
+        let mut other = fixture("v1.3.0");
+        other.assets[0].browser_download_url = "https://github.com/other/repo".into();
+        assert!(newest(vec![missing, draft, other, fixture("v1.0.0-rc.2")], true, ASSET_NAME).is_none());
+        assert!(newest(vec![fixture("v1.0.0")], true, LINUX_ARCHIVE).is_none());
     }
 
     #[test]

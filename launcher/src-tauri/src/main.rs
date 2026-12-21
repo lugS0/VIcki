@@ -787,9 +787,9 @@ async fn import_runtime(
 }
 
 #[tauri::command]
-async fn check_update() -> Reply<updater::UpdateInfo> {
-    platform::authorize_update()?;
-    async_runtime::spawn_blocking(|| reply(updater::check()))
+async fn check_update() -> Reply<Option<updater::UpdateInfo>> {
+    // Read-only. Installation and rollback remain behind authorize_update().
+    async_runtime::spawn_blocking(|| reply(updater::check_available()))
         .await
         .map_err(|error| error.to_string())?
 }

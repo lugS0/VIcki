@@ -8,6 +8,7 @@ import { playWhenDone, shadersReady } from './preparation'
 import { el, formatDuration, tx } from './render'
 import { state } from './state'
 import { esc } from './ui'
+import { updateMenu } from './updates'
 
 /** Show the launcher's identity even when a different runtime has been selected. */
 function versionInfoCard(): string {
@@ -16,15 +17,17 @@ function versionInfoCard(): string {
   const detail = state.boot.buildDetail && state.boot.buildDetail !== 'dev'
     ? `Six VODKA v${version} · ${build}\n${state.boot.buildDetail}`
     : `Six VODKA v${version} · ${build}`
-  return `<div class="rail-update-btn is-static" id="rail-version-info" title="${esc(detail)}" aria-label="${esc(detail)}">
+  return `<button type="button" class="rail-update-btn" id="rail-update-btn" popovertarget="update-menu"
+    title="${esc(detail)}" aria-label="${esc(detail)} · ${tx('Updates')}">
     <bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi>
     <span class="rail-update-label"><bdi dir="ltr">${esc(build)}</bdi></span>
-  </div>`
+  </button>`
 }
 
 function actionbar(): string {
   return `<footer class="actionbar">
     ${versionInfoCard()}
+    ${updateMenu()}
     <button type="button" class="foot-status" id="foot-status" data-action="rail-status" title="${tx('Show details')}" hidden>
       <strong id="rail-status-text"></strong>
       <span id="rail-status-detail"></span>

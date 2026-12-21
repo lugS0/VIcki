@@ -385,6 +385,7 @@ export default {
   "Microsoft shader compiler": "Microsoft 着色器编译器",
   "Missing shader-replace folder. Extract the complete Linux archive or select a shader folder.": "缺少 shader-replace 文件夹。请解压整个 Linux 压缩包，或选择着色器文件夹。",
   "Open releases": "查看发布版本",
+  "No matching release for {0}.": "没有适用于 {0} 的版本。",
   "Overrides lock the corresponding F10 controls. Choose Inherit to use the environment or game settings.": "强制设置会锁定 F10 菜单中的对应选项。选择“继承”可使用环境或游戏设置。",
   "Path to the VODKA core": "VODKA 核心路径",
   "Pinned in Settings → Game & Launcher": "已在“设置 → 游戏与启动器”中固定",

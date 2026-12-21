@@ -385,6 +385,7 @@ export default {
   "Microsoft shader compiler": "Microsoft shader derleyicisi",
   "Missing shader-replace folder. Extract the complete Linux archive or select a shader folder.": "shader-replace klasörü eksik. Linux arşivinin tamamını çıkarın veya bir shader klasörü seçin.",
   "Open releases": "Sürümleri göster",
+  "No matching release for {0}.": "{0} için uygun sürüm bulunamadı.",
   "Overrides lock the corresponding F10 controls. Choose Inherit to use the environment or game settings.": "Zorlanan ayarlar F10 menüsündeki ilgili seçenekleri kilitler. Ortamın veya oyunun ayarlarını kullanmak için \"Devral\" seçeneğini belirleyin.",
   "Path to the VODKA core": "VODKA çekirdeğinin yolu",
   "Pinned in Settings → Game & Launcher": "Ayarlar → Oyun ve başlatıcı bölümünde sabitlendi",

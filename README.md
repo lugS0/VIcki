@@ -64,7 +64,9 @@ Only install native code you trust. If a problem appears, turn off **Native mods
 
 ## Update manually
 
-Use **Settings → Launcher → Version → Open releases**. Back up settings, saves and mod data. Extract the new build into a separate folder, check that the launcher uses the new `vodka.exe`, then try it before adding compatible mods. Keep the old folder until you have verified your saves.
+Select **Check for updates** in the version menu or **Settings → Launcher → Version**. This checks [Six VODKA releases](https://github.com/lugS0/six-vodka/releases) for your platform only when you ask. Stable builds look for stable releases. Prerelease builds also look for release candidates.
+
+Use **Open releases** to download the archive and checksum. Back up settings, saves and mod data. Extract the new build into a separate folder, check that the launcher uses the new `vodka.exe`, then try it before adding compatible mods. Keep the old folder until you have verified your saves.
 
 ## Guides
 

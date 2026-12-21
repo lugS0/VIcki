@@ -28,7 +28,9 @@ Use **Saves** to import existing saves, back up current progress or restore a ba
 
 Settings live in `$XDG_CONFIG_HOME/vodka/launcher-config.json` (usually `~/.config/vodka/launcher-config.json`), with launcher logs under `logs/` in the same directory. For portable settings, create `vodka-portable.txt` beside the launcher before first use. **Inherit** preserves environment variables and in-game settings. Explicit graphics overrides pin the corresponding F10 settings until you switch back to **Inherit**. Blank paths use the defaults below. An exported `WINEPREFIX` applies only to the runner selected by `VODKA_RUNNER` in the shell (Proton by default).
 
-**Compatibility** remains experimental. For example, [#1107](https://github.com/skuza-oss/vodka/issues/1107) reported gameplay on a Radeon RX 6700 XT with GE-Proton 11-17 on v0.7.0, along with facial animation problems and a later crash. Linux updates are manual. Extract the new package into a fresh folder, retain your configuration, prefixes, saves and cache, then repeat the setup checks. If the previous installation is still present and the launcher reports a different core, choose **Use bundled core** to select the new copy of `vodka.exe`.
+**Compatibility** remains experimental. For example, [#1107](https://github.com/skuza-oss/vodka/issues/1107) reported gameplay on a Radeon RX 6700 XT with GE-Proton 11-17 on v0.7.0, along with facial animation problems and a later crash.
+
+**Updates** are manual. Choose **Check for updates** in the version menu to check `lugS0/six-vodka` for Linux archives with checksums. Prerelease builds include RCs alongside stable releases. Choose **Open releases** to download the archive. Extract into a fresh folder, retain your configuration, prefixes, saves and cache, then repeat the setup checks. If the launcher reports a different core, choose **Use bundled core** to select the new copy of `vodka.exe`.
 
 ## Six Mods and gameplay checks
 

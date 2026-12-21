@@ -375,14 +375,6 @@ html[dir="rtl"] .nav-item {
   min-height: 30px;
 }
 
-/* Private builds: static version + build stamp instead of the update menu. */
-.actionbar .rail-update-btn.is-static,
-.actionbar .rail-update-btn.is-static:hover {
-  background: var(--surface);
-  color: var(--fg-muted);
-  cursor: default;
-}
-
 /* page */
 .workspace {
   --content-inset: 40px;
@@ -1930,7 +1922,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .action-menu button:disabled, .action-menu button[aria-disabled="true"] { color: var(--fg-muted); cursor: default; }
 .action-menu svg, .update-banner-head > svg { width: 16px; height: 16px; flex: none; }
 .action-menu p { padding: 10px; color: var(--fg-muted); font-size: 13px; overflow-wrap: anywhere; }
-.action-menu .error { color: var(--danger); }
+.action-menu .error, #settings-content .version-view .error { color: var(--danger); }
 #menu-update:enabled, .update-banner-head > svg { color: var(--accent); }
 
 .release-notes {

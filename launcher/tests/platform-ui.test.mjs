@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
-import { launcherScript, statements } from './launcher-source.mjs'
+import { launcherScript, modules, statements } from './launcher-source.mjs'
 import { t } from '../src/i18n.ts'
 import { runtimePlan } from '../src/runtimePlan.ts'
 
@@ -11,7 +11,7 @@ const names = [
   'installUpdate', 'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
   'requiredSetupFailure', 'syncRunnerControls', 'firstRunReady', 'launchProcess', 'changedSettings', 'resetOverrides',
   'resetSetting', 'resetActiveSettingsTab', 'refreshPcChecks', 'saveConfig', 'settingValue', 'reviewLauncherImport',
-  'resolvePendingImport', 'updateActionbar', 'firstRunPlayHint', 'versionInfoCard', 'renderSection',
+  'resolvePendingImport', 'actionbar', 'updateActionbar', 'firstRunPlayHint', 'versionInfoCard', 'renderSection',
 ]
 const functions = statements.filter(n => ts.isFunctionDeclaration(n) && names.includes(n.name.text))
 assert.equal(functions.length, names.length)
@@ -58,7 +58,7 @@ test('System opens the selected component or root by ID and never asks for a dir
   ])
 })
 
-test('Six version and build provenance stay visible without enabling online updates', () => {
+test('Six version and build provenance stay visible with manual installation', () => {
   const s = fixture()
   Object.assign(s.boot, {
     appVersion: '1.0.0-rc.1', buildLabel: 'Build #555',
@@ -68,20 +68,45 @@ test('Six version and build provenance stay visible without enabling online upda
     for (const part of ['Six VODKA', 'v1.0.0-rc.1', 'Build #555', 'Release candidate', 'v0.8.1', '1.0.2.1', 'abc1234']) {
       assert.ok(html.includes(part), part)
     }
-    assert.doesNotMatch(html, /check-update|previous-versions/)
+    assert.doesNotMatch(html, /review-update|previous-versions/)
   }
   assert.match(s.renderSection({ id: 'version' }, false), /data-link="releases"/)
 })
 
-test('manual releases exclude updater calls and Agility even with a stale catalog', async () => {
+test('only an explicit click can check releases, with no install or rollback action on either platform', async () => {
+  const shell = modules.find(file => file.fileName === 'shell.ts').getText()
+  assert.equal(shell.match(/checkForUpdates\(/g).length, 1)
+  assert.match(shell, /case 'check-update':\s+await checkForUpdates\(true\)/)
+  for (const archive of ['vodka-win64.zip', 'vodka-linux-x86_64.tar.gz']) {
+    const s = fixture()
+    s.boot.platform.archive = archive
+    assert.match(s.actionbar(), /popovertarget="update-menu"[^]*id="update-menu"[^]*id="menu-check"/)
+    for (const html of [s.actionbar(), s.renderSection({ id: 'version' }, false)]) {
+      assert.ok(html.includes(archive))
+      assert.match(html, /data-action="check-update"/)
+      assert.match(html, /data-link="releases"/)
+      assert.doesNotMatch(html, /review-update|previous-versions|install-update/)
+    }
+    await s.checkForUpdates(false)
+    await s.showPreviousVersions()
+    await s.installUpdate('0.7.0')
+    assert.deepEqual(s.calls, [])
+    s.drawUpdateUi = () => {}
+    const messages = []
+    s.showCheckResult = text => messages.push(text)
+    s.invoke = async key => { s.calls.push(key); return { updateAvailable: true, latestVersion: '1.0.0-rc.2' } }
+    await s.checkForUpdates(true)
+    assert.deepEqual(s.calls, ['check_update'])
+    assert.equal(messages.at(-1), 'VODKA 1.0.0-rc.2 is available')
+    s.invoke = async () => null
+    await s.checkForUpdates(true)
+    assert.equal(messages.at(-1), 'No matching release for ' + archive + '.')
+    assert.equal(s.updateInfo, undefined)
+  }
+})
+
+test('Linux excludes Agility even with a stale catalog', () => {
   const s = fixture()
-  assert.match(s.updateMenu(), /vodka-linux-x86_64\.tar\.gz[^]*data-link="releases"/)
-  assert.doesNotMatch(s.updateMenu(), /check-update|previous-versions/)
-  await s.checkForUpdates(false)
-  await s.checkForUpdates(true)
-  await s.showPreviousVersions()
-  await s.installUpdate('0.7.0')
-  assert.deepEqual(s.calls, [])
   const catalog = [{ id: 'agility' }, { id: 'sdl' }]
   const plan = runtimePlan(catalog, undefined, {}, false)
   assert.deepEqual([...plan.recommended, ...plan.optional].map(pkg => pkg.id), ['sdl'])

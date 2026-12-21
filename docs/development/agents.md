@@ -20,7 +20,7 @@ A workflow name never grants permission to publish, merge, overwrite or contact 
 
 ## Choose the next verification step
 
-On `custom-pack`, checks run manually. After merging upstream changes, run `node --test scripts/tests/pr-limits.test.mjs` before pushing to check for reintroduced GitHub workflows and Dependabot configuration.
+Branch and pull request checks run manually. The only GitHub workflow is the [Windows release](../releasing.md) for version tags. After merging upstream changes, run `node --test scripts/tests/pr-limits.test.mjs` to check for other workflows, changes to the release triggers and Dependabot configuration.
 
 Run `node scripts/pr-queue.mjs` with Node 24.2+ and an authenticated GitHub CLI from a trusted checkout. Use `--json` for the full inventory. The default repository is `lugS0/six-vodka`. Set `GITHUB_REPOSITORY` for a fork.
 

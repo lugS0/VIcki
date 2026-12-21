@@ -157,10 +157,35 @@ test('distinguish a delayed PR timestamp from a genuine reply', () => {
   assert.deepEqual(limits.plan(lag, false, [conflict, reminder, reply], 168 * hour), [])
 })
 
-test('custom-pack keeps GitHub workflows and Dependabot updates disabled', () => {
+test('only explicit Six release tags can start automation on custom-pack', () => {
   const github = new URL('../../.github/', import.meta.url)
   const workflows = new URL('workflows/', github)
   const files = existsSync(workflows) ? readdirSync(workflows, { recursive: true }) : []
-  assert.deepEqual(files.filter(file => /\.ya?ml$/i.test(file)), [])
+  assert.deepEqual(files.filter(file => /\.ya?ml$/i.test(file)), ['release.yml'])
+  const workflow = readFileSync(new URL('release.yml', workflows), 'utf8').replaceAll('\r\n', '\n')
+  const triggers = workflow.match(/^on:\n(?:[ \t].*\n)+/gm)
+  const base = 'v[0-9]+.[0-9]+.[0-9]+'
+  const patterns = [base, base + '-beta.[0-9]+', base + '-rc.[0-9]+']
+  assert.deepEqual(triggers, ['on:\n  push:\n    tags:\n' + patterns.map(p => "      - '" + p + "'\n").join('')])
+  assert.match(workflow, /github\.event\.created && !github\.event\.deleted && !github\.event\.forced/)
+  assert.doesNotMatch(workflow, /pull_request|workflow_dispatch|schedule:/)
+  for (const [, action] of workflow.matchAll(/^\s*- uses: (\S+)/gm)) {
+    assert.match(action, /^actions\/[a-z-]+@[a-f0-9]{40}$/)
+  }
   assert.deepEqual(readdirSync(github).filter(file => /^dependabot\.ya?ml$/i.test(file)), [])
+})
+
+test('release permissions are isolated from the build and the share packer', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8')
+  const [build, publish] = workflow.split(/^  publish:$/m)
+  assert.match(build, /contents: read/)
+  assert.doesNotMatch(build, /: write|GH_TOKEN/)
+  assert.match(build, /persist-credentials: false/)
+  assert.match(build, /scripts\\build-public\.ps1/)
+  assert.doesNotMatch(workflow, /pack-vodka-share|vodka-share-|publish-mirror|--clobber|--target\b/)
+  assert.match(publish, /needs: build/)
+  assert.match(publish, /contents: write/)
+  assert.doesNotMatch(publish, /actions\/checkout|pull_request/)
+  assert.match(publish, /gh release create .*--verify-tag/)
+  assert.match(publish, /'--prerelease', '--latest=false'/)
 })

@@ -41,7 +41,7 @@ The command accepts an optional leading `v` and stores the version without it. I
 3. Review `git diff` and run the version check. Run `python -B scripts/tests/test_set_version.py` on Windows to test synchronization in temporary checkouts.
 4. Commit the reviewed files together before creating a [clean build](building.md).
 
-The version command only edits local files. It leaves Git commits, tags, builds and publishing to separate steps.
+The version command only edits local files. To publish a reviewed build, follow the [Windows release guide](releasing.md).
 
 ## Identify an exact build
 

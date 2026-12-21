@@ -1,0 +1,131 @@
+name: Release Six VODKA
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'lugS0/six-vodka' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Check tag, source and version and prepare release notes
+        id: tag
+        run: python -I -B scripts/release_tag.py "$env:GITHUB_REF_NAME" "$env:GITHUB_SHA"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare the Windows build tools
+        run: |
+          $dxc = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
+          & $dxc --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "DXC=$dxc" >> $env:GITHUB_ENV
+          rustc --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tools = Join-Path $env:RUNNER_TEMP 'release-tools'
+          npm install --prefix $tools --ignore-scripts --no-save --no-package-lock --no-audit --no-fund pnpm@12.29.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$tools\node_modules\.bin" >> $env:GITHUB_PATH
+
+      - name: Test release inputs and packaging
+        shell: powershell
+        run: |
+          node --test scripts/tests/pr-limits.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in 'test_set_version', 'test_release_tag') {
+            python -I -B "scripts/tests/$test.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          foreach ($test in 'build-public', 'build-release', 'get-runtimes') {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts/tests/$test.ps1"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Build and verify the public Windows ZIP
+        shell: powershell
+        run: .\scripts\build-public.ps1
+
+      - name: Test launcher behavior with the locked frontend dependencies
+        working-directory: launcher
+        run: pnpm.cmd run test
+
+      - name: Transfer only the ZIP, checksum and release notes
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ github.run_attempt }}
+          path: |
+            dist/vodka-win64.zip
+            dist/SHA256SUMS.txt
+            dist/release-notes.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: release
+
+      # Keep the write token away from the checkout and all build commands.
+      - name: Verify the tag and publish the two public files
+        shell: pwsh
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          if ($repo -cne 'lugS0/six-vodka' -or $tag -cnotmatch '^v\d+\.\d+\.\d+(-(beta|rc)\.\d+)?$') {
+            throw 'Unexpected repository or tag.'
+          }
+          $zip = 'vodka-win64.zip'
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath SHA256SUMS.txt -Raw).TrimEnd() -cne "$hash  $zip") {
+            throw 'The Windows ZIP checksum does not match.'
+          }
+          if (!(Get-Content -LiteralPath release-notes.md -Raw).Trim()) { throw 'Empty release notes.' }
+          $remote = gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha
+          if ($LASTEXITCODE -or $remote -cne $env:BUILD_COMMIT) { throw 'Tag moved or disappeared.' }
+          $flags = @()
+          if ($tag.Contains('-')) { $flags = @('--prerelease', '--latest=false') }
+          gh release create $tag --repo $repo --verify-tag --title "Six VODKA $tag" --notes-file release-notes.md @flags $zip SHA256SUMS.txt

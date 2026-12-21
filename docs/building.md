@@ -33,7 +33,7 @@ To inspect an existing build from the same commit without launching it, run the 
 .\scripts\build-public.ps1 -CheckOnly
 ```
 
-The check verifies the checksum, file list, executable build IDs, shader fingerprint and staged file hashes. It also looks for the local checkout and user profile paths in the binaries. A successful check confirms the package contents. It does not publish files or verify gameplay.
+The check verifies the checksum, file list, executable build IDs, shader fingerprint and staged file hashes. It also looks for the local checkout and user profile paths in the binaries. A successful check confirms the package contents. It does not publish files or verify gameplay. See [publishing a Windows release](releasing.md) for GitHub tags and automation.
 
 ### Test first launch
 

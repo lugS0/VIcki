@@ -51,6 +51,7 @@ impl Member {
 }
 
 enum Source {
+    ImportOnly,
     Archive {
         url: &'static str,
         pin: Option<&'static str>,
@@ -161,9 +162,7 @@ const PACKAGES: &[Package] = &[
         title: "NVIDIA Reflex 2 Frame Warp 310.7",
         detail: "Reduces camera input latency on RTX cards (optional).",
         folder: "dlss",
-        source: Source::Files {
-            base: "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7",
-        },
+        source: Source::ImportOnly,
         members: &[Member::new(
             "nvngx_latewarp.dll",
             "",
@@ -848,6 +847,7 @@ fn install_one(
     let report = |message: &str, bytes, total| progress(app, package, message, bytes, total);
     let missing = batch.automatic.then_some(current.missing.as_slice());
     let staged = match package.source {
+        Source::ImportOnly => bail!("Import {} from a local file", package.title),
         Source::Archive { url, .. } => {
             let file = download(
                 report,
@@ -887,9 +887,11 @@ fn install_one(
 }
 
 fn bulk_packages() -> impl Iterator<Item = &'static Package> {
-    PACKAGES
-        .iter()
-        .filter(|p| !p.is_nr() && crate::platform::runtime_allowed(p.id))
+    PACKAGES.iter().filter(|p| {
+        !p.is_nr()
+            && !matches!(p.source, Source::ImportOnly)
+            && crate::platform::runtime_allowed(p.id)
+    })
 }
 
 pub fn install(app: &AppHandle, root: &Path, id: Option<&str>, batch: &InstallBatch) -> Result<()> {

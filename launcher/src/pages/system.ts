@@ -58,7 +58,7 @@ function renderRuntimeRow(pkg: Package): string {
       </div>
       <div class="runtime-actions" role="group" aria-labelledby="package-${id}">
         <span class="component-status" id="badge-${id}" data-status="${esc(status)}">${renderRuntimeBadgeHtml(status)}</span>
-        ${pkg.status !== 'Verified' ? `<button type="button" class="btn sm ${pkg.status === 'Installed' ? 'primary' : ''}" data-runtime="${id}" data-unavailable="${unavailable}">
+        ${pkg.status !== 'Verified' && id !== 'dlss-latewarp' ? `<button type="button" class="btn sm ${pkg.status === 'Installed' ? 'primary' : ''}" data-runtime="${id}" data-unavailable="${unavailable}">
           ${pkg.status === 'Installed' ? tx('Repair') : icons.download + tx('Install')}
         </button>` : ''}
         <button type="button" class="btn sm ghost icon-only component-more" id="more-${id}" popovertarget="actions-${id}" aria-label="${tx('More actions for {0}', t(pkg.title))}">⋯</button>

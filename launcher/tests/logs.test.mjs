@@ -204,7 +204,7 @@ test('a crash replaces the failure notice, View log resets stale filters, and di
   assert.equal(state.notice.actions[0].action, 'notice-pick-game')
 })
 
-test('both support actions use the diagnostics API and report copy failure without a success toast', async () => {
+test('copying diagnostics stays local and reports clipboard failures', async () => {
   const calls = []
   let toast
   state.config = { paths: {} }
@@ -230,5 +230,5 @@ test('both support actions use the diagnostics API and report copy failure witho
   assert.equal(toast.textContent, 'Diagnostics copied with personal paths removed')
   assert.deepEqual(calls[1], ['build_diagnostics', { config: state.config, linesPerSource: 40 }])
   await runLogAction('report-issue')
-  assert.deepEqual(calls[2], ['open_link', { name: 'report-issue' }])
+  assert.equal(calls.length, 2)
 })

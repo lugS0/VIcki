@@ -9,7 +9,7 @@ fn windows_catalog_is_ordered_and_lookup_accepts_only_exact_package_ids() {
         ("sdl", "", "archive", "SDL3.dll sdl3-license.txt"),
         ("dlss", "dlss", "files", "nvngx_dlss.dll"),
         ("dlss-rr", "dlss", "files", "nvngx_dlssd.dll"),
-        ("dlss-latewarp", "dlss", "files", "nvngx_latewarp.dll"),
+        ("dlss-latewarp", "dlss", "import", "nvngx_latewarp.dll"),
         ("dlss-nr", "dlss", "pinned", "nvngx_dlssnr.dll"),
         (
             "dlss-nr-compat",
@@ -63,6 +63,7 @@ fn windows_catalog_is_ordered_and_lookup_accepts_only_exact_package_ids() {
         let package = lookup(id).unwrap();
         assert_eq!((package.id, package.folder), (id, folder));
         let (url, source) = match package.source {
+            Source::ImportOnly => ("", "import"),
             Source::Files { base } => (base, "files"),
             Source::Archive { url, pin: None } => (url, "archive"),
             Source::Archive {
@@ -73,11 +74,15 @@ fn windows_catalog_is_ordered_and_lookup_accepts_only_exact_package_ids() {
                 (url, "pinned")
             }
         };
-        assert!(url.starts_with("https://"));
+        if policy == "import" {
+            assert!(url.is_empty());
+        } else {
+            assert!(url.starts_with("https://"));
+        }
         assert_eq!(source, policy, "{id}");
         for member in package.members {
             assert!(valid_hash(member.sha256), "{id}/{}", member.name);
-            assert_eq!(member.in_archive.is_empty(), policy == "files");
+            assert_eq!(member.in_archive.is_empty(), matches!(policy, "files" | "import"));
         }
     }
     for id in ["", "all", "SDL", "sdl ", "../sdl", "unknown"] {
@@ -97,6 +102,7 @@ fn nr_packages_are_explicit_only_and_pin_distinct_members() {
     assert_eq!(compat.members[0].in_archive, "nvngx_dlssnr.dll");
     assert_ne!(signed.members[0].sha256, compat.members[0].sha256);
     assert!(bulk_packages().any(|p| p.id == "dlss"));
+    assert!(!bulk_packages().any(|p| p.id == "dlss-latewarp"));
     for package in [signed, compat] {
         assert!(!bulk_packages().any(|p| p.id == package.id));
         assert_eq!(package.download_limit(), 745_405_590);

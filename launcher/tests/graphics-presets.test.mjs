@@ -368,7 +368,7 @@ test('experimental reset keeps curated Pro controls and targeted runtime install
     assert.doesNotMatch(html, /DLSS 5/)
     assert.ok(html.includes('data-runtime="' + (arch === 'blackwell' ? 'dlss-nr' : 'dlss-nr-compat') + '"'))
     assert.equal(html.match(/data-runtime=/g).length, 2)
-    assert.match(html, /data-runtime="dlss-latewarp"/)
+    assert.match(html, /data-runtime="import" data-package="dlss-latewarp"/)
     for (const pkg of app.packages) pkg.status = 'Verified'
     assert.equal(app.renderDlssRuntimeCallouts(), '')
   }

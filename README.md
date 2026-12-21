@@ -1,4 +1,6 @@
-# VODKA
+# Six VODKA
+
+This fork adapts VODKA for [six-mods](https://github.com/lugS0/six-mods). The Six share package excludes mods by default. Updates are manual. Check [Six VODKA releases](https://github.com/lugS0/six-vodka/releases) for available builds.
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
 
@@ -6,11 +8,10 @@ VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`
 
 **This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
 
-## Community & support
+## Upstream community & support
 
 - Chat, help and news: [VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)
 - Support development: [Ko-fi](https://ko-fi.com/skuza)
-- Mirror (code and releases, used by the launcher when GitHub is down): [git.gtahub.st/skuza/vodka](https://git.gtahub.st/skuza/vodka)
 
 ## Requirements
 
@@ -23,9 +24,7 @@ VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`
 
 ## Quick start
 
-For a per-user Windows installation, download `VODKA-Setup.exe` and `SHA256SUMS.txt` from the same release. Compare the installer hash using `Get-FileHash -Algorithm SHA256 .\VODKA-Setup.exe` before running it. Choose a dedicated VODKA folder.
-
-For a portable installation, download `vodka-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\vodka-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
+For a Six share build, extract `vodka-share-amd-nvidia.zip` into a new, writable folder outside your game directory. Keep the launcher and runtime from the same archive together.
 
 To keep launcher settings beside the executable, create an empty file named `vodka-portable.txt` next to `vodka-launcher.exe` before first launch. Existing saves and settings stay where they are.
 
@@ -50,7 +49,9 @@ If the launcher reports a missing Microsoft Edge WebView2 Runtime, install or re
 
 To watch the opening videos, turn off **Settings → Game → Skip intro videos** before starting the game.
 
-**Go back to an older version** in **Settings → Launcher → Version → Other versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the VODKA launcher and runtime together. Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check for updates** to return to the latest release.
+For optional NVIDIA Reflex 2 Frame Warp, use **System → Runtimes → ⋯ → Import file** to verify and import a local copy of `nvngx_latewarp.dll` (310.7).
+
+To change versions, back up your custom settings and shaders, then extract the desired Six build into a separate folder. **Settings → Launcher → Version → Open releases** opens this fork’s releases.
 
 ### In-game settings and performance
 

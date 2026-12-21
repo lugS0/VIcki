@@ -42,12 +42,13 @@ function renderDlssRuntimeCallouts(): string {
   return features
     .filter(({ enabled, id }) => enabled && state.packages.some(pkg => pkg.id === id && pkg.status === 'Missing'))
     .map(({ id, label }) => {
+      const local = id === 'dlss-latewarp'
       const status = runtimeInstallStatus(id, label)
       if (status === '') return ''
       const action = status ? '' : `
         <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-runtime="${esc(id)}" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
-            ${icons.download}<span>${tx('Install {0}', label)}</span>
+          <button type="button" class="btn sm primary" ${local ? 'data-runtime="import" data-package="dlss-latewarp"' : `data-runtime="${esc(id)}"`} data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
+            ${local ? icons.upload : icons.download}<span>${local ? tx('Import file…') : tx('Install {0}', label)}</span>
           </button>
         </div>`
       return `

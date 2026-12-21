@@ -74,7 +74,7 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
     if (selected.rr === 'on') wanted.add('dlss-rr')
     if (selected.int8) wanted.add('dlss-int8')
   }
-  if (rtx && selected.frameWarp === 'on') wanted.add('dlss-latewarp')
+  // Frame Warp is an optional local import, never an automatic download.
   if (!['default', 'off'].includes(selected.generation)) {
     // Streamline includes the DLSS frame generator independently of the upscaler.
     wanted.add(fg === 'dlss' ? 'streamline' : fg)

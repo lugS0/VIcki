@@ -1,4 +1,4 @@
-import { copyDiagnostics, reportIssue, type DiagnosticLogLine, type DiagnosticStatus } from '../api/diagnostics'
+import { copyDiagnostics, type DiagnosticLogLine, type DiagnosticStatus } from '../api/diagnostics'
 import { backendText } from '../backend-text'
 import { defaultUpscalerMode, icons, launchFields } from '../controls'
 import { flashCopied, setNotice } from '../feedback'
@@ -381,16 +381,12 @@ let diagnosticsError: typeof state.notice
 async function runLogAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
   switch (name) {
     case 'copy-diagnostics':
-    case 'report-issue':
       el('diagnostics-toast')?.remove()
       if (diagnosticsError && state.notice === diagnosticsError) setNotice()
       diagnosticsError = undefined
       try {
-        if (name === 'report-issue') await reportIssue()
-        else {
-          await copyDiagnostics(state.config)
-          showDiagnosticsToast()
-        }
+        await copyDiagnostics(state.config)
+        showDiagnosticsToast()
       } catch (error) {
         setNotice(error, true)
         diagnosticsError = state.notice

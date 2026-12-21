@@ -30,7 +30,3 @@ export function buildDiagnostics(config: Config, linesPerSource = 40): Promise<s
 export async function copyDiagnostics(config: Config, linesPerSource = 40): Promise<void> {
   await navigator.clipboard.writeText(await buildDiagnostics(config, linesPerSource))
 }
-
-export function reportIssue(): Promise<void> {
-  return invoke<void>('open_link', { name: 'report-issue' })
-}

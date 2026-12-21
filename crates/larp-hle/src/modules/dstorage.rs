@@ -40,6 +40,8 @@ mod inflate_cache;
 mod scratch;
 mod stats;
 mod store;
+pub mod asset_mods;
+pub mod texture_mods;
 
 use scratch::Scratch;
 use stats::{Phase, Served, Stamp};
@@ -162,7 +164,10 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(file, id));
+    let mut state = File::new(file, id);
+    texture_mods::attach(&mut state, &name);
+    state.assets = asset_mods::attach(&name, state.length);
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), state);
     put(out, file)
 }
 
@@ -309,9 +314,11 @@ struct File {
     #[cfg(test)]
     readers: Mutex<Vec<std::fs::File>>,
     no_readers: AtomicBool,
-    /// What the decoded-result store knows it by (`None`: its size and
-    /// time could not be read; nothing of it is stored).
+    /// The decoded-result store only handles stock files with known metadata.
+    /// Modded texture pools use the per-open RAM cache alone.
     id: Option<store::FileId>,
+    textures: texture_mods::Overlay,
+    assets: Option<&'static asset_mods::Blocks>,
 }
 
 impl File {
@@ -326,6 +333,8 @@ impl File {
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
             id,
+            textures: texture_mods::Overlay::default(),
+            assets: None,
         }
     }
 
@@ -1808,6 +1817,7 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
                 // builds) hold unpatched bytes; the patch is idempotent.
                 if bc == 0 {
                     crate::exitgame::patch_inflated(&mut out[..n]);
+                    asset_mods::apply(request, &mut out[..n]);
                 }
                 Ok(n)
             })
@@ -1850,6 +1860,8 @@ fn write_decoded(
             if let Some(wanted) = &wanted {
                 kept = stats::timed(Phase::Store, || wanted.keep(&out[..n]));
             }
+            // Both caches own the stock result. Only the destination changes.
+            asset_mods::apply(request, &mut out[..n]);
             Ok(n)
         })
     })?;
@@ -2120,8 +2132,10 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     }
     // SAFETY: a file object we created; the title keeps it open.
     let entry = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
-    let result = read_exact_at(entry.reader(), out, request.offset);
-    result.map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))
+    read_exact_at(entry.reader(), out, request.offset)
+        .map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))?;
+    entry.textures.apply(request.offset, out);
+    Ok(())
 }
 
 /// The range has already been checked against the file length. Report the

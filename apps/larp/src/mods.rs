@@ -14,6 +14,10 @@
 //! to that host, which loads them itself once it has loaded; if it fails to
 //! load, they are loaded here as without it.
 
+use larp_hle::modules::dstorage::texture_mods::{self, Provider};
+pub(crate) mod assets;
+pub(crate) mod loose;
+pub(crate) mod text;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +38,7 @@ enum ModEvent {
 }
 
 #[cfg(windows)]
-fn load_library(path: &Path) -> Result<(), u32> {
+fn load_library(path: &Path, providers: &mut Vec<Provider>) -> Result<(), u32> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -48,12 +52,23 @@ fn load_library(path: &Path) -> Result<(), u32> {
         // SAFETY: plain query of this thread's last error.
         Err(unsafe { GetLastError() })
     } else {
+        // SAFETY: directly loaded mods stay resident until process exit.
+        // Only an explicit versioned export opts a native mod into texture reads.
+        if let Some(provider) = unsafe { Provider::discover(handle, file_stem(path)) } {
+            providers.push(provider);
+        }
+        // SAFETY: discovery is synchronous and these modules stay resident.
+        unsafe { assets::discover(handle, file_stem(path)) };
+        // SAFETY: the optional named metadata provider stays resident as well.
+        unsafe { loose::discover(handle, file_stem(path)) };
+        // SAFETY: the same lifetime covers the optional text export.
+        unsafe { text::discover(handle, file_stem(path)) };
         Ok(())
     }
 }
 
 #[cfg(not(windows))]
-fn load_library(_path: &Path) -> Result<(), u32> {
+fn load_library(_path: &Path, _providers: &mut Vec<Provider>) -> Result<(), u32> {
     Err(0)
 }
 
@@ -217,7 +232,8 @@ pub fn load_mods() {
                 .collect()
         })
         .collect();
-    load_folders(folders, load_library, |event| match event {
+    let mut providers = Vec::new();
+    load_folders(folders, |path| load_library(path, &mut providers), |event| match event {
         ModEvent::Loaded(dll) => {
             let name = file_stem(&dll);
             tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
@@ -235,6 +251,7 @@ pub fn load_mods() {
             eprintln!("Mod {name}: left to {host_file}, which loads the .asi files beside it.");
         }
     });
+    texture_mods::install(providers);
 }
 
 #[cfg(test)]

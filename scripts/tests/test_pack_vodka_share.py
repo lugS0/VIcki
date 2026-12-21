@@ -51,6 +51,7 @@ class SharePackage(unittest.TestCase):
         for file in ("README.md", "LICENSE", "CHANGELOG.md", "scripts/get-runtimes.ps1",
                      "linux/README.md", "linux/run.sh", "linux/setup.sh", "linux/common.sh",
                      "launcher/public/keymap-vodka-pc.xml", "crates/larp-overlay/assets/OFL.txt",
+                     "docs/asset-mods-notice.txt",
                      "crates/larp-gpu/d3d12ma/LICENSE.txt", "crates/larp-gpu/d3d12ma/NOTICES.txt",
                      "crates/larp-gpu/src/nis/LICENSE.txt", "crates/larp-ultrawide/CREDITS.txt",
                      "crates/larp-gpu/src/retired_shaders.rs", "shaders/replace/" + SHADER.replace(".dxil", ".hlsl"),
@@ -88,6 +89,7 @@ class SharePackage(unittest.TestCase):
                     for exe in ("vodka.exe", "vodka-launcher.exe"):
                         self.assertIn(self.current.encode(), z.read("vodka-runtime/" + exe))
                     self.assertIn("vodka-runtime/shader-replace/" + SHADER, z.namelist())
+                    self.assertEqual(z.read("vodka-runtime/licenses/VISE-asset-mods.txt"), b"fixture")
                     self.assertNotRegex("\n".join(z.namelist()), r"(?i)/mods/|six_|\.asi|obsolete")
                     self.assertEqual("vodka-runtime/xess/intel.dll" in z.namelist(), flags == ("-Full",))
         self.pack("-VodkaExePath", MSVC)

@@ -830,13 +830,21 @@ pub(crate) struct Wanted<'a> {
     file: &'a FileId,
 }
 
+/// Opt-in for preparing mods from stock reads. The last block of a resource
+/// may otherwise be too small to keep. Existing quotas and disable flags apply.
+fn cache_resource_tail(file: Option<&FileId>) -> bool {
+    static SMALL: OnceLock<bool> = OnceLock::new();
+    *SMALL.get_or_init(|| std::env::var("LARP_DSTORAGE_SMALL_ZLIB").as_deref() == Ok("1"))
+        && file.and_then(FileId::basename).is_some_and(|name| name.ends_with(".rpf"))
+}
+
 /// Keep all BCPack formats and skip small plain zlib reads where a store
 /// lookup and a larger disk read can cost more than inflating the source.
 pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<Wanted<'a>> {
     let bcpack = request.options & BCPACK != 0;
     let plain_zlib = !bcpack
         && request.options & ZLIB != 0
-        && request.destination_size >= ZLIB_STORE_MIN_BYTES
+        && (request.destination_size >= ZLIB_STORE_MIN_BYTES || cache_resource_tail(file))
         && store_zlib_enabled();
     if !bcpack && !plain_zlib {
         return None;
@@ -1330,6 +1338,29 @@ mod tests {
         // RAM hits use the decoded path, bypassing both disk and the writer.
         assert!(matches!(run(req), Served::Decoded));
         assert!(store.queue.lock().unwrap().is_empty());
+
+        // A mod receives its own destination copy on cold, RAM and disk
+        // reads. The next unmodified request still has exactly stock bytes.
+        let mut catalog = super::super::asset_mods::Catalog::new();
+        let changed = vec![0x44; payload.len()];
+        assert!(catalog.insert("test.rpf", stream.len() as u64, 0, req.source_size, &payload, &changed));
+        let mut modded = open();
+        modded.state.assets = Some(catalog.test_blocks("test.rpf", stream.len() as u64));
+        let mut dst = vec![0xa5; size as usize];
+        let modified = Request {
+            source: std::ptr::from_ref(&modded).cast(),
+            destination: dst.as_mut_ptr().cast(),
+            ..req
+        };
+        for disk in [true, false] {
+            dst.fill(0xa5);
+            let result = execute(&modified, Some(&Destination::Title)).unwrap();
+            assert_eq!(matches!(result, Served::Stored), disk);
+            assert_eq!(&dst[..changed.len()], changed);
+            assert_eq!(&dst[changed.len()..], &[0xa5; 7]);
+        }
+        assert_eq!(wanted(&req, file).unwrap().get().unwrap().bytes(), payload);
+        assert!(matches!(run(req), Served::Decoded));
 
         // Bypass RAM so this request must detect the bad CRC and evict.
         inflate_cache::tests::LIMIT.set(Some(0));

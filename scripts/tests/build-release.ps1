@@ -51,6 +51,7 @@ try {
         'crates/larp-gpu/d3d12ma/LICENSE.txt', 'crates/larp-gpu/d3d12ma/NOTICES.txt')) {
         Set-FixtureFile $file 'fixture'
     }
+    Set-FixtureFile 'docs/asset-mods-notice.txt' 'asset provider license fixture'
     $archivoLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/larp-overlay/assets/OFL.txt'))
     Set-FixtureFile 'crates/larp-overlay/assets/OFL.txt' $archivoLicense
     $nisLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/larp-gpu/src/nis/LICENSE.txt'))
@@ -368,6 +369,7 @@ public class ManifestFixture {
         try {
             $notices = $reader.ReadToEnd()
             if (!$notices.StartsWith('fixture') -or !$notices.Contains($archivoLicense) -or
+                !$notices.Contains('asset provider license fixture') -or
                 !$notices.Contains('NVIDIA Image Scaling (NIS)') -or
                 !$notices.EndsWith(($nisLicense -replace '(?m)^// ?', ''))) { throw 'Missing legacy updater notices.' }
         } finally { $reader.Dispose() }

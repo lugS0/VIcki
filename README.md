@@ -146,6 +146,8 @@ Close the game before switching mods on or off. The next launch uses the enabled
 
 For command-line use, `LARP_MODS_DIR` adds a search folder and `LARP_NO_MODS=1` disables native mods. Native loading is based on LarpCity.
 
+Native mods can opt into [texture pool replacements](docs/texture-mods.md) and [streamed resources and decoded data](docs/asset-mods.md) using the versioned provider interfaces. The original game files stay unchanged.
+
 ### Ultrawide (built-in VI-Ultrawide)
 
 Turn on **Ultrawide** in **Settings → Display** (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vodka.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `vodka.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.

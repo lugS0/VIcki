@@ -427,7 +427,11 @@ pub(super) fn recover(request: &Request, source: &[u8], out: &mut [u8]) -> Resul
         entry.id.as_ref().and_then(super::store::FileId::basename),
         request.offset,
         entry.length.or_else(|| entry.file.metadata().ok().map(|m| m.len())),
-        |buf, at| read_retry(&entry.file, buf, at),
+        |buf, at| {
+            read_retry(&entry.file, buf, at)?;
+            entry.textures.apply(at, buf);
+            Ok(())
+        },
     )
 }
 

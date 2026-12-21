@@ -385,6 +385,7 @@ try {
         'README.md' = 'README.md'
         'scripts/get-runtimes.ps1' = 'scripts/get-runtimes.ps1'
         'licenses/Archivo-OFL.txt' = 'crates/larp-overlay/assets/OFL.txt'
+        'licenses/VISE-asset-mods.txt' = 'docs/asset-mods-notice.txt'
         'licenses/D3D12MA-LICENSE.txt' = 'crates/larp-gpu/d3d12ma/LICENSE.txt'
         'licenses/D3D12MA-NOTICES.txt' = 'crates/larp-gpu/d3d12ma/NOTICES.txt'
         'licenses/NIS-LICENSE.txt' = 'crates/larp-gpu/src/nis/LICENSE.txt'

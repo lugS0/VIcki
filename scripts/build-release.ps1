@@ -595,8 +595,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo $copies[$name]) -Destination (Join-Path $payload $name)
     }
     # Updaters through v0.7.7 only install known notice filenames. Include
-    # both new licenses in the notices file those updaters already install.
+    # additional licenses in the notices file those updaters already install.
     $notices = Join-Path $payload 'licenses/D3D12MA-NOTICES.txt'
+    $assetNotice = [IO.File]::ReadAllText((Join-Path $repo 'docs/asset-mods-notice.txt'))
+    [IO.File]::AppendAllText($notices, "`r`n`r`nVISE asset provider references`r`n`r`n$assetNotice")
     $archivo = [IO.File]::ReadAllText((Join-Path $payload 'licenses/Archivo-OFL.txt'))
     [IO.File]::AppendAllText($notices, "`r`n`r`nArchivo`r`n`r`n$archivo")
     $nis = [IO.File]::ReadAllText((Join-Path $payload 'licenses/NIS-LICENSE.txt'))

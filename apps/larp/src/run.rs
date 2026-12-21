@@ -319,6 +319,12 @@ pub fn run(
     crate::hooks::streamed_final(&hash, image.base());
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::exitgame::install(image.base()) };
+    // SAFETY: only matching retail images are accepted, before title startup.
+    unsafe { crate::mods::assets::install(&hash, image.base()) };
+    // SAFETY: verified mapped title image, before entering the title.
+    unsafe { crate::mods::loose::install(&hash, image.base()) };
+    // SAFETY: the title is mapped and no title thread has started yet.
+    unsafe { crate::mods::text::install(&hash, image.base()) };
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());

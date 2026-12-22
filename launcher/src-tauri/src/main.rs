@@ -936,7 +936,31 @@ fn list_mods(config: Config) -> mods::ModList {
     mods::list(&config)
 }
 
-// These commands accept JSON text only. No filename supplied by a mod is opened.
+// These commands accept text only. No filename supplied by a mod is opened.
+#[tauri::command]
+fn inspect_mod_index(
+    index: String,
+    signature: String,
+    expected_version: String,
+) -> Reply<larp_launcher::mod_plan::index::VerifiedIndex> {
+    reply(larp_launcher::mod_plan::index::inspect(
+        &index, &signature, &expected_version,
+    ))
+}
+
+#[tauri::command]
+fn plan_mod_downloads(
+    index: String,
+    signature: String,
+    expected_version: String,
+    selections: Vec<String>,
+) -> Reply<larp_launcher::mod_plan::index::DownloadPlan> {
+    reply(
+        larp_launcher::mod_plan::index::inspect(&index, &signature, &expected_version)
+            .and_then(|catalog| catalog.plan(&selections)),
+    )
+}
+
 #[tauri::command]
 fn inspect_mod_manifest(manifest: String) -> Reply<larp_launcher::mod_plan::Manifest> {
     reply(larp_launcher::mod_plan::inspect(&manifest))
@@ -1143,6 +1167,8 @@ fn main() {
             open_logs,
             open_cache,
             list_mods,
+            inspect_mod_index,
+            plan_mod_downloads,
             inspect_mod_manifest,
             plan_mod_install,
             mod_dependencies::review_mod_package,

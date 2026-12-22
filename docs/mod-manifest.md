@@ -2,6 +2,22 @@
 
 **Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. It also supports installing approved [Six Vehicles](modding.md#install-six-vehicles-from-the-launcher) and [Six Interiors](modding.md#install-six-interiors-from-the-launcher) packages. The command-line preview remains read-only.
 
+## Preview individual Six Mods downloads
+
+Use the signed `six-mods-index.json` and `six-mods-index.json.sig` from the same Six Mods release. Supply the **Six Mods version** from the release tag without its leading `v`. For example, for version 0.1.0 run these commands from the repository root with the [launcher build prerequisites](../README.md#build-from-source).
+
+```powershell
+$index = 'downloads/six-mods-index.json'
+cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- --index $index "$index.sig" 0.1.0
+cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- --index $index "$index.sig" 0.1.0 gps vehicles
+```
+
+The first command lists the verified catalog. The second returns Core, GPS and Vehicles in installation order. Each entry in `downloads` includes the release filename, dependencies, compressed bytes and SHA-256. The `downloadBytes` total counts Core once and covers only the selected ZIPs and their prerequisites. It excludes the compatibility bundle, external inputs such as Real Car Logos, and disk space for generated data.
+
+Schema 1 supports `core`, `activities`, `coop`, `districts`, `gps`, `interiors`, `properties`, `robberies`, `story` and `vehicles`. Every plugin requires Core. Use each ID at most once. Feature selectors belong to the separate installation manifest below.
+
+The launcher commands `inspect_mod_index` and `plan_mod_downloads` each verify the original UTF-8 bytes with the pinned publisher key in the SSH namespace `six-mods-index-v1`. They check the expected release version, game build, source commit format and full package list. Edited JSON, unsigned previews and signatures for `vodka-mod.json` fail verification. A preview reads only the index and signature. It cannot download, verify ZIP contents, install files or authorize helper tools. The launcher's installation screen still uses the combined ZIP and its own signed manifest.
+
 ## Try Six Vehicles
 
 Run from the repository root with the [launcher build prerequisites](../README.md#build-from-source). The [Six Vehicles example](examples/six-vehicles/vodka-mod.json) describes the shared core and one plugin from a Six Mods Windows x64 package. The other plugins in the archive remain unselected. The example pins one specific build. A freshly rebuilt ZIP or tool can have a different checksum.

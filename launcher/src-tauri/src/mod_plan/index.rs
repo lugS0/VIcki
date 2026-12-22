@@ -1,0 +1,209 @@
+//! Read-only Six Mods release catalog. A valid index authenticates ZIP metadata
+//! only. It never authorizes extraction, activation or running a package tool.
+use super::{MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, publisher, validate};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+const NAMESPACE: &str = "six-mods-index-v1";
+const PACKAGES: [&str; 10] = [
+    "core",
+    "activities",
+    "coop",
+    "districts",
+    "gps",
+    "interiors",
+    "properties",
+    "robberies",
+    "story",
+    "vehicles",
+];
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Index {
+    schema: u32,
+    id: String,
+    version: String,
+    game_build: String,
+    source: String,
+    packages: Vec<Package>,
+    launcher: Launcher,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Launcher {
+    package: Asset,
+    manifest: Asset,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Asset {
+    file: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Package {
+    id: String,
+    requires: Vec<String>,
+    file: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct VerifiedIndex(Index);
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadPlan {
+    version: String,
+    game_build: String,
+    source: String,
+    downloads: Vec<Package>,
+    download_bytes: u64,
+}
+
+fn asset(file: &str, expected: &str, bytes: u64, limit: usize, sha256: &str) -> Result<()> {
+    ensure!(file == expected, "Expected release asset {expected}");
+    ensure!(
+        (1..=limit as u64).contains(&bytes),
+        "Invalid size for {expected}"
+    );
+    validate::digest(sha256)
+}
+
+/// Supply the version from the selected release, without its leading v.
+pub fn inspect(raw: &str, signature: &str, expected_version: &str) -> Result<VerifiedIndex> {
+    authenticate(raw, signature, expected_version, publisher::SIX)
+}
+
+fn authenticate(
+    raw: &str,
+    signature: &str,
+    expected_version: &str,
+    key: &str,
+) -> Result<VerifiedIndex> {
+    ensure!(raw.len() <= MAX_MANIFEST_BYTES, "Index exceeds 256 KiB");
+    publisher::verify(key, NAMESPACE, raw.as_bytes(), signature.as_bytes())?;
+    let mut index: Index = serde_json::from_str(raw).context("Invalid Six Mods index")?;
+    // Typed deserialization rejects duplicate fields, but also accepts positional arrays.
+    let root: serde_json::Value = serde_json::from_str(raw)?;
+    ensure!(
+        root.is_object()
+            && root["launcher"]["manifest"].is_object()
+            && root["launcher"]["package"].is_object()
+            && root["packages"]
+                .as_array()
+                .is_some_and(|items| items.iter().all(|p| p.is_object())),
+        "Index records must be named JSON objects"
+    );
+    ensure!(
+        index.schema == 1 && index.id == "six-mods",
+        "Unsupported release index"
+    );
+    ensure!(
+        index.game_build == env!("SIX_GAME_VERSION"),
+        "Unsupported game build"
+    );
+    let number = r"(?:0|[1-9][0-9]*)";
+    let version = regex::Regex::new(&format!(
+        r"\A{number}\.{number}\.{number}(?:-(?:beta|rc)\.{number})?\z"
+    ))?;
+    ensure!(
+        index.version == expected_version && version.is_match(&index.version),
+        "Unexpected Six Mods version"
+    );
+    ensure!(
+        index.source.len() == 40
+            && index
+                .source
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "Expected a release commit, previews are unsupported"
+    );
+    for (entry, file, limit) in [
+        (
+            &index.launcher.package,
+            "six-mods-win64.zip",
+            MAX_PACKAGE_BYTES,
+        ),
+        (
+            &index.launcher.manifest,
+            "vodka-mod.json",
+            MAX_MANIFEST_BYTES,
+        ),
+    ] {
+        asset(&entry.file, file, entry.bytes, limit, &entry.sha256)?;
+    }
+
+    // Schema 1 has exactly one shared prerequisite. Canonical order makes
+    // missing, duplicate and unsupported packages fail the same inventory check.
+    ensure!(
+        index.packages.len() == PACKAGES.len(),
+        "Unexpected package count"
+    );
+    index
+        .packages
+        .sort_by_key(|p| PACKAGES.iter().position(|id| *id == p.id));
+    for (package, id) in index.packages.iter().zip(PACKAGES) {
+        ensure!(package.id == id, "Expected package {id}");
+        let requires: &[&str] = if id == "core" { &[] } else { &["core"] };
+        ensure!(
+            package.requires == requires,
+            "Invalid prerequisites for {id}"
+        );
+        asset(
+            &package.file,
+            &format!("six-{id}-win64.zip"),
+            package.bytes,
+            MAX_PACKAGE_BYTES,
+            &package.sha256,
+        )?;
+    }
+    Ok(VerifiedIndex(index))
+}
+
+impl VerifiedIndex {
+    pub fn plan(self, selections: &[String]) -> Result<DownloadPlan> {
+        let mut index = self.0;
+        ensure!(
+            (1..=PACKAGES.len()).contains(&selections.len()),
+            "Select one or more packages"
+        );
+        let mut selected = BTreeSet::new();
+        for id in selections {
+            ensure!(PACKAGES.contains(&id.as_str()), "Unknown package");
+            ensure!(selected.insert(id.clone()), "Duplicate package selection");
+        }
+        // The verified inventory is ordered with prerequisites first.
+        for package in index.packages.iter().rev() {
+            if selected.contains(package.id.as_str()) {
+                selected.extend(package.requires.iter().cloned());
+            }
+        }
+        let mut download_bytes = 0u64;
+        index.packages.retain(|p| selected.contains(p.id.as_str()));
+        for package in &index.packages {
+            download_bytes = download_bytes
+                .checked_add(package.bytes)
+                .context("Download size overflow")?;
+        }
+        Ok(DownloadPlan {
+            version: index.version,
+            game_build: index.game_build,
+            source: index.source,
+            downloads: index.packages,
+            download_bytes,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

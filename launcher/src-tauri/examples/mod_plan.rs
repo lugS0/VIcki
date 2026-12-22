@@ -1,6 +1,8 @@
 //! Read-only developer preview. No selectors prints the validated catalog.
 use anyhow::{Context, Result, ensure};
-use larp_launcher::mod_plan::{MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, inspect, plan};
+use larp_launcher::mod_plan::{
+    MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, index, inspect, plan, publisher::MAX_SIGNATURE_BYTES,
+};
 use std::{env, fs::File, io::Read};
 
 fn read(path: &str, limit: usize) -> Result<Vec<u8>> {
@@ -16,7 +18,27 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).peekable();
     let path = args
         .next()
-        .context("Usage: mod_plan MANIFEST [--package ZIP] [SELECTION ...]")?;
+        .context("Usage: mod_plan MANIFEST [--package ZIP] [SELECTION ...] or mod_plan --index INDEX SIGNATURE VERSION [ID ...]")?;
+    if path == "--index" {
+        let path = args.next().context("Missing index path")?;
+        let signature = args.next().context("Missing signature path")?;
+        let version = args.next().context("Missing expected Six Mods version")?;
+        let catalog = index::inspect(
+            &String::from_utf8(read(&path, MAX_MANIFEST_BYTES)?)?,
+            &String::from_utf8(read(&signature, MAX_SIGNATURE_BYTES)?)?,
+            &version,
+        )?;
+        let selections: Vec<_> = args.collect();
+        if selections.is_empty() {
+            println!("{}", serde_json::to_string_pretty(&catalog)?);
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&catalog.plan(&selections)?)?
+            );
+        }
+        return Ok(());
+    }
     let text = String::from_utf8(read(&path, MAX_MANIFEST_BYTES)?)?;
     let manifest = inspect(&text)?;
     if args.peek().is_some_and(|a| a == "--package") {

@@ -2,6 +2,8 @@
 //! No filesystem, network, process or launcher state is available to the planner.
 
 mod assets;
+pub mod index;
+pub mod publisher;
 mod recipe;
 mod validate;
 mod verify;

@@ -1,7 +1,6 @@
 use crate::mod_dependencies::read_selected;
-use larp_launcher::mod_plan::{self, Manifest};
+use larp_launcher::mod_plan::{self, Manifest, publisher, publisher::SIX as PUBLISHER};
 use serde::{Deserialize, Serialize};
-use ssh_key::{PublicKey, SshSig};
 use std::path::Path;
 
 pub(super) const REFERENCE: &str =
@@ -9,8 +8,6 @@ pub(super) const REFERENCE: &str =
 pub(super) const SIX_MODS: &str = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
 pub(super) const SIX_MODS_WINDOWS_LOGOS: &str =
     include_str!("../../../../docs/examples/six-mods/vodka-mod-windows-logos.json");
-const PUBLISHER: &str =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIc3t24dnu7kJFLfics3WJ7yzlMvMOn0xxIjqcqAyLJQ";
 const NAMESPACE: &str = "six-vodka-mod-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,11 +28,8 @@ fn classify(path: &Path, raw: &str, manifest: &Manifest, publisher: &str) -> any
     let signature = Path::new(&signature);
     let signed = crate::mods::metadata(signature)?.is_some();
     if signed {
-        let bytes = read_selected(signature, "sig", 8192)?;
-        let key =
-            PublicKey::from_openssh(publisher).map_err(|_| anyhow::anyhow!("Invalid publisher"))?;
-        let sig = SshSig::from_pem(bytes).map_err(|_| anyhow::anyhow!("Invalid signature"))?;
-        if key.verify(NAMESPACE, raw.as_bytes(), &sig).is_err() {
+        let bytes = read_selected(signature, "sig", publisher::MAX_SIGNATURE_BYTES)?;
+        if publisher::verify(publisher, NAMESPACE, raw.as_bytes(), &bytes).is_err() {
             return Ok(Trust::Unverified);
         }
     }

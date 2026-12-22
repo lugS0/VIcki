@@ -44,7 +44,7 @@ fn label(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn digest(hash: &str) -> Result<()> {
+pub(super) fn digest(hash: &str) -> Result<()> {
     ensure!(
         hash.len() == 64
             && hash

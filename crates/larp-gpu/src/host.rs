@@ -25,6 +25,7 @@ use crate::heapfeed::heap_scatter_enabled as heap_scatter_on;
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod framespan;
 mod hitch_detail;
 mod sweepfree;
 mod vblanks;
@@ -16662,6 +16663,7 @@ impl Host {
         // (None where every list of the submission was left out: then only
         // the signal is sent.)
         if !lists.is_empty() {
+            framespan::started(self, queue);
             crate::cardzones::sending(self, queue);
             // SAFETY: closed lists and our queue.
             unsafe { crate::residency::execute(&self.queues[queue], lists) };
@@ -16700,6 +16702,7 @@ impl Host {
         for action in actions {
             match action {
                 GroupAction::ExecuteAndSignal(a, b) => {
+                    framespan::started(self, queue);
                     crate::cardzones::sending(self, queue);
                     // SAFETY: closed lists and our queue.
                     unsafe { crate::residency::execute(&self.queues[queue], &lists[a..b]) };
@@ -22605,6 +22608,7 @@ impl Meter {
             );
         }
         late_line(frames);
+        framespan::line();
         #[cfg(feature = "diagnostics")]
         crate::queues::line(frames);
         #[cfg(feature = "diagnostics")]
@@ -23031,6 +23035,7 @@ impl Host {
         let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
+            framespan::ended(self);
             crate::frame::hold_to_vblanks(None);
             p.meter.frame(p.hwnd);
             return Some(false);

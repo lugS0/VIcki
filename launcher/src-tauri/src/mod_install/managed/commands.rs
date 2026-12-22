@@ -1,0 +1,119 @@
+use super::*;
+use crate::{Config, Launcher, Reply, begin_operation, instance, mod_install::saved, reply};
+use tauri::{State, async_runtime};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManagedPlan {
+    #[serde(flatten)]
+    plan: Plan,
+    reused_assets: Vec<String>,
+}
+
+fn runtime(config: &Config) -> Result<&Path> {
+    let root = mods::runner(config)?;
+    crate::platform::validate_runtime(&config.paths.larp_exe)?;
+    Ok(root)
+}
+
+#[tauri::command]
+pub(crate) async fn managed_mod_status(state: State<'_, Launcher>) -> Reply<Option<Status>> {
+    let launcher = state.inner().clone();
+    let cancel = reply(launcher.mod_inputs.scan())?;
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            // A ZIP and its dependencies can still be reviewed before setup.
+            let Ok(config) = saved(&launcher) else {
+                return Ok(None);
+            };
+            let Ok(root) = runtime(&config) else {
+                return Ok(None);
+            };
+            let snapshot = Snapshot::load(root, &cancel)?;
+            snapshot.status(root, mods::extra_dir(&config)?.as_deref())
+        })())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn plan_managed_mod_install(
+    state: State<'_, Launcher>,
+    manifest_path: PathBuf,
+    package_path: PathBuf,
+    manifest: String,
+    selections: Vec<String>,
+) -> Reply<ManagedPlan> {
+    let launcher = state.inner().clone();
+    let cancel = reply(launcher.mod_inputs.scan())?;
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let mut package =
+                Package::open(&manifest_path, &package_path, &manifest, &selections, None)?;
+            let config = saved(&launcher)?;
+            let snapshot = Snapshot::load(runtime(&config)?, &cancel)?;
+            let reused_assets = snapshot.reuse(&package.plan)?;
+            package.plan.show_reuse(&reused_assets);
+            Ok(ManagedPlan {
+                plan: package.plan,
+                reused_assets,
+            })
+        })())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(super) fn uninstall(
+    launcher: &Launcher,
+    preview: Status,
+    remove_data: bool,
+    cancel: &CancellationToken,
+) -> Result<Removed> {
+    let (_operation, settings) = begin_operation(launcher, "Another operation is in progress.")
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        !launcher.runner.busy(),
+        "Stop the game before uninstalling mods."
+    );
+    let config = saved(launcher)?;
+    drop(settings);
+    let root = runtime(&config)?;
+    ensure!(
+        root == preview.runtime,
+        "The runtime changed. Review Six Mods again."
+    );
+    let _installation = instance::lock_install(root)?;
+    let snapshot = Snapshot::load(root, cancel)?;
+    let _settings = crate::settings_write(&launcher.settings_io).map_err(anyhow::Error::msg)?;
+    let current = saved(launcher)?;
+    ensure!(
+        runtime(&current)? == root
+            && snapshot
+                .status(root, mods::extra_dir(&current)?.as_deref())?
+                .as_ref()
+                == Some(&preview),
+        "The installation changed. Review Six Mods again."
+    );
+    let work = tempfile::Builder::new()
+        .prefix(".six-uninstall-")
+        .tempdir_in(root)?;
+    snapshot.remove(&preview, remove_data, work.path(), cancel)
+}
+
+#[tauri::command]
+pub(crate) async fn uninstall_mod_package(
+    state: State<'_, Launcher>,
+    preview: Status,
+    remove_data: bool,
+    batch: u64,
+) -> Reply<Removed> {
+    let launcher = state.inner().clone();
+    let lease = reply(launcher.mod_inputs.start_install(batch))?;
+    async_runtime::spawn_blocking(move || {
+        reply(uninstall(&launcher, preview, remove_data, &lease.cancel))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

@@ -24,7 +24,7 @@ enum Source {
 pub(super) struct Catalog {
     source: Source,
     path: PathBuf,
-    sha256: String,
+    pub(super) sha256: String,
     placements: Option<usize>,
 }
 

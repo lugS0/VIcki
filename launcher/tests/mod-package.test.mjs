@@ -117,6 +117,7 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
   const paths = ['package.zip', 'different/folder/vodka-mod.json', 'downloads/names.md']
   globalThis.picker = () => paths.shift()
   globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return null
     calls.push({ name, args })
     switch (name) {
       case 'review_mod_package':
@@ -146,7 +147,7 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
     await tick()
   }
 
-  openModPackage()
+  await openModPackage()
   await click('zip')
   assert.equal(calls.length, 0)
   await click('manifest')
@@ -286,7 +287,7 @@ function mountInstaller(render, refreshMods) {
   }
   const grant = packageConsent => change({ packageConsent })
   const select = (packageChoice, value) => change({ packageChoice }, value)
-  return { click, select, grant, installButton }
+  return { click, select, grant, installButton, change }
 }
 
 test('IPC binds two independent approvals to one preview, retries from scratch and refreshes only on success', async () => {
@@ -303,6 +304,8 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
   globalThis.backend = (name, args) => {
     calls.push(name)
     switch (name) {
+      case 'managed_mod_status': return null
+      case 'cancel_mod_review': return Promise.resolve()
       case 'review_mod_package': return { manifest, catalog, trust: 'pinned' }
       case 'plan_mod_install': {
         withTool = args.selections.includes(vehicles)
@@ -326,13 +329,14 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
       default: assert.fail('Unexpected IPC ' + name)
     }
   }
-  openModPackage()
+  await openModPackage()
   await click('manifest')
   await click('zip')
   await select(all)
   assert.equal(calls.at(-1), 'mod_dependency_status')
   await click('preview')
   await select(vehicles, false)
+  assert.ok(calls.includes('cancel_mod_review'))
   stale(preview)
   await tick()
   assert.doesNotMatch(html, /mod-consent/)
@@ -473,6 +477,8 @@ test('catalog choices replan, stale pickers cannot restore a deselected path and
   let mismatched = true
   globalThis.picker = () => files.shift()
   globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return null
+    if (name === 'cancel_mod_review') return Promise.resolve()
     calls.push({ name, args })
     switch (name) {
       case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'signed' }
@@ -492,7 +498,7 @@ test('catalog choices replan, stale pickers cannot restore a deselected path and
       default: assert.fail(name)
     }
   }
-  openModPackage()
+  await openModPackage()
   await click('manifest')
   await click('zip')
   await select('interiors')
@@ -551,6 +557,7 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
   const result = Promise.withResolvers()
   globalThis.picker = () => files.shift()
   globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return null
     assert.ok(!('catalogPath' in args))
     switch (name) {
       case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'pinned' }
@@ -563,7 +570,7 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
       default: assert.fail(name)
     }
   }
-  openModPackage()
+  await openModPackage()
   await click('manifest')
   await click('zip')
   await select(all)
@@ -597,5 +604,286 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
   result.resolve({ installed: 5, reused: 2 })
   await tick()
   assert.match(html, /New 5 · Reused 2/)
+  await click('back')
+})
+
+const managed = {
+  version: '0.0.9', runtime: 'C:/<runtime>', receiptSha256: '3'.repeat(64),
+  owned: 13, generated: 1, sharedCore: true,
+  selections: ['core', 'interiors', 'interiors/catalog', 'vehicles', vehicles, all],
+  missing: ['mods/six_interiors.asi'], disabled: ['mods/six_vehicles.asi.off'], modified: [],
+}
+const reusedAssets = ['interiors/catalog', vehicles]
+const managedManifest = structuredClone(combined)
+for (const c of managedManifest.components) {
+  for (const f of c.features) Object.assign(f, { inputs: [], prepare: [] })
+}
+const managedPlan = { manifest: managedManifest, downloads: [], estimatedOutputBytes: 0, reusedAssets }
+const managedPreview = {
+  ...preview, tool: null, catalog: null, gameDir: null, inputs: [], reusedAssets,
+  stateSha256: 'a'.repeat(64),
+  previousVersion: managed.version, repaired: managed.missing, replaced: ['mods/six_core.dll'], disabled: managed.disabled,
+}
+
+test('every language shows the removal safeguards and reviewed update destinations', async () => {
+  const pkg = new ModPackage()
+  pkg.managed = managed
+  globalThis.document = { documentElement: {} }
+  try {
+    for (const [lang] of LAUNCHER_LANGUAGES) {
+      await setLanguage(lang, null)
+      const initial = renderPackage(pkg, false)
+      assert.ok(initial.includes(t('Update or repair')), lang)
+      assert.ok(initial.includes(t('Repair restores missing files. Modified files stay unchanged.')), lang)
+      pkg.removal = { removeData: false }
+      const removal = renderPackage(pkg, true)
+      assert.ok(removal.includes(t('Remove generated files')), lang)
+      assert.ok(removal.includes(t('Six Core stays installed because another mod uses it.')), lang)
+      assert.match(removal, /id="mod-pkg-confirm-removal"[^>]*disabled/)
+      assert.doesNotMatch(removal, /checked/)
+      pkg.removal = undefined
+      pkg.plan = managedPlan
+      pkg.confirmation = { preview: managedPreview, native: false }
+      const update = renderPackage(pkg, false)
+      assert.ok(update.includes(t('Files to restore')), lang)
+      assert.ok(update.includes(t('Files to replace')), lang)
+      assert.ok(update.includes(t('Reuse verified files')), lang)
+      pkg.confirmation = pkg.plan = undefined
+    }
+  } finally {
+    await setLanguage('en', null)
+  }
+})
+
+test('managed update and repair restore installed choices, skip verified assets and require a new native approval', async () => {
+  let html, installed, planned, refreshes = 0
+  const { click, select, grant } = mountInstaller(view => { html = view }, async () => { refreshes++ })
+  const files = ['vodka-mod.json', 'six.zip', reused.path]
+  globalThis.picker = () => files.shift()
+  globalThis.backend = (name, args) => {
+    switch (name) {
+      case 'managed_mod_status': return managed
+      case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'signed' }
+      case 'plan_managed_mod_install':
+        planned = args
+        return args.selections.includes(existing) ? { ...managedPlan, reusedAssets: [vehicles] } : managedPlan
+      case 'preview_mod_install':
+        return args.catalogPath ? { ...managedPreview, reusedAssets: [vehicles], catalog: reused } : managedPreview
+      case 'install_mod_package':
+        installed = args
+        return { installed: 2, reused: 11 }
+      default: assert.fail('Unexpected IPC ' + name)
+    }
+  }
+  await openModPackage()
+  assert.match(html, /Six Mods · Installed v0.0.9/)
+  assert.match(html, /Six Core · Six Vehicles · Real Car Logos · Six Interiors/)
+  assert.match(html, /C:\/&lt;runtime&gt;/)
+  assert.match(html, /Missing · 1/)
+  assert.match(html, /Installed but turned off · 1/)
+  await click('manifest')
+  await click('zip')
+  assert.deepEqual(planned, {
+    manifestPath: 'vodka-mod.json', packagePath: 'six.zip', manifest: combinedManifest, selections: managed.selections,
+  })
+  assert.match(html, /data-package-choice="vehicles\/real-car-logos\/names"[^>]*checked disabled/)
+  assert.match(html, /Reuse verified files/)
+  assert.doesNotMatch(html, /mod-pkg-fetch|Tool requires approval|six-catalog|six-logos/)
+  await select('vehicles', false)
+  assert.deepEqual(planned.selections, managed.selections)
+  await click('catalog')
+  assert.deepEqual(planned.selections, [...managed.selections, existing])
+  assert.ok(!('catalogPath' in planned))
+  await click('preview')
+  assert.match(html, /Interior placements · 312/)
+  await click('back')
+  await click('generate')
+  await click('preview')
+  assert.match(html, /Files to restore · 1/)
+  assert.match(html, /Files to replace · 1/)
+  assert.match(html, /six_vehicles\.asi\.off/)
+  assert.doesNotMatch(html, /mod-consent-tool|mod-consent-generator|Interior placements/)
+  await click('install')
+  assert.equal(installed, undefined)
+  await grant('native')
+  await click('install')
+  assert.deepEqual(installed.preview, managedPreview)
+  assert.equal(installed.approvedTool, null)
+  assert.equal(installed.approvedGenerator, undefined)
+  assert.equal(refreshes, 1)
+  await click('back')
+})
+
+test('managed review never grants permission for a changed reuse plan, a missing generator or an unexpected tool', async () => {
+  let html
+  const { click } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const files = ['six.zip', 'vodka-mod.json']
+  globalThis.picker = () => files.shift()
+  let next, nextPlan
+  globalThis.backend = (name) => {
+    switch (name) {
+      case 'managed_mod_status': return managed
+      case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'signed' }
+      case 'plan_managed_mod_install': return nextPlan
+      case 'preview_mod_install': return next
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('zip')
+  for (const [action, plan, response] of [
+    ['manifest', managedPlan, { ...managedPreview, reusedAssets: [vehicles], catalog: generated }],
+    ['retry', managedPlan, { ...managedPreview, tool: preview.tool, gameDir: preview.gameDir }],
+    ['retry', { ...managedPlan, reusedAssets: [vehicles] }, { ...managedPreview, reusedAssets: [vehicles] }],
+  ]) {
+    nextPlan = plan
+    next = response
+    await click(action)
+    await click('preview')
+    assert.match(html, /Review your selection again/)
+    assert.doesNotMatch(html, /mod-consent|mod-pkg-install/)
+  }
+  await click('back')
+})
+
+test('uninstall requires a fresh review, keeps generated data by default and removes it only on opt in', async () => {
+  let html, refreshes = 0
+  const { click, change } = mountInstaller(view => { html = view }, async () => { refreshes++ })
+  const full = { ...managed, modified: ['mods/<custom>.dll'] }
+  const retained = { ...managed, selections: [], sharedCore: false, owned: 1, receiptSha256: '4'.repeat(64) }
+  let status = full
+  const removals = []
+  globalThis.picker = () => assert.fail('No ZIP required')
+  globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return status
+    assert.equal(name, 'uninstall_mod_package')
+    const { batch, ...removal } = args
+    assert.ok(Number.isSafeInteger(batch) && batch > 0)
+    removals.push(removal)
+    status = args.removeData ? null : retained
+    return { removed: 2, kept: 11 }
+  }
+  await openModPackage()
+  assert.match(html, /Modified files · 1/)
+  assert.match(html, /mods\/&lt;custom&gt;\.dll/)
+  await click('confirm-removal')
+  assert.equal(removals.length, 0)
+  await click('uninstall')
+  assert.match(html, /Uninstall Six Mods\?/)
+  assert.match(html, /Six Core stays installed/)
+  assert.doesNotMatch(html, /mod-pkg-zip|checked/)
+  await change({ removeGenerated: '' })
+  assert.match(html, /id="mod-remove-generated" checked/)
+  await click('back')
+  await click('uninstall')
+  assert.doesNotMatch(html, /checked/)
+  await click('confirm-removal')
+  assert.deepEqual(removals, [{ preview: full, removeData: false }])
+  assert.match(html, /Removed 2 · Kept 11/)
+  assert.match(html, /Six Mods · Generated files/)
+  await click('uninstall')
+  assert.match(html, /mod-pkg-confirm-removal"[^>]+disabled/)
+  await click('confirm-removal')
+  assert.equal(removals.length, 1)
+  await change({ removeGenerated: '' })
+  await click('confirm-removal')
+  assert.deepEqual(removals[1], { preview: retained, removeData: true })
+  assert.doesNotMatch(html, /mod-pkg-uninstall/)
+  assert.equal(refreshes, 2)
+  assert.equal(state.modsBusy, false)
+  await click('back')
+})
+
+test('leaving during a status check and stale receipt errors cannot reapply a removal approval', async () => {
+  let html, attempts = 0, canceled = 0
+  const { click, change } = mountInstaller(view => { html = view }, async () => {})
+  const stale = Promise.withResolvers()
+  let status = stale.promise
+  globalThis.backend = (name) => {
+    if (name === 'managed_mod_status') return status
+    if (name === 'cancel_mod_review') {
+      ++canceled
+      return Promise.resolve()
+    }
+    assert.equal(name, 'uninstall_mod_package')
+    attempts++
+    status = { ...managed, version: '1.0.0' }
+    throw new Error('Receipt changed')
+  }
+  const opening = openModPackage()
+  await click('back')
+  assert.equal(canceled, 1)
+  status = managed
+  await openModPackage()
+  stale.resolve(null)
+  await opening
+  await click('uninstall')
+  await change({ removeGenerated: '' })
+  await click('confirm-removal')
+  assert.match(html, /Receipt changed/)
+  assert.match(html, /Installed v1\.0\.0/)
+  await click('confirm-removal')
+  assert.equal(attempts, 1)
+  await click('uninstall')
+  assert.doesNotMatch(html, /checked/)
+  await click('back')
+  await click('back')
+})
+
+test('Back cancels verification of retained vehicle assets and ignores late results', async () => {
+  let html, canceled = 0
+  const { click, select } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const files = ['six.zip', 'vodka-mod.json']
+  const late = Promise.withResolvers()
+  globalThis.picker = () => files.shift()
+  globalThis.backend = (name, args) => {
+    switch (name) {
+      case 'managed_mod_status': return { ...managed, selections: [] }
+      case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'pinned' }
+      case 'plan_managed_mod_install':
+        assert.deepEqual(args.selections, ['vehicles', vehicles, all])
+        return late.promise
+      case 'cancel_mod_review':
+        ++canceled
+        return Promise.resolve()
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('zip')
+  await click('manifest')
+  assert.doesNotMatch(html, /checked/)
+  await select(all)
+  assert.match(html, /Checking…/)
+  await click('back')
+  assert.equal(canceled, 1)
+  late.resolve(managedPlan)
+  await tick()
+  assert.equal(html, undefined)
+})
+
+test('unverified packages never inherit installed selections or reuse privileges', async () => {
+  let html
+  const { click, select } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const files = ['six.zip', 'vodka-mod.json']
+  globalThis.picker = () => files.shift()
+  globalThis.backend = (name, args) => {
+    switch (name) {
+      case 'managed_mod_status': return managed
+      case 'review_mod_package': return { manifest, catalog, trust: 'unverified' }
+      case 'plan_mod_install':
+        assert.deepEqual(args.selections, ['vehicles', vehicles])
+        return plan
+      case 'mod_dependency_status': return { cached: [], manual: [] }
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('zip')
+  await click('manifest')
+  assert.doesNotMatch(html, /checked|mod-pkg-uninstall/)
+  await select(vehicles)
+  assert.match(html, /Download and verify/)
+  assert.doesNotMatch(html, /Reuse verified files|mod-pkg-preview/)
   await click('back')
 })

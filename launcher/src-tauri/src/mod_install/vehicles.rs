@@ -40,20 +40,12 @@ pub(super) fn check_game(game: &Path) -> Result<()> {
 // SHA-256 of the sorted SHA256SUMS inventory from the independent Six Mods
 // vehicle_files check. Include credits and every resource. No generated cache,
 // unexpected file or nested directory is allowed into the active installation.
-fn validate(output: &Path, names: bool, cancel: &CancellationToken) -> Result<()> {
-    let (count, bytes, expected) = if names {
-        (
-            1152,
-            3_309_234_393_u64,
-            "2332c99140748bbaeae29e054af54f3425d22b4d927431775663eb88cb917ed1",
-        )
-    } else {
-        (
-            1151,
-            3_309_228_550_u64,
-            "272457f63f2c1669d5bdf1e6c8b50f98d81f59b74615e190bb20c5bce1fab06b",
-        )
-    };
+fn validate(
+    output: &Path,
+    names: bool,
+    cancel: &CancellationToken,
+) -> Result<BTreeMap<String, String>> {
+    let (count, bytes, _) = spec(names);
     let mut remaining = bytes;
     let mut inventory = BTreeMap::new();
     for folder in ["", "vehicle-assets/"] {
@@ -80,12 +72,36 @@ fn validate(output: &Path, names: bool, cancel: &CancellationToken) -> Result<()
             inventory.insert(format!("{folder}{name}"), stage::digest(file, cancel)?);
         }
     }
+    ensure!(remaining == 0, "Unexpected total size for vehicle data.");
+    verify_inventory(&inventory, names)?;
+    Ok(inventory)
+}
+
+fn spec(names: bool) -> (usize, u64, &'static str) {
+    if names {
+        (
+            1152,
+            3_309_234_393_u64,
+            "2332c99140748bbaeae29e054af54f3425d22b4d927431775663eb88cb917ed1",
+        )
+    } else {
+        (
+            1151,
+            3_309_228_550_u64,
+            "272457f63f2c1669d5bdf1e6c8b50f98d81f59b74615e190bb20c5bce1fab06b",
+        )
+    }
+}
+
+// The same pin bounds the paths and hashes a local receipt may manage.
+pub(super) fn verify_inventory(inventory: &BTreeMap<String, String>, names: bool) -> Result<()> {
+    let (count, _, expected) = spec(names);
     let mut hash = Sha256::new();
-    for (path, sha) in &inventory {
+    for (path, sha) in inventory {
         hash.update(format!("{sha}  {path}\n"));
     }
     ensure!(
-        inventory.len() == count && remaining == 0 && format!("{:x}", hash.finalize()) == expected,
+        inventory.len() == count && format!("{:x}", hash.finalize()) == expected,
         "The generated Six Vehicles data did not match the verified v1.7 inventory."
     );
     Ok(())
@@ -128,7 +144,7 @@ pub(super) fn generate(
     output: &Path,
     cancel: &CancellationToken,
     report: &impl Fn(&'static str),
-) -> Result<()> {
+) -> Result<BTreeMap<String, String>> {
     let work = output.parent().context("Missing staging folder.")?;
     let logos = work.join("logos.zip");
     let names = work.join("VEHICLES.md");

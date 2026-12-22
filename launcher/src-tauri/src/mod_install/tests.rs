@@ -1,8 +1,14 @@
 use super::*;
 use std::{fs, thread, time::Duration};
 
-fn preview() -> Preview {
+pub(super) fn preview() -> Preview {
     Preview {
+        previous_version: None,
+        reused_assets: vec![],
+        repaired: vec![],
+        replaced: vec![],
+        disabled: vec![],
+        state_sha256: "5".repeat(64),
         trust: Trust::Pinned,
         package_sha256: "1".repeat(64),
         runtime: "runtime".into(),
@@ -249,6 +255,25 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
             .to_string_lossy()
             .starts_with(".six-install-")
     }));
+    let automatic = Package::open(&manifest, &zip, text, &["interiors".into()], None)?;
+    let preview = automatic.preview(&config)?;
+    assert_eq!(preview.reused_assets, [managed::INTERIORS]);
+    assert!(preview.catalog.is_none() && preview.game_dir.is_none());
+    let summary = install(
+        &launcher,
+        automatic,
+        &cache,
+        Approval {
+            preview,
+            native: true,
+            tool: None,
+            generator: None,
+        },
+        &token,
+        &|s| assert_eq!(s, "installing"),
+    )?;
+    assert_eq!((summary.installed, summary.reused), (0, 12));
+    assert_eq!(fs::read(&catalog)?, data);
     let reuse = Package::open(
         &manifest,
         &zip,
@@ -257,6 +282,7 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
         Some(catalog),
     )?;
     let preview = reuse.preview(&config)?;
+    assert!(preview.replaced.is_empty());
     assert!(preview.tool.is_none() && preview.game_dir.is_none() && preview.inputs.is_empty());
     let result = install(
         &launcher,
@@ -272,6 +298,7 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
         &|s| assert_eq!(s, "installing"),
     )?;
     assert_eq!((result.installed, result.reused), (0, 12));
+    managed::tests::check_removal(&launcher, &runtime, "mods/six_interiors.asi")?;
     assert!(!cache.exists());
     Ok(())
 }
@@ -358,7 +385,34 @@ fn offline_six_vehicles_install() -> Result<()> {
     assert!(!runtime.join("tools").exists());
     assert_eq!(fs::read(&settings)?, b"player settings");
     assert_eq!(fs::read(&ini)?, bytes);
-    assert!(open(selector)?.preview(&config).is_err());
+    let preview = open(selector)?.preview(&config)?;
+    assert_eq!(preview.reused_assets, [managed::LOGOS]);
+    assert!(preview.tool.is_none() && preview.inputs.is_empty() && preview.game_dir.is_none());
+    fs::rename(&logos, cache.join("held.zip"))?;
+    let unchanged = execute(open(selector)?, &token, &|s| assert_eq!(s, "installing"))?;
+    assert_eq!((unchanged.installed, unchanged.reused), (0, 14));
+    fs::rename(cache.join("held.zip"), &logos)?;
+    let missing = data.join("vehicle-assets/labels.json");
+    let labels = fs::read(&missing)?;
+    fs::remove_file(&missing)?;
+    let repair = open(selector)?.preview(&config)?;
+    assert!(repair.replaced.is_empty());
+    assert_eq!(
+        repair.repaired,
+        ["mods/six_mods/vehicle-assets/labels.json"]
+    );
+    assert!(repair.tool.is_some() && !repair.inputs.is_empty() && repair.reused_assets.is_empty());
+    let fixed = execute(open(selector)?, &token, &log)?;
+    assert_eq!((fixed.installed, fixed.reused), (1, 13));
+    assert_eq!(fs::read(&missing)?, labels);
+    fs::create_dir_all(data.join("vehicle-assets/stream"))?;
+    let user_cache = data.join("vehicle-assets/stream/preserve.bin");
+    fs::write(&user_cache, b"session")?;
+    managed::tests::check_removal(&launcher, &runtime, "mods/six_vehicles.asi")?;
+    assert!(!missing.exists());
+    assert_eq!(fs::read(user_cache)?, b"session");
+    assert!(open(selector)?.preview(&config)?.tool.is_some());
+    assert_eq!(fs::read(&settings)?, b"player settings");
     assert!(!fs::read_dir(runtime)?.any(|e| {
         e.unwrap()
             .file_name()

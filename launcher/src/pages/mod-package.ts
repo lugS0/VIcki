@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import {
   ModPackage, progressContent, renderPackage,
   type InstallPreview, type InstallProgress, type InstallResult,
+  type ManagedStatus, type RemovalResult,
   type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary,
 } from '../mod-package'
 import { el, formatDuration } from '../render'
@@ -29,9 +30,27 @@ function redraw(focus?: string) {
   if (focus) el(focus)?.focus()
 }
 
+async function loadManaged(session: ModPackage) {
+  const id = ++revision
+  statusRequest = id
+  session.loading = true
+  session.managed = session.statusError = undefined
+  redraw('mod-pkg-title')
+  try {
+    const status = await invoke<ManagedStatus | null>('managed_mod_status')
+    if (id === revision && current === session) session.managed = status ?? undefined
+  } catch (error) {
+    if (id === revision && current === session) session.statusError = backendText(String(error))
+  } finally {
+    if (statusRequest === id) statusRequest = undefined
+    session.loading = false
+    if (id === revision && current === session) redraw()
+  }
+}
+
 export function openModPackage() {
   current = new ModPackage()
-  redraw('mod-pkg-title')
+  return loadManaged(current)
 }
 
 export function renderModPackage(busy: boolean) {
@@ -40,6 +59,7 @@ export function renderModPackage(busy: boolean) {
 
 async function review(session: ModPackage) {
   if (!session.manifestPath || !session.packagePath) { redraw(); return }
+  if (session.checking && session.plan) cancelStatus()
   const id = ++revision
   const valid = () => current === session && id === revision
   session.checking = true
@@ -57,17 +77,24 @@ async function review(session: ModPackage) {
       }
       session.previousManifest = next.manifest
       session.review = next
+      if (session.trusted && session.managed) {
+        for (const choice of session.managed.selections) session.select(choice, true)
+      }
       if (!session.trusted && session.catalogPath) session.setCatalog('')
     }
     if (!session.selections.size) { cancelStatus(); return }
     const args = { manifest: session.review.manifest, selections: [...session.selections] }
-    const plan = await invoke<ModPlan>('plan_mod_install', args)
+    const managed = session.trusted && session.managed
+    if (managed) statusRequest = id
+    const plan = managed
+      ? await invoke<ModPlan>('plan_managed_mod_install', packageArgs(session))
+      : await invoke<ModPlan>('plan_mod_install', args)
     if (!valid()) return
     let sources: ModSources = { cached: [], manual: [] }
     if (plan.downloads.length) {
       statusRequest = id
       sources = await invoke<ModSources>('mod_dependency_status', args)
-    } else cancelStatus()
+    } else if (statusRequest !== id) cancelStatus()
     if (!valid()) return
     session.plan = plan
     session.sources = sources
@@ -92,6 +119,7 @@ async function choose(session: ModPackage, key: string) {
   // for the old file must not become an approval page behind the dialog.
   if (session.checking && session.plan) {
     ++revision
+    cancelStatus()
     session.checking = false
     redraw()
   }
@@ -122,6 +150,8 @@ async function choose(session: ModPackage, key: string) {
   }
   cancelStatus()
   current = new ModPackage()
+  current.managed = session.managed
+  current.statusError = session.statusError
   current.manifestPath = key === 'manifest' ? path : session.manifestPath
   current.packagePath = key === 'zip' ? path : session.packagePath
   await review(current)
@@ -189,6 +219,7 @@ function installArgs(session: ModPackage) {
 async function previewInstall(session: ModPackage) {
   if (!session.ready) return
   const id = ++revision
+  statusRequest = id
   session.checking = true
   session.error = undefined
   redraw()
@@ -198,7 +229,17 @@ async function previewInstall(session: ModPackage) {
     if (preview.trust !== 'pinned' && preview.trust !== 'signed') {
       throw new Error(t('Only approved Six Mods packages can be installed.'))
     }
-    const expected = session.plan!.manifest.components.some(c => c.id === 'interiors')
+    const plan = session.plan!
+    const reused = plan.reusedAssets ?? []
+    const actual = preview.reusedAssets ?? []
+    const expectTool = plan.manifest.components.some(c => c.id === 'vehicles' &&
+      c.features.some(f => f.id === 'real-car-logos')) && !reused.includes('vehicles/real-car-logos')
+    if (reused.length !== actual.length || reused.some(key => !actual.includes(key)) ||
+      expectTool !== !!preview.tool || (preview.tool && !preview.gameDir) ||
+      (session.catalogPath && reused.includes('interiors/catalog'))) {
+      throw new Error(t('The required tools or files changed. Review your selection again.'))
+    }
+    const expected = plan.manifest.components.some(c => c.id === 'interiors') && !reused.includes('interiors/catalog')
       ? (session.catalogPath ? 'local' : 'generate') : undefined
     const { catalog } = preview
     if (catalog?.source !== expected || (catalog?.source === 'generate' && (!catalog.path || !preview.gameDir))
@@ -209,6 +250,7 @@ async function previewInstall(session: ModPackage) {
   } catch (error) {
     if (session === current && id === revision) invalidate(session, error)
   } finally {
+    if (statusRequest === id) statusRequest = undefined
     if (session === current && id === revision) {
       session.checking = false
       redraw(session.confirmation ? 'mod-pkg-title' : 'mod-pkg-retry')
@@ -256,8 +298,31 @@ async function install(session: ModPackage, refreshMods: () => Promise<void>) {
   if (consent.outcome) await refreshMods()
 }
 
+async function uninstall(session: ModPackage, refreshMods: () => Promise<void>) {
+  const { managed: preview, removal } = session
+  if (!preview || !removal || (!preview.selections.length && !removal.removeData)) return
+  session.batch = Date.now()
+  session.error = session.removed = undefined
+  state.modsBusy = true
+  redraw('mod-pkg-title')
+  try {
+    session.removed = await invoke<RemovalResult>('uninstall_mod_package', {
+      preview, removeData: removal.removeData, batch: session.batch,
+    })
+  } catch (error) {
+    session.error = backendText(String(error))
+  } finally {
+    // Never keep a removal approval across a stale receipt or a failed transaction.
+    session.removal = undefined
+    session.managed = undefined
+    session.loading = true
+    releaseBatch(session, 'mod-pkg-title')
+  }
+  await Promise.all([loadManaged(session), refreshMods()])
+}
+
 async function action(session: ModPackage, key: string, locked: () => boolean, refreshMods: () => Promise<void>) {
-  if (key === 'cancel' && session.batch && !session.canceling && session.confirmation?.stage !== 'installing') {
+  if (key === 'cancel' && !session.removal && session.batch && !session.canceling && session.confirmation?.stage !== 'installing') {
     const batch = session.batch
     session.canceling = true
     redraw()
@@ -269,6 +334,11 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
       redraw()
     }
   } else if (key === 'back' && !session.batch) {
+    if (session.removal) {
+      session.removal = undefined
+      redraw('mod-pkg-uninstall')
+      return
+    }
     if (session.confirmation && !session.confirmation.outcome) {
       session.confirmation = undefined
       redraw('mod-pkg-preview')
@@ -277,9 +347,18 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
     cancelStatus()
     current = undefined
     redraw('mods-install')
-  } else if (!locked()) {
-    if (session.confirmation) {
+  } else if (!locked() && !session.loading && !session.batch) {
+    if (session.removal) {
+      if (key === 'confirm-removal') await uninstall(session, refreshMods)
+    } else if (session.confirmation) {
       if (key === 'install') await install(session, refreshMods)
+    } else if (key === 'refresh' && !session.packagePath && !session.manifestPath) {
+      session.error = undefined
+      await loadManaged(session)
+    } else if (key === 'uninstall' && session.managed && !session.packagePath && !session.manifestPath) {
+      ++revision
+      session.removal = { removeData: false }
+      redraw('mod-pkg-title')
     } else if (key === 'preview') await previewInstall(session)
     else if (key === 'fetch') await prepare(session)
     else if (key === 'retry') await review(session)
@@ -296,6 +375,13 @@ export function wireModPackage(locked: () => boolean, refreshMods: () => Promise
   container.onchange = event => {
     const input = event.target as HTMLInputElement
     if (input.disabled || session !== current || locked()) return
+    if (session.removal) {
+      if (input.dataset.removeGenerated !== undefined && session.managed?.generated) {
+        session.removal.removeData = input.checked
+        redraw('mod-remove-generated')
+      }
+      return
+    }
     const { packageChoice, packageConsent } = input.dataset
     const consent = session.confirmation
     if (consent && !consent.outcome && (packageConsent === 'native' ||

@@ -103,7 +103,7 @@ const modsPage: Page = {
 async function runModAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
   switch (name) {
     case 'mods-install':
-      if (!modsLocked()) openModPackage()
+      if (!modsLocked()) await openModPackage()
       break
     case 'mods-refresh':
       await refreshMods()

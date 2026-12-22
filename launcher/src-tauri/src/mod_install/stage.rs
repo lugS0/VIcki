@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use larp_launcher::mod_plan::MAX_PACKAGE_BYTES;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
@@ -121,6 +122,11 @@ pub(super) fn member<R: Read + Seek>(
     Ok(())
 }
 
+pub(super) struct Staged {
+    pub root: PathBuf,
+    pub generated: BTreeMap<String, String>,
+}
+
 pub(super) fn prepare(
     package: &Package,
     preview: &Preview,
@@ -128,7 +134,8 @@ pub(super) fn prepare(
     work: &Path,
     cancel: &CancellationToken,
     report: &impl Fn(&'static str),
-) -> Result<PathBuf> {
+) -> Result<Staged> {
+    let mut generated = BTreeMap::new();
     let mut archive = ZipArchive::new(Cursor::new(&package.review.archive))?;
     let mut budget = MAX_PACKAGE_BYTES as u64;
     let staged = work.join("stage");
@@ -136,7 +143,7 @@ pub(super) fn prepare(
         let exe = work.join("tools/six-logos.exe");
         member(&mut archive, &tool.path, &exe, &mut budget, cancel)?;
         let output = work.join("prepared");
-        vehicles::generate(
+        let inventory = vehicles::generate(
             &package.plan.downloads,
             cache,
             &exe,
@@ -146,12 +153,15 @@ pub(super) fn prepare(
             cancel,
             report,
         )?;
+        for (path, sha) in inventory {
+            generated.insert(format!("mods/six_mods/{path}"), sha);
+        }
         let data = staged.join("mods/six_mods");
         fs::create_dir_all(data.parent().unwrap())?;
         mods::rename_new(&output, &data)?;
     }
     if let Some(catalog) = &preview.catalog {
-        let dest = staged.join("mods/six_mods/catalog/generated/interiors_catalog.json");
+        let dest = staged.join(super::managed::CATALOG);
         let bytes = if let Some((name, pin)) = package.plan.catalog_generator() {
             let root = work.join("interiors");
             fs::create_dir(&root)?;
@@ -174,13 +184,20 @@ pub(super) fn prepare(
         active(cancel)?;
         fs::create_dir_all(dest.parent().unwrap())?;
         let mut file = File::create_new(dest)?;
+        generated.insert(
+            super::managed::CATALOG.to_owned(),
+            format!("{:x}", Sha256::digest(&bytes)),
+        );
         file.write_all(&bytes)?;
         file.sync_all()?;
     }
     for (from, to) in package.plan.files() {
         member(&mut archive, from, &staged.join(to), &mut budget, cancel)?;
     }
-    Ok(staged)
+    Ok(Staged {
+        root: staged,
+        generated,
+    })
 }
 
 #[cfg(test)]

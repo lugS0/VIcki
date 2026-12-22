@@ -37,7 +37,7 @@
   .mod-row, .mod-folder { padding-inline: 6px; }
 }
 
-#mods-install + p { margin-top: 18px; }
+#mods-install ~ p { margin-top: 12px; }
 .mod-package { overflow-wrap: anywhere; }
 .mod-package .btn {
   max-width: 100%;
@@ -128,6 +128,17 @@
 }
 #mod-pkg-progress progress { width: 100%; accent-color: var(--accent); }
 .mod-package .mod-install h2 { margin-top: 0; }
+.mod-package .mod-managed h2 { margin-top: 0; }
+.mod-managed p { margin-block: 8px; font-size: 14px; }
+.mod-changes { margin-block: 8px; }
+.mod-changes summary { cursor: pointer; }
+.mod-maintenance {
+  justify-content: flex-start;
+  gap: 8px;
+  padding-block: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+#mod-pkg-confirm-removal { color: var(--warn); }
 .mod-targets {
   margin-block: 12px;
   padding: 8px 12px;

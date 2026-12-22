@@ -1,4 +1,5 @@
 mod interiors;
+pub(crate) mod managed;
 mod transaction;
 mod trust;
 pub(crate) use trust::{Trust, trust};
@@ -36,6 +37,12 @@ pub(crate) struct Preview {
     package_sha256: String,
     inputs: Vec<String>,
     paths: Vec<String>,
+    previous_version: Option<String>,
+    reused_assets: Vec<String>,
+    repaired: Vec<String>,
+    replaced: Vec<String>,
+    disabled: Vec<String>,
+    state_sha256: String,
     tool: Option<Tool>,
     catalog: Option<interiors::Catalog>,
 }
@@ -55,6 +62,7 @@ pub(crate) struct Summary {
 struct Package {
     review: Review,
     plan: Plan,
+    payload: std::collections::BTreeMap<String, String>,
     catalog_path: Option<PathBuf>,
 }
 
@@ -66,30 +74,52 @@ impl Package {
         selections: &[String],
         catalog_path: Option<PathBuf>,
     ) -> Result<Self> {
-        let plan = mod_plan::plan(manifest, selections)?;
         let review = mod_dependencies::review(manifest_path, package_path, Some(manifest))?;
         ensure!(
             review.trust != Trust::Unverified,
             "Only an approved Six Mods package can be installed. Review the publisher and signature."
         );
+        let plan = mod_plan::plan_for_reuse(manifest, selections)?;
+        let payload = managed::payload(&review.archive, &plan)?;
         Ok(Self {
+            payload,
             review,
             plan,
             catalog_path,
         })
     }
 
+    #[cfg(test)]
     fn preview(&self, config: &Config) -> Result<Preview> {
+        self.inspect(config, &CancellationToken::new())
+            .map(|(preview, _)| preview)
+    }
+
+    fn inspect(
+        &self,
+        config: &Config,
+        cancel: &CancellationToken,
+    ) -> Result<(Preview, managed::Snapshot)> {
         let runtime = mods::runner(config)?;
         crate::platform::validate_runtime(&config.paths.larp_exe)?;
-        let paths = self.plan.destinations();
+        let mut snapshot = managed::Snapshot::load(runtime, cancel)?;
+        let review = snapshot.review(self, runtime, cancel)?;
+        let mut paths = self.plan.destinations();
+        let reuse_logos = review.reused_assets.iter().any(|id| id == managed::LOGOS);
+        let reuse_catalog = review
+            .reused_assets
+            .iter()
+            .any(|id| id == managed::INTERIORS);
         let mut tools = self.plan.tools();
-        let tool = tools.next().map(|(path, sha256)| Tool {
-            path: path.to_owned(),
-            sha256: sha256.to_owned(),
-        });
+        let tool = tools
+            .next()
+            .filter(|_| !reuse_logos)
+            .map(|(path, sha256)| Tool {
+                path: path.to_owned(),
+                sha256: sha256.to_owned(),
+            });
         ensure!(tools.next().is_none(), "Multiple tools are unsupported.");
-        let scan = self.plan.catalog_generator().is_some();
+        let scan = !reuse_catalog && self.plan.catalog_generator().is_some();
         let game = if scan {
             interiors::game_folder(config)?
         } else {
@@ -104,7 +134,6 @@ impl Package {
                 "Choose separate game and runtime folders."
             );
         }
-        let catalog = interiors::preview(&self.plan, self.catalog_path.as_deref())?;
         if tool.is_some() {
             vehicles::check_game(&game)?;
         }
@@ -129,22 +158,40 @@ impl Package {
                 );
             }
         }
-        transaction::preflight(runtime, &paths)?;
-        Ok(Preview {
-            trust: self.review.trust,
-            runtime: runtime.to_path_buf(),
-            game_dir,
-            package_sha256: self.review.catalog.package_digest().to_owned(),
-            inputs: self
-                .plan
-                .downloads
+        for path in &mut paths {
+            if let Some(parked) = review
+                .disabled
                 .iter()
-                .map(|input| input.sha256.clone())
-                .collect(),
-            paths,
-            tool,
-            catalog,
-        })
+                .find(|p| p.rsplit_once('.').is_some_and(|(base, _)| base == path))
+            {
+                path.clone_from(parked);
+            }
+        }
+        Ok((
+            Preview {
+                previous_version: review.previous_version,
+                reused_assets: review.reused_assets,
+                replaced: review.replaced,
+                repaired: review.repaired,
+                disabled: review.disabled,
+                state_sha256: review.state_sha256,
+                trust: self.review.trust,
+                runtime: runtime.to_path_buf(),
+                game_dir,
+                package_sha256: self.review.catalog.package_digest().to_owned(),
+                inputs: self
+                    .plan
+                    .downloads
+                    .iter()
+                    .filter(|_| !reuse_logos)
+                    .map(|input| input.sha256.clone())
+                    .collect(),
+                paths,
+                tool,
+                catalog: review.catalog,
+            },
+            snapshot,
+        ))
     }
 }
 
@@ -265,6 +312,7 @@ pub(crate) async fn preview_mod_install(
     catalog_path: Option<PathBuf>,
 ) -> Reply<Preview> {
     let launcher = state.inner().clone();
+    let cancel = reply(launcher.mod_inputs.scan())?;
     async_runtime::spawn_blocking(move || {
         let (_guard, settings) = begin_operation(&launcher, "Another operation is in progress.")?;
         let config = reply(saved(&launcher))?;
@@ -280,7 +328,11 @@ pub(crate) async fn preview_mod_install(
                 &selections,
                 catalog_path,
             )
-            .and_then(|package| package.preview(&config)),
+            .and_then(|package| {
+                package
+                    .inspect(&config, &cancel)
+                    .map(|(preview, _)| preview)
+            }),
         )
     })
     .await
@@ -303,7 +355,7 @@ fn install(
     );
     let config = saved(launcher)?;
     drop(settings);
-    let preview = package.preview(&config)?;
+    let (preview, _) = package.inspect(&config, cancel)?;
     approval.check(&preview)?;
     active(cancel)?;
     let _installation = instance::lock_install(&preview.runtime)?;
@@ -315,11 +367,10 @@ fn install(
     // A long import must not keep unrelated settings edits blocked. Recheck
     // the saved targets immediately before publication under the settings lock.
     let _settings = crate::settings_write(&launcher.settings_io).map_err(anyhow::Error::msg)?;
-    approval.check(&package.preview(&saved(launcher)?)?)?;
+    let (current, snapshot) = package.inspect(&saved(launcher)?, cancel)?;
+    approval.check(&current)?;
     report("installing");
-    let (installed, reused) =
-        transaction::commit(&preview.runtime, &staged, &preview.paths, cancel)?;
-    Ok(Summary { installed, reused })
+    snapshot.commit(&package, &preview, staged, cancel)
 }
 
 #[tauri::command]

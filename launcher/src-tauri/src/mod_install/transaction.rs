@@ -1,20 +1,29 @@
-//! Additive commit for a private, verified staging tree on the runtime volume.
-//! Reused files are never moved. Publish the one generated directory last, so
-//! recovery never has to delete a directory full of potentially changed files.
+//! Reconcile the reviewed file inventory against a private staging tree on the
+//! runtime volume. Only the receipt owner supplies paths and expected hashes.
+//! Never move a reused file or recursively delete a user's directory.
 
-use super::active;
+mod journal;
+
+use super::{active, stage};
 use crate::{mod_dependencies::regular_file, mods};
 use anyhow::{Context, Result, bail, ensure};
+use journal::Journal;
 use larp_launcher::safe_name;
 use same_file::Handle;
-use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs::{self, File},
-    io::Read,
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
+
+pub(super) const RECEIPT: &str = "six-mods-install.json";
+
+pub(super) struct Change {
+    pub path: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
 
 fn parked(name: &str) -> Option<&str> {
     name.rsplit_once('.').and_then(|(base, ext)| {
@@ -22,24 +31,48 @@ fn parked(name: &str) -> Option<&str> {
     })
 }
 
-fn validate(paths: &[String]) -> Result<()> {
-    ensure!(!paths.is_empty(), "Nothing to install.");
-    let mut names = BTreeMap::new();
-    let mut directory = false;
-    for item in paths {
-        let name = item.strip_suffix('/').unwrap_or(item);
-        if item != name {
-            ensure!(!directory, "Only one generated directory can be committed.");
-            directory = true;
-        }
+fn validate_path(item: &str) -> Result<()> {
+    if item == RECEIPT {
+        return Ok(());
+    }
+    let relative = item
+        .strip_prefix("mods/")
+        .context("Invalid mod destination.")?;
+    for part in relative.split('/') {
         ensure!(
-            name.starts_with("mods/")
-                && name.split('/').all(|part| part.is_ascii()
-                    && safe_name(part)
-                    && !part.starts_with(['.', ' '])
-                    && parked(part).is_none()),
+            part.is_ascii() && safe_name(part) && !part.starts_with(['.', ' ']),
             "Invalid mod destination."
         );
+        if let Some(name) = parked(part) {
+            ensure!(
+                relative == part && (name.ends_with(".asi") || name.ends_with(".dll")),
+                "Invalid disabled mod destination."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn validate(changes: &[Change]) -> Result<()> {
+    ensure!(!changes.is_empty(), "Nothing to install.");
+    let mut names = BTreeMap::new();
+    for (index, change) in changes.iter().enumerate() {
+        let item = change.path.as_str();
+        validate_path(item)?;
+        ensure!(
+            item != RECEIPT || index + 1 == changes.len(),
+            "The installation record must be last."
+        );
+        for digest in change.before.iter().chain(&change.after) {
+            ensure!(
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                "Invalid mod file digest."
+            );
+        }
+        let name = parked(item).unwrap_or(item);
         // Check case aliases in the plan even when none of its parents exist yet.
         for (i, _) in name.match_indices('/') {
             let parent = &name[..i];
@@ -117,19 +150,25 @@ fn pin_parent(path: &Path) -> Result<File> {
     }
 }
 
-fn move_new(
-    from: &Path,
-    to: &Path,
-    original: Option<&Handle>,
-    cancel: &CancellationToken,
-) -> Result<()> {
+fn move_new(from: &Path, to: &Path, original: &Handle, cancel: &CancellationToken) -> Result<()> {
     let _source = pin_parent(from)?;
     let _destination = pin_parent(to)?;
     ensure!(mods::metadata(from)?.is_some(), "Mod input disappeared.");
-    if let Some(original) = original {
+    ensure!(
+        &Handle::from_file(single_file(from)?)? == original,
+        "Mod input changed."
+    );
+    // A user can park a plugin while staging or rolling back a replacement.
+    // Never restore the active name alongside that parked copy.
+    let dir = to.parent().context("Missing mod parent.")?;
+    if dir.ends_with("mods") {
+        let name = to
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("Invalid plugin name.")?;
         ensure!(
-            &Handle::from_file(single_file(from)?)? == original,
-            "Mod input changed."
+            !Inspector::default().exact(dir, name, name)?,
+            "A copy of {name} already exists."
         );
     }
     active(cancel)?;
@@ -146,188 +185,139 @@ fn move_new(
     Ok(())
 }
 
-// Reject ambiguous names on both hosts, including disabled copies and Windows
-// short-name aliases. Only create missing parents during the commit itself.
-fn destination(
-    runtime: &Path,
-    item: &str,
-    mut created: Option<&mut Vec<(PathBuf, Handle)>>,
-) -> Result<Option<File>> {
-    let mut dir = runtime.to_owned();
-    let mut parts = item.trim_end_matches('/').split('/').peekable();
-    while let Some(part) = parts.next() {
-        ensure!(mods::check_dir(&dir)?, "Mod folder disappeared.");
+// An active plugin and its parked variants share a single slot. Any extra
+// variant or different spelling makes that slot unsafe to inspect or change.
+fn slot(mut name: &str) -> &str {
+    while let Some(base) = parked(name) {
+        name = base;
+    }
+    name
+}
+
+type Names = BTreeMap<String, Option<String>>;
+
+/// Scope this to one read pass. The vehicle inventory uses over a thousand
+/// distinct names in one flat directory. Index that directory once per pass,
+/// but always check current metadata, link count and contents for each file.
+#[derive(Default)]
+pub(super) struct Inspector {
+    assets: Option<(PathBuf, Names)>,
+}
+
+impl Inspector {
+    fn exact(&mut self, dir: &Path, part: &str, item: &str) -> Result<bool> {
+        let key = slot(part);
+        if dir.ends_with("mods/six_mods/vehicle-assets") {
+            if self.assets.as_ref().is_none_or(|(path, _)| path != dir) {
+                let mut names = Names::new();
+                for entry in fs::read_dir(dir)? {
+                    if let Ok(name) = entry?.file_name().into_string() {
+                        names
+                            .entry(slot(&name).to_ascii_lowercase())
+                            .and_modify(|seen| *seen = None)
+                            .or_insert(Some(name));
+                    }
+                }
+                self.assets = Some((dir.to_owned(), names));
+            }
+            let names = &self.assets.as_ref().unwrap().1;
+            let Some(name) = names.get(&key.to_ascii_lowercase()) else {
+                return Ok(false);
+            };
+            ensure!(name.as_deref() == Some(part), "Conflicting name in {item}.");
+            return Ok(true);
+        }
         let mut exact = false;
-        for entry in fs::read_dir(&dir)? {
+        for entry in fs::read_dir(dir)? {
             let Ok(name) = entry?.file_name().into_string() else {
                 continue;
             };
-            if name.eq_ignore_ascii_case(part) {
-                ensure!(name == part, "Conflicting capitalization in {item}.");
+            if slot(&name).eq_ignore_ascii_case(key) {
+                ensure!(name == part, "Conflicting or disabled copy of {part}.");
                 exact = true;
             }
+        }
+        Ok(exact)
+    }
+
+    // Reject ambiguous names on both hosts, including Windows short-name
+    // aliases. Create missing parents only for a new file during commit.
+    fn destination(
+        &mut self,
+        runtime: &Path,
+        item: &str,
+        mut created: Option<&mut Vec<(PathBuf, Handle)>>,
+    ) -> Result<Option<File>> {
+        let mut dir = runtime.to_owned();
+        let mut parts = item.split('/').peekable();
+        while let Some(part) = parts.next() {
+            ensure!(mods::check_dir(&dir)?, "Mod folder disappeared.");
+            let exact = self.exact(&dir, part, item)?;
+            dir.push(part);
+            let meta = mods::metadata(&dir)?;
             ensure!(
-                !parked(&name).is_some_and(|base| base.eq_ignore_ascii_case(part)),
-                "A disabled copy of {part} already exists."
+                meta.is_some() == exact,
+                "Ambiguous or changing path at {item}."
             );
+            if parts.peek().is_none() {
+                return exact.then(|| single_file(&dir)).transpose();
+            }
+            if let Some(meta) = meta {
+                ensure!(meta.is_dir(), "A file blocks the destination {item}.");
+            } else if let Some(journal) = created.as_mut() {
+                let _parent = pin_parent(&dir)?;
+                #[cfg(windows)]
+                fs::create_dir(&dir)?;
+                #[cfg(target_os = "linux")]
+                rustix::fs::mkdirat(&_parent, dir.file_name().unwrap(), rustix::fs::Mode::RWXU)?;
+                journal.push((dir.clone(), Handle::from_path(&dir)?));
+            } else {
+                return Ok(None);
+            }
         }
-        dir.push(part);
-        let meta = mods::metadata(&dir)?;
-        ensure!(
-            meta.is_some() == exact,
-            "Ambiguous or changing path at {item}."
-        );
-        if parts.peek().is_none() {
-            ensure!(
-                !item.ends_with('/') || !exact,
-                "Generated data already exists at {item}."
-            );
-            return exact.then(|| single_file(&dir)).transpose();
-        }
-        if let Some(meta) = meta {
-            ensure!(meta.is_dir(), "A file blocks the destination {item}.");
-        } else if let Some(journal) = created.as_mut() {
-            let _parent = pin_parent(&dir)?;
-            #[cfg(windows)]
-            fs::create_dir(&dir)?;
-            #[cfg(target_os = "linux")]
-            rustix::fs::mkdirat(&_parent, dir.file_name().unwrap(), rustix::fs::Mode::RWXU)?;
-            journal.push((dir.clone(), Handle::from_path(&dir)?));
-        } else {
-            return Ok(None);
-        }
+        bail!("Invalid mod destination.")
     }
-    bail!("Invalid mod destination.")
-}
 
-pub(super) fn preflight(runtime: &Path, paths: &[String]) -> Result<()> {
-    validate(paths)?;
-    for path in paths {
-        destination(runtime, path, None)?;
-    }
-    Ok(())
-}
-
-fn fingerprint(mut file: &File, cancel: &CancellationToken) -> Result<[u8; 32]> {
-    let mut hash = Sha256::new();
-    let mut buf = [0; 64 * 1024];
-    loop {
+    pub(super) fn inspect(
+        &mut self,
+        runtime: &Path,
+        path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
         active(cancel)?;
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            return Ok(hash.finalize().into());
-        }
-        hash.update(&buf[..n]);
+        validate_path(path)?;
+        self.destination(runtime, path, None)?
+            .map(|file| stage::digest(file, cancel))
+            .transpose()
     }
 }
 
-struct Addition {
-    path: PathBuf,
-    original: Handle,
-    hash: [u8; 32],
+pub(super) fn inspect(
+    runtime: &Path,
+    path: &str,
+    cancel: &CancellationToken,
+) -> Result<Option<String>> {
+    Inspector::default().inspect(runtime, path, cancel)
 }
 
-impl Addition {
-    fn unchanged(&self, path: &Path) -> Result<bool> {
-        let current = Handle::from_file(single_file(path)?)?;
-        Ok(current == self.original
-            && fingerprint(current.as_file(), &CancellationToken::new())? == self.hash)
-    }
-
-    fn undo(self, runtime: &Path) -> Result<()> {
-        ensure!(
-            self.unchanged(&self.path)?,
-            "Installed file was changed. It was kept."
-        );
-        // A concurrent replacement can race even a fresh identity check. Move
-        // without overwrite, then recheck in a private location outside the
-        // auto-cleaned staging tree. Never auto-delete a displaced replacement.
-        let private = tempfile::Builder::new()
-            .prefix(".mod-recovery-")
-            .tempdir_in(runtime)?
-            .keep();
-        let displaced = private.join("item");
-        let result = (|| {
-            let retry = CancellationToken::new();
-            move_new(&self.path, &displaced, Some(&self.original), &retry)?;
-            if !self.unchanged(&displaced).unwrap_or(false) {
-                move_new(&displaced, &self.path, None, &retry)?;
-                bail!("Concurrent replacement kept.");
-            }
-            fs::remove_file(&displaced)?;
-            Ok(())
-        })();
-        let _ = fs::remove_dir(&private);
-        result.with_context(|| format!("Recovery interrupted. Check {}.", private.display()))
-    }
-}
-
-#[derive(Default)]
-struct Journal {
-    added: Vec<Addition>,
-    created: Vec<(PathBuf, Handle)>,
-}
-
-impl Journal {
-    fn rollback(self, runtime: &Path) -> Result<()> {
-        let mut failure = None;
-        for entry in self.added.into_iter().rev() {
-            if let Err(e) = entry.undo(runtime) {
-                failure.get_or_insert(e);
-            }
-        }
-        for (dir, identity) in self.created.into_iter().rev() {
-            if mods::check_dir(&dir).unwrap_or(false)
-                && Handle::from_path(&dir).is_ok_and(|current| current == identity)
-            {
-                // Never recursively remove a shared directory.
-                drop(identity);
-                let _ = fs::remove_dir(dir);
-            }
-        }
-        failure.map_or(Ok(()), Err)
-    }
-}
-
-fn check_tree(path: &Path, cancel: &CancellationToken) -> Result<()> {
-    ensure!(mods::check_dir(path)?, "Missing generated mod directory.");
-    let mut names = BTreeSet::new();
-    // The approved vehicle-assets recipe emits a flat set of regular files.
-    for entry in fs::read_dir(path)? {
-        active(cancel)?;
-        let entry = entry?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("Invalid asset name."))?;
-        ensure!(
-            name.is_ascii() && names.insert(name.to_ascii_lowercase()),
-            "Ambiguous asset name."
-        );
-        single_file(&entry.path())?;
-    }
-    ensure!(!names.is_empty(), "Empty generated mod directory.");
-    Ok(())
-}
-
-pub(super) fn commit(
+pub(super) fn reconcile(
     runtime: &Path,
     staged: &Path,
-    paths: &[String],
+    changes: &[Change],
     cancel: &CancellationToken,
-) -> Result<(usize, usize)> {
-    apply(runtime, staged, paths, cancel, |_| Ok(()))
+) -> Result<()> {
+    apply(runtime, staged, changes, cancel, |_| Ok(()))
 }
 
 fn apply(
     runtime: &Path,
     staged: &Path,
-    paths: &[String],
+    changes: &[Change],
     cancel: &CancellationToken,
-    mut after_add: impl FnMut(&Path) -> Result<()>,
-) -> Result<(usize, usize)> {
+    mut after_change: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     active(cancel)?;
-    preflight(runtime, paths)?;
+    validate(changes)?;
     ensure!(
         staged
             .strip_prefix(runtime)
@@ -337,63 +327,81 @@ fn apply(
             && mods::check_dir(staged)?,
         "Invalid mod staging folder."
     );
-    let mut ordered: Vec<_> = paths.iter().collect();
-    ordered.sort_by_key(|path| {
-        let name = path.to_ascii_lowercase();
-        (
-            name.ends_with('/'),
-            name.ends_with(".asi") || name.ends_with(".dll"),
-        )
-    });
-    let mut journal = Journal::default();
-    let mut reused = 0;
+    let mut existing = Inspector::default();
+    let mut sources = Inspector::default();
+    let mut journal = Journal::new(runtime)?;
     let result = (|| {
-        for item in ordered {
+        for change in changes {
             active(cancel)?;
-            let relative = item.trim_end_matches('/');
-            let from = staged.join(relative);
-            let to = runtime.join(relative);
-            if item.ends_with('/') {
-                check_tree(&from, cancel)?;
-                destination(runtime, item, Some(&mut journal.created))?;
-                // Final operation. Either the complete tree becomes visible, or
-                // the caller retains it in staging and we undo the file moves.
-                move_new(&from, &to, None, cancel)?;
-                return Ok((journal.added.len() + 1, reused));
-            }
-            let source = single_file(&from)?;
-            let hash = fingerprint(&source, cancel)?;
-            let existing = destination(runtime, item, Some(&mut journal.created))?;
-            if let Some(existing) = existing {
-                ensure!(
-                    existing.metadata()?.len() == source.metadata()?.len()
-                        && fingerprint(&existing, cancel)? == hash,
-                    "Existing {item} differs. The current installation was kept."
-                );
-                reused += 1;
+            let Change {
+                path,
+                before,
+                after,
+            } = change;
+            let create = before.is_none() && after.is_some();
+            let current =
+                existing.destination(runtime, path, create.then_some(&mut journal.created))?;
+            ensure!(
+                current.is_some() == before.is_some(),
+                "Existing {path} changed. Review the installation again."
+            );
+            if before == after {
+                if let Some(file) = current {
+                    ensure!(
+                        Some(stage::digest(file, cancel)?) == *before,
+                        "Existing {path} differs."
+                    );
+                }
                 continue;
             }
-            let entry = Addition {
-                path: to,
-                original: Handle::from_file(source)?,
-                hash,
+            let from = staged.join(path);
+            let to = runtime.join(path);
+            let source = if let Some(hash) = after {
+                let file = sources
+                    .destination(staged, path, None)?
+                    .context("Missing staged file.")?;
+                Some((checked(file, path, hash, cancel)?, hash))
+            } else {
+                None
             };
-            move_new(&from, &entry.path, Some(&entry.original), cancel)?;
-            journal.added.push(entry);
-            after_add(&runtime.join(relative))?;
+            if let (Some(file), Some(hash)) = (current, before) {
+                journal.remove(&to, checked(file, path, hash, cancel)?, hash, cancel)?;
+            }
+            if let Some((file, hash)) = source {
+                journal.add(&from, &to, file, hash, cancel)?;
+            }
+            after_change(&to)?;
         }
-        active(cancel)?;
-        Ok((journal.added.len(), reused))
+        // A long asset import may outlive a change to a plugin's enabled
+        // state. Recheck those small executable files before finalizing.
+        for change in changes {
+            let name = slot(&change.path);
+            if name.ends_with(".asi") || name.ends_with(".dll") {
+                ensure!(
+                    inspect(runtime, &change.path, cancel)? == change.after,
+                    "Plugin changed during installation."
+                );
+            }
+        }
+        active(cancel)
     })();
     match result {
-        Ok(counts) => Ok(counts),
+        Ok(()) => journal.finish(),
         Err(error) => {
             journal
-                .rollback(runtime)
+                .rollback()
                 .with_context(|| format!("{error} Rollback was incomplete."))?;
             Err(error)
         }
     }
+}
+
+fn checked(file: File, path: &str, hash: &str, cancel: &CancellationToken) -> Result<Handle> {
+    ensure!(
+        stage::digest(file.try_clone()?, cancel)? == hash,
+        "File {path} differs from the reviewed copy."
+    );
+    Ok(Handle::from_file(file)?)
 }
 
 #[cfg(test)]

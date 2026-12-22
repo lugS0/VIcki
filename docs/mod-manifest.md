@@ -132,7 +132,13 @@ The [Six Mods build instructions](https://github.com/lugS0/six-mods/blob/main/do
 
 The installer stages only selected files in a temporary directory on the runtime volume. For an import it rechecks local input bytes while copying, runs the approved Windows helper directly with `--offline`, the local ZIP, game folder, new output folder and optional names list, and copies the original credits. The helper runs under the current user account without a sandbox. The launcher verifies all generated files against the expected SHA-256 inventory, including the optional names file when selected.
 
-Installation holds the runtime lock. It uses no-replace moves and rolls back new files on cancellation or failure. The Interiors catalog is a single file. If the plan also imports vehicle assets, the installer moves the complete vehicle directory into place last. Files changed concurrently are retained and incomplete recovery is reported. Recovery covers handled failures during installation. It does not cover power loss, forced termination or side effects of native code. Verified inputs remain cached.
+### Managed installations
+
+The launcher writes `six-mods-install.json` to the runtime root. This local record contains the package version and digest, resolved selectors, per-feature compatibility information and relative file paths with SHA-256 and ownership. A matching file already on disk remains unowned. The record cannot introduce arbitrary destinations. The launcher checks package paths against its compiled recipe, restricts the catalog to one path and checks the complete vehicle inventory against a reviewed hash.
+
+`managed_mod_status` checks file contents and recognizes parked plugins. `plan_managed_mod_install` verifies the package and omits preparation for compatible, complete assets. Compatibility includes `gameBuild`, `dataVersion`, `dataFormat` and the hashes of selected inputs. Bump `dataVersion` when output semantics change, including catalog classification changes. Bump `dataFormat` when readers need a new representation. A package rebuild or new tool digest alone preserves compatibility. New recipes still require launcher review. Explicit local catalog selection always goes through validation.
+
+Updates and repairs cover all installed selections. `uninstall_mod_package` requires a fresh status and explicit generated-data choice. Keeping assets retains their record for a later reinstall. Neither operation downloads dependencies. After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
 
 ## Test catalog installation
 
@@ -141,5 +147,15 @@ The standard tests use fixtures. On Windows or Linux x64, set `VODKA_TEST_MOD_ZI
 ~~~sh
 cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml live_six_interiors_install -- --ignored --nocapture
 ~~~
+
+## Test vehicle repair and removal
+
+On Windows x64, keep the ZIP and game folder variables above. Set `VODKA_TEST_MOD_MANIFEST` to the matching JSON file and `VODKA_TEST_LOGOS` to the original v1.7 ZIP. Optionally set `VODKA_TEST_VEHICLE_NAMES` to the matching names list. Allow space for two copies of the generated data during repair. The command enables optimized SHA-256 in this test build because each verification reads the entire import.
+
+~~~sh
+cargo test --config profile.test.package.sha2.opt-level=3 --locked --manifest-path launcher/src-tauri/Cargo.toml offline_six_vehicles_install -- --ignored --nocapture
+~~~
+
+The test takes the cached ZIP offline for a reinstall, restores it, deletes a generated file and checks the repaired bytes. Both installation tests also reject a stale uninstall confirmation, retain generated data by default and test explicit removal. All changes stay inside temporary runtimes.
 
 [Planner and tests](../launcher/src-tauri/src/mod_plan/) · [Transfers and cache](../launcher/src-tauri/src/mod_dependencies.rs) · [Installer](../launcher/src-tauri/src/mod_install.rs) · [Mod setup](modding.md)

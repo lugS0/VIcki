@@ -1,0 +1,353 @@
+use super::*;
+
+use crate::{
+    mod_dependencies,
+    mod_install::{stage, trust},
+};
+use std::io::{Cursor, Write};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+const PLUGIN: &str = "mods/six_vehicles.asi";
+const CORE: &str = "mods/six_core.dll";
+
+// Build a tiny fixture at the post-authentication boundary. These ZIPs are
+// never eligible for installation through the public command.
+fn package(version: &str, choice: &str) -> Result<Package> {
+    let mut doc: serde_json::Value = serde_json::from_str(trust::SIX_MODS)?;
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    doc["version"] = version.into();
+    for component in doc["components"].as_array_mut().unwrap() {
+        for install in component["install"].as_array().unwrap() {
+            let from = install["from"].as_str().unwrap();
+            zip.start_file(from, SimpleFileOptions::default())?;
+            zip.write_all(if from.ends_with(".asi") {
+                version.as_bytes()
+            } else {
+                b"unchanged"
+            })?;
+        }
+        if let Some(features) = component.get_mut("features").and_then(|v| v.as_array_mut()) {
+            let tool = &mut features[0]["prepare"][0];
+            for (path, pin) in [("path", "sha256"), ("linuxPath", "linuxSha256")] {
+                if let Some(name) = tool[path].as_str() {
+                    zip.start_file(name, SimpleFileOptions::default())?;
+                    zip.write_all(b"unused")?;
+                    tool[pin] = hash(b"unused").into();
+                }
+            }
+        }
+    }
+    let archive = zip.finish()?.into_inner();
+    doc["package"]["sha256"] = hash(&archive).into();
+    let dir = tempfile::tempdir()?;
+    let json = dir.path().join("vodka-mod.json");
+    let path = dir.path().join("six-mods-win64.zip");
+    fs::write(&path, archive)?;
+    fs::write(&json, doc.to_string())?;
+    let review = mod_dependencies::review(&json, &path, None)?;
+    assert_eq!(review.trust, super::super::Trust::Unverified);
+    let plan = mod_plan::plan(&doc.to_string(), &[choice.into()])?;
+    let payload = payload(&review.archive, &plan)?;
+    Ok(Package {
+        review,
+        plan,
+        payload,
+        catalog_path: None,
+    })
+}
+
+fn apply(root: &Path, package: &Package, generated: Option<&[u8]>) -> Result<Summary> {
+    let cancel = CancellationToken::new();
+    let mut snapshot = Snapshot::load(root, &cancel)?;
+    let review = snapshot.review(package, root, &cancel)?;
+    let preview = Preview {
+        runtime: root.to_owned(),
+        reused_assets: review.reused_assets,
+        paths: package.plan.destinations(),
+        tool: None,
+        catalog: None,
+        ..super::super::tests::preview()
+    };
+    let work = tempfile::tempdir_in(root)?;
+    let mut files = stage::prepare(
+        package,
+        &preview,
+        root,
+        work.path(),
+        &cancel,
+        &|_| unreachable!(),
+    )?;
+    if let Some(bytes) = generated {
+        let dest = files.root.join(CATALOG);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::write(dest, bytes)?;
+        files.generated.insert(CATALOG.into(), hash(bytes));
+    }
+    snapshot.commit(package, &preview, files, &cancel)
+}
+
+fn state(root: &Path) -> Result<Snapshot> {
+    Snapshot::load(root, &CancellationToken::new())
+}
+
+fn uninstall(root: &Path, data: bool) -> Result<Removed> {
+    let current = state(root)?;
+    let preview = current.status(root, None)?.unwrap();
+    let dir = tempfile::tempdir_in(root)?;
+    current.remove(&preview, data, dir.path(), &CancellationToken::new())
+}
+
+#[test]
+fn update_and_repair_preserve_disabled_plugins_and_unmanaged_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir_all(root.join(DATA))?;
+    let settings = root.join("mods/six_mods/vehicles.json");
+    fs::write(&settings, b"my settings")?;
+    fs::write(root.join(CORE), b"unchanged")?;
+    let first = package("0.1.0", "vehicles")?;
+    let initial = apply(root, &first, None)?;
+    assert_eq!((initial.installed, initial.reused), (10, 1));
+    let parked = format!("{PLUGIN}.disabled");
+    fs::rename(root.join(PLUGIN), root.join(&parked))?;
+    let example = "mods/six_mods/gps.example.json";
+    fs::remove_file(root.join(example))?;
+    let current = state(root)?.status(root, None)?.unwrap();
+    assert_eq!(current.owned, 10);
+    assert_eq!(current.missing, [example]);
+    assert_eq!(current.disabled, std::slice::from_ref(&parked));
+    assert!(apply(root, &package("0.2.0", "core")?, None).is_err());
+    let update = package("0.2.0", "vehicles")?;
+    let review = state(root)?.review(&update, root, &CancellationToken::new())?;
+    assert_eq!(review.replaced, std::slice::from_ref(&parked));
+    assert_eq!(review.repaired, [example]);
+    let result = apply(root, &update, None)?;
+    assert_eq!((result.installed, result.reused), (2, 9));
+    assert_eq!(fs::read(root.join(&parked))?, b"0.2.0");
+    assert!(!root.join(PLUGIN).exists());
+    assert_eq!(fs::read(root.join(example))?, b"unchanged");
+    assert_eq!(state(root)?.status(root, None)?.unwrap().version, "0.2.0");
+    let removed = uninstall(root, true)?;
+    assert_eq!((removed.removed, removed.kept), (10, 1));
+    assert!(!root.join(&parked).exists());
+    assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
+    assert_eq!(fs::read(settings)?, b"my settings");
+    assert!(state(root)?.status(root, None)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn modified_plugin_is_never_replaced_and_keeps_its_shared_core() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let pkg = package("0.1.0", "vehicles")?;
+    apply(root, &pkg, None)?;
+    fs::write(root.join(PLUGIN), b"manual edit")?;
+    let changed = state(root)?.status(root, None)?.unwrap();
+    assert_eq!(changed.modified, [PLUGIN]);
+    assert!(changed.shared_core);
+    assert!(apply(root, &pkg, None).is_err());
+    assert_eq!(uninstall(root, true)?.removed, 0);
+    assert_eq!(fs::read(root.join(PLUGIN))?, b"manual edit");
+    assert!(root.join(CORE).exists());
+    assert!(!root.join(receipt::FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn retained_catalog_survives_reinstall_and_rebuilds_only_when_required() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let original = package("0.1.0", "interiors")?;
+    let next = package("0.2.0", "interiors")?;
+    apply(root, &original, Some(b"generated fixture"))?;
+    let current = state(root)?;
+    assert_eq!(current.reuse(&next.plan)?, [INTERIORS]);
+    let local = package("0.2.0", "interiors/catalog/existing")?;
+    assert!(current.reuse(&local.plan)?.is_empty());
+    let removed = uninstall(root, false)?;
+    assert_eq!((removed.removed, removed.kept), (11, 1));
+    let retained = state(root)?;
+    let status = retained.status(root, None)?.unwrap();
+    assert!(status.selections.is_empty());
+    assert_eq!(status.generated, 1);
+    assert_eq!(retained.reuse(&next.plan)?, [INTERIORS]);
+    apply(root, &package("0.2.0", "core")?, None)?;
+    assert_eq!(apply(root, &next, None)?.reused, 11);
+    for field in ["game", "version", "format", "inputs"] {
+        let mut snapshot = state(root)?;
+        let key = snapshot
+            .record
+            .as_mut()
+            .unwrap()
+            .assets
+            .get_mut(INTERIORS)
+            .unwrap();
+        match field {
+            "game" => key.game_build = "1.1.0.0".into(),
+            "version" => key.data_version = "2.0.0".into(),
+            "format" => key.data_format += 1,
+            _ => key.inputs.push("b".repeat(64)),
+        }
+        assert!(snapshot.reuse(&next.plan)?.is_empty(), "{field}");
+    }
+    fs::remove_file(root.join(CATALOG))?;
+    assert!(state(root)?.reuse(&next.plan)?.is_empty());
+    assert_eq!(apply(root, &next, Some(b"repaired"))?.installed, 1);
+    uninstall(root, true)?;
+    assert!(!root.join(CATALOG).exists() && !root.join(receipt::FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn receipt_cannot_target_settings_or_invent_generated_vehicle_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    apply(root, &package("0.1.0", "core")?, None)?;
+    let original = state(root)?.record.unwrap();
+    for path in [
+        "../settings.json",
+        "mods/six_mods/vehicles.json",
+        "mods/other.asi",
+        "mods/six_mods/vehicle-assets/stream/keep.bin",
+        CATALOG,
+    ] {
+        let mut record = original.clone();
+        record.files.insert(
+            path.into(),
+            Entry {
+                sha256: hash(b"x"),
+                owned: true,
+            },
+        );
+        fs::write(root.join(receipt::FILE), serde_json::to_vec(&record)?)?;
+        assert!(state(root).is_err(), "{path}");
+    }
+    Ok(())
+}
+
+#[test]
+fn vehicle_cache_can_survive_removal_without_blocking_reinstall() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let assets = dir.path().join(VEHICLES);
+    fs::create_dir_all(assets.join("stream"))?;
+    fs::write(assets.join("stream/user.bin"), b"cache")?;
+    check_unmanaged_assets(&assets)?;
+    fs::write(assets.join("catalog.json"), b"unmanaged")?;
+    assert!(check_unmanaged_assets(&assets).is_err());
+    Ok(())
+}
+
+#[test]
+fn keep_core_for_dll_plugins_in_both_mod_folders() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let extra = tempfile::tempdir()?;
+    let pkg = package("0.1.0", "core")?;
+    apply(root, &pkg, None)?;
+    let installed = state(root)?;
+    assert!(!installed.check_shared(root, None)?);
+    fs::write(extra.path().join("six_gps.dll.off"), b"other plugin")?;
+    assert!(installed.check_shared(root, Some(extra.path()))?);
+    fs::write(root.join("mods/six_story.dll.disabled"), b"local plugin")?;
+    assert_eq!(uninstall(root, true)?.removed, 0);
+    assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
+    Ok(())
+}
+
+#[test]
+fn managed_plan_counts_only_files_that_need_preparation() -> Result<()> {
+    let choices = [NAMES.to_owned(), "interiors".into()];
+    let mut plan = mod_plan::plan_for_reuse(trust::SIX_MODS, &choices)?;
+    assert_eq!(plan.downloads.len(), 2);
+    assert_eq!(plan.asset_keys()[LOGOS].inputs.len(), 2);
+    let mut current = Snapshot::default();
+    let mut record = Receipt::new(&package("0.1.0", "core")?);
+    record.selections.clear();
+    record
+        .assets
+        .insert(LOGOS.into(), plan.asset_keys()[LOGOS].clone());
+    // Exercise selection handling with an in-memory inventory. Real records
+    // additionally require the complete SHA-256 inventory at load and commit.
+    let path = format!("{VEHICLES}labels.json");
+    let pin = hash(b"labels");
+    record.files.insert(
+        path.clone(),
+        Entry {
+            sha256: pin.clone(),
+            owned: true,
+        },
+    );
+    current.files.insert(
+        path.clone(),
+        FileState {
+            path: path.clone(),
+            sha256: Some(pin),
+        },
+    );
+    current.record = Some(record);
+    let plugin_only = mod_plan::plan(trust::SIX_MODS, &["vehicles".into()])?;
+    assert!(current.reuse(&plugin_only).is_err());
+    let reused = current.reuse(&plan)?;
+    assert_eq!(reused, [LOGOS]);
+    current.files.get_mut(&path).unwrap().sha256 = None;
+    #[cfg(target_os = "linux")]
+    assert!(current.reuse(&plan).is_err());
+    #[cfg(windows)]
+    assert!(current.reuse(&plan)?.is_empty());
+    plan.show_reuse(&reused);
+    assert!(plan.downloads.is_empty() && plan.tools().next().is_none());
+    let summary = serde_json::to_value(plan)?;
+    assert_eq!(summary["downloadBytes"], 0);
+    assert_eq!(summary["estimatedOutputBytes"], 10_000_000);
+    assert_eq!(summary["requiresToolApproval"], true);
+    Ok(())
+}
+
+#[test]
+fn stale_receipt_rolls_back_before_removing_player_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    apply(root, &package("0.1.0", "core")?, None)?;
+    let snapshot = state(root)?;
+    let old = snapshot.status(root, None)?.unwrap();
+    let work = tempfile::tempdir_in(root)?;
+    fs::write(root.join(receipt::FILE), b"different receipt")?;
+    assert!(
+        snapshot
+            .remove(&old, true, work.path(), &CancellationToken::new())
+            .is_err()
+    );
+    assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
+    assert_eq!(fs::read(root.join(receipt::FILE))?, b"different receipt");
+    Ok(())
+}
+
+// Called by both optional offline installer tests with a real verified ZIP.
+pub(in crate::mod_install) fn check_removal(
+    launcher: &crate::Launcher,
+    root: &Path,
+    plugin: &str,
+) -> Result<()> {
+    let status = || {
+        state(root)?
+            .status(root, None)?
+            .context("Expected an installed package")
+    };
+    let cancel = CancellationToken::new();
+    let before = status()?;
+    let parked = root.join(format!("{plugin}.off"));
+    fs::rename(root.join(plugin), &parked)?;
+    assert!(commands::uninstall(launcher, before, false, &cancel).is_err());
+    assert!(parked.is_file() && root.join(CORE).is_file());
+    let removed = commands::uninstall(launcher, status()?, false, &cancel)?;
+    assert_eq!(removed.removed, 11);
+    assert!(!parked.exists() && !root.join(CORE).exists());
+    let kept = status()?;
+    assert!(kept.selections.is_empty() && kept.generated > 0 && kept.missing.is_empty());
+    assert_eq!(kept.generated, removed.kept);
+    let deleted = commands::uninstall(launcher, kept, true, &cancel)?;
+    assert_eq!((deleted.removed, deleted.kept), (removed.kept, 0));
+    assert!(state(root)?.status(root, None)?.is_none());
+    Ok(())
+}

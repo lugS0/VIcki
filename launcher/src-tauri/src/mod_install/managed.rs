@@ -1,0 +1,532 @@
+//! Only the reviewed Six Mods family can use these operations. Reopen the
+//! receipt, executable package and destinations at each approval boundary.
+pub(crate) mod commands;
+mod receipt;
+#[cfg(test)]
+pub(super) mod tests;
+
+use super::{Package, Preview, Summary, interiors, stage::Staged, transaction, vehicles};
+use crate::mods;
+use anyhow::{Context, Result, ensure};
+use larp_launcher::mod_plan::{self, Plan};
+use receipt::{Entry, Receipt};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+use tokio_util::sync::CancellationToken;
+use transaction::Change;
+
+pub(super) const INTERIORS: &str = "interiors/catalog";
+pub(super) const LOGOS: &str = "vehicles/real-car-logos";
+const NAMES: &str = "vehicles/real-car-logos/names";
+const DATA: &str = "mods/six_mods/";
+pub(super) const CATALOG: &str = "mods/six_mods/catalog/generated/interiors_catalog.json";
+const VEHICLES: &str = "mods/six_mods/vehicle-assets/";
+
+fn hash(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+// The runtime creates a private streaming cache alongside the flat
+// inventory. Never walk or claim it, even after an explicit data removal.
+fn check_unmanaged_assets(dir: &Path) -> Result<()> {
+    if mods::check_dir(dir)? {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            ensure!(
+                entry.file_name() == "stream" && mods::check_dir(&entry.path())?,
+                "An unmanaged vehicle-assets folder already exists. Back it up and move it aside first."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn asset(path: &str) -> Option<&'static str> {
+    match path {
+        CATALOG => Some(INTERIORS),
+        "mods/six_mods/vehicle-textures.six" | "mods/six_mods/real-car-logos-credits.txt" => {
+            Some(LOGOS)
+        }
+        path if path.starts_with(VEHICLES) => Some(LOGOS),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Status {
+    version: String,
+    runtime: PathBuf,
+    selections: Vec<String>,
+    missing: Vec<String>,
+    modified: Vec<String>,
+    disabled: Vec<String>,
+    shared_core: bool,
+    owned: usize,
+    generated: usize,
+    receipt_sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Removed {
+    removed: usize,
+    kept: usize,
+}
+
+#[derive(Serialize)]
+struct FileState {
+    path: String,
+    sha256: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Snapshot {
+    record: Option<Receipt>,
+    digest: Option<String>,
+    files: BTreeMap<String, FileState>,
+}
+
+impl Snapshot {
+    pub(super) fn load(runtime: &Path, cancel: &CancellationToken) -> Result<Self> {
+        let Some((digest, record)) = receipt::read(runtime, cancel)? else {
+            return Ok(Self::default());
+        };
+        let mut result = Self {
+            digest: Some(digest),
+            ..Self::default()
+        };
+        let mut inspector = transaction::Inspector::default();
+        for path in record.files.keys() {
+            // The Mods page parks a disabled plugin alongside its active
+            // location. Only an already tracked plugin can follow that move.
+            let mut target = path.clone();
+            if path.ends_with(".asi") || path.ends_with(".dll") {
+                for suffix in [".disabled", ".off"] {
+                    let parked = format!("{path}{suffix}");
+                    if mods::metadata(&runtime.join(&parked))?.is_some() {
+                        target = parked;
+                        break;
+                    }
+                }
+            }
+            let sha256 = inspector.inspect(runtime, &target, cancel)?;
+            result.files.insert(
+                path.clone(),
+                FileState {
+                    path: target,
+                    sha256,
+                },
+            );
+        }
+        result.record = Some(record);
+        Ok(result)
+    }
+
+    fn disabled(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|(path, state)| **path != state.path)
+            .map(|(_, state)| state.path.clone())
+            .collect()
+    }
+
+    fn status(&self, runtime: &Path, extra: Option<&Path>) -> Result<Option<Status>> {
+        let Some(record) = &self.record else {
+            return Ok(None);
+        };
+        let mut status = Status {
+            version: record.version.clone(),
+            runtime: runtime.to_owned(),
+            selections: record.selections.clone(),
+            receipt_sha256: self
+                .digest
+                .clone()
+                .context("Missing installation record digest.")?,
+            shared_core: self.check_shared(runtime, extra)?,
+            disabled: self.disabled(),
+            missing: vec![],
+            modified: vec![],
+            owned: 0,
+            generated: 0,
+        };
+        for (path, entry) in &record.files {
+            let current = &self.files[path];
+            if entry.owned {
+                status.owned += 1;
+                status.generated += usize::from(asset(path).is_some());
+            }
+            match &current.sha256 {
+                None => status.missing.push(current.path.clone()),
+                Some(pin) if pin != &entry.sha256 => status.modified.push(current.path.clone()),
+                _ => (),
+            }
+        }
+        Ok(Some(status))
+    }
+
+    fn reuse(&self, plan: &Plan) -> Result<Vec<String>> {
+        let reused = self.compatible_assets(plan)?;
+        ensure!(
+            cfg!(windows) || plan.downloads.is_empty() || reused.iter().any(|id| id == LOGOS),
+            "Preparing or repairing Real Car Logos requires Windows. Only intact compatible data can be reused on Linux."
+        );
+        Ok(reused)
+    }
+
+    fn compatible_assets(&self, plan: &Plan) -> Result<Vec<String>> {
+        let Some(record) = &self.record else {
+            return Ok(vec![]);
+        };
+        let choices = plan.selections();
+        ensure!(
+            record.selections.iter().all(|s| choices.contains(s)),
+            "Keep all installed components and options selected when updating Six Mods."
+        );
+        ensure!(
+            !plan.includes("vehicles")
+                || !record.assets.contains_key(LOGOS)
+                || choices.iter().any(|id| id == LOGOS),
+            "Select Real Car Logos to check retained vehicle data, or remove that data before reinstalling."
+        );
+        for (path, file) in &record.files {
+            if asset(path).is_some_and(|id| !choices.iter().any(|s| s == id)) {
+                continue;
+            }
+            let current = &self.files[path];
+            ensure!(
+                current
+                    .sha256
+                    .as_ref()
+                    .is_none_or(|pin| *pin == file.sha256),
+                "The installed file {} was modified. Back it up and move it aside before repairing.",
+                current.path
+            );
+        }
+        let mut reused = vec![];
+        for (id, key) in plan.asset_keys() {
+            let Some(installed) = record.assets.get(&id) else {
+                continue;
+            };
+            if id == LOGOS && installed.inputs.len() == 2 {
+                ensure!(
+                    key.inputs.len() == 2,
+                    "Include vehicle names to reuse or update the retained vehicle files."
+                );
+            }
+            if id == INTERIORS && plan.catalog_generator().is_none() {
+                // Explicitly chosen local JSON always gets its own validation.
+                continue;
+            }
+            if installed == &key
+                && record
+                    .files
+                    .iter()
+                    .filter(|(p, _)| asset(p) == Some(&id))
+                    .all(|(path, file)| self.files[path].sha256.as_ref() == Some(&file.sha256))
+            {
+                reused.push(id);
+            }
+        }
+        Ok(reused)
+    }
+
+    pub(super) fn review(
+        &mut self,
+        package: &Package,
+        runtime: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Review> {
+        let plan = &package.plan;
+        let reused_assets = self.reuse(plan)?;
+        let selected = plan.asset_keys();
+        let mut catalog = interiors::preview(plan, package.catalog_path.as_deref())?;
+        if reused_assets.iter().any(|id| id == INTERIORS) {
+            catalog = None;
+        }
+        let mut replaced = BTreeSet::new();
+        let mut repaired = BTreeSet::new();
+        let mut previous_version = None;
+        if let Some(record) = &self.record {
+            if !record.selections.is_empty() {
+                previous_version = Some(record.version.clone());
+            }
+            for (path, entry) in &record.files {
+                let feature = asset(path);
+                if feature.is_some_and(|id| !selected.contains_key(id)) {
+                    continue;
+                }
+                let file = &self.files[path];
+                let Some(pin) = &file.sha256 else {
+                    repaired.insert(file.path.clone());
+                    continue;
+                };
+                if let Some(id) = feature {
+                    // Recreating the same pinned inventory to restore a
+                    // missing file leaves all its other files untouched.
+                    let changes = if let Some(local) = catalog
+                        .as_ref()
+                        .filter(|c| id == INTERIORS && c.generator_digest().is_none())
+                    {
+                        local.sha256 != *pin
+                    } else {
+                        selected[id] != record.assets[id]
+                    };
+                    if changes && entry.owned {
+                        replaced.insert(if path.starts_with(VEHICLES) {
+                            VEHICLES.into()
+                        } else {
+                            path.clone()
+                        });
+                    }
+                } else if package.payload.get(path) != Some(pin) {
+                    ensure!(
+                        entry.owned,
+                        "A pre-existing file blocks the update at {path}."
+                    );
+                    replaced.insert(file.path.clone());
+                }
+            }
+        }
+        for path in plan.destinations() {
+            if self.files.contains_key(&path) {
+                continue;
+            }
+            if path == VEHICLES {
+                if self
+                    .record
+                    .as_ref()
+                    .is_none_or(|r| !r.assets.contains_key(LOGOS))
+                {
+                    let dir = runtime.join(VEHICLES.trim_end_matches('/'));
+                    check_unmanaged_assets(&dir)?;
+                }
+                continue;
+            }
+            let sha256 = transaction::inspect(runtime, &path, cancel)?;
+            if let (Some(pin), Some(expected)) = (&sha256, package.payload.get(&path)) {
+                ensure!(
+                    pin == expected,
+                    "A different file already exists at {path}."
+                );
+            }
+            self.files.insert(path.clone(), FileState { path, sha256 });
+        }
+        Ok(Review {
+            catalog,
+            previous_version,
+            reused_assets,
+            disabled: self.disabled(),
+            replaced: replaced.into_iter().collect(),
+            repaired: repaired.into_iter().collect(),
+            state_sha256: hash(&serde_json::to_vec(&(&self.digest, &self.files))?),
+        })
+    }
+}
+
+pub(super) struct Review {
+    pub catalog: Option<interiors::Catalog>,
+    pub previous_version: Option<String>,
+    pub reused_assets: Vec<String>,
+    pub replaced: Vec<String>,
+    pub repaired: Vec<String>,
+    pub disabled: Vec<String>,
+    pub state_sha256: String,
+}
+
+impl Snapshot {
+    pub(super) fn commit(
+        self,
+        package: &Package,
+        preview: &Preview,
+        staged: Staged,
+        cancel: &CancellationToken,
+    ) -> Result<Summary> {
+        let mut next = Receipt::new(package);
+        let mut desired = package.payload.clone();
+        desired.extend(staged.generated);
+        if let Some(record) = &self.record {
+            for (id, key) in &record.assets {
+                // Uninstall can keep generated data independently of the code.
+                // Carry unselected, retained data through a partial reinstall.
+                if !next.assets.contains_key(id) {
+                    next.assets.insert(id.clone(), key.clone());
+                    for (path, entry) in &record.files {
+                        if asset(path) == Some(id) {
+                            next.files.insert(path.clone(), entry.clone());
+                        }
+                    }
+                } else if preview.reused_assets.contains(id) {
+                    for (path, entry) in &record.files {
+                        if asset(path) == Some(id) {
+                            desired.insert(path.clone(), entry.sha256.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let mut changes = Vec::new();
+        let mut written = BTreeSet::new();
+        for (path, sha256) in desired {
+            let existing = self.files.get(&path);
+            let target = existing.map_or(&path, |s| &s.path);
+            let before = existing.and_then(|s| s.sha256.clone());
+            let old = self.record.as_ref().and_then(|r| r.files.get(&path));
+            let owned = before.is_none() || old.is_some_and(|f| f.owned);
+            if before.as_ref() != Some(&sha256) {
+                ensure!(
+                    owned
+                        && before
+                            .as_ref()
+                            .is_none_or(|pin| old.is_some_and(|f| f.sha256 == *pin)),
+                    "A different file already exists at {target}."
+                );
+                if target != &path {
+                    mods::rename_new(&staged.root.join(&path), &staged.root.join(target))?;
+                }
+                written.insert(if path.starts_with(VEHICLES) {
+                    VEHICLES.into()
+                } else {
+                    target.clone()
+                });
+            }
+            changes.push(Change {
+                path: target.clone(),
+                before,
+                after: Some(sha256.clone()),
+            });
+            next.files.insert(path, Entry { sha256, owned });
+        }
+        if let Some(old) = &self.record {
+            ensure!(
+                old.files.keys().all(|p| next.files.contains_key(p)),
+                "Update would leave obsolete files. Review the installed options."
+            );
+        }
+        let installed = written.len();
+        let reused = preview
+            .paths
+            .len()
+            .checked_sub(installed)
+            .context("Unexpected Six Mods outputs.")?;
+        receipt::publish(
+            &preview.runtime,
+            &staged.root,
+            changes,
+            self.digest,
+            Some(next),
+            cancel,
+        )?;
+        Ok(Summary { installed, reused })
+    }
+
+    fn check_shared(&self, runtime: &Path, extra: Option<&Path>) -> Result<bool> {
+        let default = runtime.join("mods");
+        for folder in std::iter::once(default.as_path()).chain(extra) {
+            if !mods::check_dir(folder)? {
+                continue;
+            }
+            let local = same_file::is_same_file(folder, &default).unwrap_or(false);
+            for entry in fs::read_dir(folder)? {
+                let name = entry?.file_name().to_string_lossy().to_lowercase();
+                let base = name
+                    .strip_suffix(".off")
+                    .or_else(|| name.strip_suffix(".disabled"))
+                    .unwrap_or(&name);
+                if base.starts_with("six_")
+                    && base != "six_core.dll"
+                    && (base.ends_with(".asi") || base.ends_with(".dll"))
+                {
+                    let path = format!("mods/{base}");
+                    let owned = self.record.as_ref().and_then(|r| r.files.get(&path));
+                    if !local
+                        || !owned.is_some_and(|f| {
+                            f.owned && self.files[&path].sha256.as_ref() == Some(&f.sha256)
+                        })
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn remove(
+        self,
+        preview: &Status,
+        remove_data: bool,
+        work: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Removed> {
+        let mut record = self.record.context("Six Mods is not installed.")?;
+        let mut changes = vec![];
+        let mut kept = 0;
+        let mut retained = BTreeSet::new();
+        let recipe = mod_plan::inspect(super::trust::SIX_MODS)?;
+        let core: BTreeSet<_> = recipe
+            .package_files()
+            .filter(|(id, _)| *id == "core")
+            .map(|(_, path)| path)
+            .collect();
+        for (path, file) in &record.files {
+            let current = &self.files[path];
+            let Some(pin) = current.sha256.as_ref() else {
+                continue;
+            };
+            if !file.owned
+                || pin != &file.sha256
+                || (preview.shared_core && core.contains(path.as_str()))
+            {
+                kept += 1;
+            } else if let Some(id) = asset(path)
+                && !remove_data
+            {
+                retained.insert(id);
+                kept += 1;
+            } else {
+                changes.push(Change {
+                    path: current.path.clone(),
+                    before: Some(pin.clone()),
+                    after: None,
+                });
+            }
+        }
+        let removed = changes.len();
+        record.selections.clear();
+        record.assets.retain(|id, _| retained.contains(id.as_str()));
+        record
+            .files
+            .retain(|path, _| asset(path).is_some_and(|id| retained.contains(id)));
+        let next = (!record.files.is_empty()).then_some(record);
+        receipt::publish(&preview.runtime, work, changes, self.digest, next, cancel)?;
+        Ok(Removed { removed, kept })
+    }
+}
+
+// Bind the approved package to each staged payload file, including disabled
+// destinations. Bound decompression cumulatively as in the extraction pass.
+pub(super) fn payload(archive: &[u8], plan: &Plan) -> Result<BTreeMap<String, String>> {
+    use std::io::{self, Read};
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(archive))?;
+    let mut remaining = mod_plan::MAX_PACKAGE_BYTES as u64;
+    let mut hashes = BTreeMap::new();
+    for (from, to) in plan.files() {
+        let file = zip.by_name(from)?;
+        let len = file.size();
+        remaining = remaining
+            .checked_sub(len)
+            .context("Package extraction limit exceeded.")?;
+        let mut hash = Sha256::new();
+        ensure!(
+            io::copy(&mut file.take(len + 1), &mut hash)? == len,
+            "Invalid Six Mods package file."
+        );
+        hashes.insert(to.into(), format!("{:x}", hash.finalize()));
+    }
+    Ok(hashes)
+}

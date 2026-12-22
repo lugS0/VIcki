@@ -1,9 +1,11 @@
 //! Schema 1. A plan describes untrusted requests, never authority to apply them.
 //! No filesystem, network, process or launcher state is available to the planner.
 
+mod assets;
 mod recipe;
 mod validate;
 mod verify;
+pub use assets::AssetKey;
 pub use verify::MAX_PACKAGE_BYTES;
 
 use anyhow::{Context, Result, ensure};
@@ -175,7 +177,31 @@ pub fn plan(text: &str, selections: &[String]) -> Result<Plan> {
     resolve(inspect(text)?, selections, &host, env!("SIX_GAME_VERSION"))
 }
 
-fn resolve(mut manifest: Manifest, selections: &[String], host: &str, game: &str) -> Result<Plan> {
+fn resolve(manifest: Manifest, selections: &[String], host: &str, game: &str) -> Result<Plan> {
+    resolve_inner(manifest, selections, host, game, false)
+}
+
+/// Only for the verified Six Mods installer. On Linux, defer the Windows
+/// importer check until the installer has compared the complete inventory.
+/// This does not authorize running the importer or fetching its inputs.
+pub fn plan_for_reuse(text: &str, selections: &[String]) -> Result<Plan> {
+    let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    resolve_inner(
+        inspect(text)?,
+        selections,
+        &host,
+        env!("SIX_GAME_VERSION"),
+        true,
+    )
+}
+
+fn resolve_inner(
+    mut manifest: Manifest,
+    selections: &[String],
+    host: &str,
+    game: &str,
+    allow_reuse: bool,
+) -> Result<Plan> {
     ensure!(
         manifest.game_build == game,
         "Unsupported game build, expected {game}"
@@ -252,7 +278,12 @@ fn resolve(mut manifest: Manifest, selections: &[String], host: &str, game: &str
             for step in &mut f.prepare {
                 if let Step::PackageTool { platform, args, .. } = step {
                     ensure!(
-                        platform == host,
+                        platform == host
+                            || (allow_reuse
+                                && host == "linux-x86_64"
+                                && platform == "windows-x86_64"
+                                && c.id == "vehicles"
+                                && f.id == "real-car-logos"),
                         "Feature {}/{} requires {platform}",
                         c.id,
                         f.id

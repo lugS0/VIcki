@@ -82,10 +82,23 @@ You can select Six Vehicles in the same installation. On Windows, its optional a
 
 1. Stop the game. Save the correct runtime and game folders in launcher settings. For a signed package, leave the matching `vodka-mod.json.sig` next to `vodka-mod.json`. Select the ZIP and JSON as described above. If you only need the plugin, leave **Real Car Logos** unchecked.
 2. Once any selected inputs are verified, choose **Review installation**. Check the publisher or reviewed build, runtime path, and destination list. The launcher uses the runtime's default `mods/` folder. A directory ending in `/` counts as one destination.
-3. Approve the native files only if you trust them. The optional Windows x64 import also needs separate permission to run `six-logos.exe`. It uses the original game files and verified local inputs to prepare about 3.1 GiB of assets. Like other native programs, the tool runs with your user permissions. The Linux launcher supports the plugin-only selection.
+3. Approve the native files only if you trust them. The optional Windows x64 import also needs separate permission to run `six-logos.exe`. It uses the original game files and verified local inputs to prepare about 3.1 GiB of assets. Like other native programs, the tool runs with your user permissions. The Linux launcher supports the plugin alone or with a previously verified import.
 4. Choose **Install**. You can cancel during preparation or validation. On success, check the refreshed **Mods** list. The launcher leaves **Native mods** and your existing settings unchanged. New plugins can load the next time you play if native loading is enabled.
 
-The installer adds missing files and reuses identical regular files. It stops on a different file, a disabled plugin, an overlapping extra-folder plugin or an existing `vehicle-assets/` directory. Back up your data and resolve conflicts before retrying. The launcher does not upgrade or remove an existing asset directory.
+On first install, the launcher can reuse identical files but leaves ownership with you. It stops on conflicting files, disabled copies outside its record, a plugin in an extra folder that would override the selection, or an unmanaged vehicle import. Back up manual installations and use a fresh runtime if needed.
+
+## Update, repair or uninstall Six Mods
+
+Stop the game and open **Mods → Install mod**. The launcher reads `six-mods-install.json` beside `vodka.exe` and checks the files against their saved hashes. Checking a full vehicle import reads about 3.1 GiB. Keep the record alongside your mods when updating the runtime. It contains file hashes and versions. It never contains your settings, credentials or save data.
+
+| Goal | What to do |
+| --- | --- |
+| Update Six Mods | Select the new approved ZIP and matching manifest. Keep installed choices selected, review replacements and approve the native files. A plugin disabled in **Mods** stays disabled. |
+| Repair missing files | Select the same package. Check the list of files to restore. Back up any modified files and move them aside first. |
+| Reuse generated data | Look for **Reuse verified files**. Intact compatible assets skip the tool, game scan and downloads. A changed data version, format, game build or input hash requires a fresh import. |
+| Uninstall | Review the installed package and confirm removal. The ZIP is unnecessary. Leave **Remove generated files** unchecked to keep those files. You can remove them separately later. |
+
+The launcher keeps player settings, saves, logs, streaming caches, verified downloads, pre-existing files and local edits. It leaves shared Core files in place if another Six plugin still needs them. A reinstall with retained vehicle data requires the matching **Real Car Logos** options. On Linux you can reuse verified assets from a managed Windows installation. Preparing or repairing the vehicle data requires Windows. Both platforms can regenerate the Interiors catalog.
 
 ## Write a native provider
 

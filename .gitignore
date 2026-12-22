@@ -49,6 +49,10 @@ __pycache__/
 /shader-replace/
 /webview/
 /.vodka-install.lock
+/six-mods-install.json
+/.six-install-*/
+/.six-uninstall-*/
+/.mod-recovery-*/
 /bindings.ini
 /game-dir.txt
 /keymappings.xml

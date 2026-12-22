@@ -84,7 +84,7 @@ impl Batches {
 
     // A new selection supersedes hashing for the previous plan. It must not
     // cancel a separately approved file transfer.
-    fn scan(&self) -> Result<CancellationToken> {
+    pub(crate) fn scan(&self) -> Result<CancellationToken> {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         ensure!(slot.active.is_none(), "A mod transfer is already running.");
         slot.scan.cancel();

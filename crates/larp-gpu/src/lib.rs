@@ -18,6 +18,7 @@
 mod submitzones;
 mod submitahead;
 mod hangring;
+mod hitchcpu;
 mod retire_hold;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]

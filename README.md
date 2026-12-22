@@ -57,7 +57,7 @@ Follow the [Linux guide](linux/README.md#desktop-quick-start) to set up the runn
 Six VODKA loads native plugins and exposes the game's resources to them. [Six Mods](https://github.com/lugS0/six-mods) supplies the shared `six_core.dll` and individual `.asi` plugins. For example, the vehicle plugin can ask Six VODKA to substitute a texture when the game reads it.
 
 1. Start the game once without mods, then close it and back up your saves.
-2. Follow the [Six Mods instructions](https://github.com/lugS0/six-mods#readme) to get a compatible build. Copy its `mods/` folder beside `vodka.exe`. You should see `mods/six_core.dll` inside the installation directory.
+2. In launchers with **Mods → Install mod → Browse Six Mods**, choose the plugins you want, download the selected ZIPs and [review the installation](docs/modding.md#browse-six-mods-on-github). This requires a signed Six Mods release. For older launchers or manual setup, follow the [Six Mods instructions](https://github.com/lugS0/six-mods#readme).
 3. In the launcher, open **Mods**, enable **Native mods** and check the core and the plugins you want. Start the game again.
 
 Only install native code you trust. If a problem appears, turn off **Native mods** and restart to compare. See [how the projects work together](docs/modding.md) for the folder layout, optional plugins and logs.

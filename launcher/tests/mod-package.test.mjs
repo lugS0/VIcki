@@ -665,6 +665,201 @@ const split = { ...combined, components: [...combined.components, gps] }
 const splitReview = { manifest: JSON.stringify(split), catalog: split, trust: 'signed', indexSha256 }
 const sameRelease = { ...managed, missing: [], packageSha256: indexSha256, version: split.version }
 
+const remoteRelease = { manifestPath: 'cache/vodka-mod.json', packagePath: 'cache/six-mods-index.json', review: splitReview }
+const coreZip = { id: 'core', file: 'six-core-win64.zip', bytes: 2048, cached: true, sha256: 'b'.repeat(64) }
+const gpsZip = { id: 'gps', file: 'six-gps-win64.zip', bytes: 1024, cached: false, sha256: 'c'.repeat(64) }
+const gpsMiss = { packages: [coreZip, gpsZip], downloadBytes: gpsZip.bytes }
+const gpsHit = { packages: [coreZip, { ...gpsZip, cached: true }], downloadBytes: 0 }
+
+test('release discovery requires a click and rejects unsigned, mismatched and late responses', async () => {
+  let html, next, canceled = 0, requests = 0
+  const { click } = mountInstaller(view => { html = view }, async () => assert.fail())
+  globalThis.backend = name => {
+    switch (name) {
+      case 'managed_mod_status': return null
+      case 'discover_six_mods': requests++; return next
+      case 'cancel_mod_review': canceled++; return Promise.resolve()
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  assert.equal(requests, 0)
+  assert.match(html, /Browse Six Mods/)
+  next = null
+  await click('browse')
+  assert.match(html, /No compatible Six Mods release is available/)
+  assert.match(html, /mod-pkg-zip/)
+  for (next of [
+    { ...remoteRelease, review: { ...splitReview, trust: 'pinned' } },
+    { ...remoteRelease, manifestPath: 'different/vodka-mod.json' },
+  ]) {
+    await click('browse')
+    assert.match(html, /role="alert"/)
+    assert.doesNotMatch(html, /mod-choice-gps/)
+  }
+  const late = Promise.withResolvers()
+  next = late.promise
+  await click('browse')
+  assert.match(html, /Checking for Six Mods releases/)
+  await click('cancel')
+  late.resolve(remoteRelease)
+  await tick()
+  assert.equal(canceled, 1)
+  assert.match(html, /mod-pkg-zip/)
+  assert.doesNotMatch(html, /mod-choice-gps/)
+  await click('back')
+})
+
+test('release browser approves only missing ZIPs then rechecks the signed catalog and waits for native approval', async () => {
+  let html, request, installed, cached = false
+  const calls = []
+  const { click, select, grant } = mountInstaller(view => { html = view }, async () => {})
+  const preview = { ...managedPreview, trust: 'signed', packageSha256: indexSha256, previousVersion: sameRelease.version,
+    paths: ['mods/six_core.dll', 'mods/six_gps.asi'], repaired: [], replaced: [], reusedAssets: [] }
+  globalThis.backend = (name, args) => {
+    calls.push(name)
+    switch (name) {
+      case 'managed_mod_status': return sameRelease
+      case 'discover_six_mods': return remoteRelease
+      case 'plan_six_packages':
+        assert.deepEqual(args, { indexSha256, selections: ['gps'] })
+        return cached ? gpsHit : gpsMiss
+      case 'download_six_packages': request = args; cached = true; return
+      case 'review_mod_package': return splitReview
+      case 'plan_managed_mod_install':
+        return { ...managedPlan, manifest: { ...split, components: [split.components[0], gps] }, reusedAssets: [] }
+      case 'preview_mod_install': return preview
+      case 'install_mod_package': installed = args; return { installed: 1, reused: 10 }
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('browse')
+  assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods'])
+  assert.match(html, /Signed by lugS0/)
+  assert.doesNotMatch(html, /cache\/|mod-pkg-zip|mod-pkg-packages/)
+  await select('gps')
+  assert.deepEqual(calls.slice(2), ['plan_six_packages'])
+  assert.match(html, /data-package-choice="core"[^>]*checked disabled/)
+  assert.match(html, /six-core-win64.zip · 2 KiB · Cached/)
+  assert.match(html, /six-gps-win64.zip · 1 KiB/)
+  assert.match(html, /New downloads<\/dt><dd>1 KiB/)
+  assert.match(html, /mod-pkg-packages/)
+  assert.doesNotMatch(html, /mod-pkg-fetch|mod-pkg-preview/)
+  await click('packages')
+  assert.deepEqual(request.approvedDownloads, [gpsZip.sha256])
+  assert.equal(request.indexSha256, indexSha256)
+  assert.deepEqual(request.selections, ['gps'])
+  assert.deepEqual(calls.slice(3), ['download_six_packages', 'review_mod_package', 'plan_six_packages', 'plan_managed_mod_install'])
+  assert.match(html, /mod-pkg-preview/)
+  assert.doesNotMatch(html, /mod-pkg-packages|mod-consent-native/)
+  preview.previousVersion = '2.0.0-rc.1'
+  await click('preview')
+  assert.match(html, /download plan changed/)
+  assert.doesNotMatch(html, /mod-consent-native|mod-pkg-install/)
+  preview.previousVersion = sameRelease.version
+  await click('retry')
+  assert.equal(calls.filter(c => c === 'download_six_packages').length, 1)
+  await click('preview')
+  await click('install')
+  assert.equal(installed, undefined)
+  await grant('native')
+  await click('install')
+  assert.deepEqual(installed.preview, preview)
+  assert.equal(installed.packagePath, remoteRelease.packagePath)
+  await click('back')
+  assert.match(html, /mod-pkg-zip/)
+  assert.equal(calls.filter(c => c === 'discover_six_mods').length, 1)
+  await click('back')
+})
+
+test('upgrades keep installed features and request separate approval for external inputs after the ZIPs', async () => {
+  let html, zipRequest, external, hit = false
+  const { click } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const vehicleZip = { id: 'vehicles', file: 'six-vehicles-win64.zip', bytes: 4096, sha256: 'e'.repeat(64) }
+  const choices = ['core', 'vehicles', vehicles, all]
+  const calls = []
+  globalThis.backend = (name, args) => {
+    calls.push(name)
+    switch (name) {
+      case 'managed_mod_status': return { ...managed, selections: choices, packageSha256: '7'.repeat(64) }
+      case 'discover_six_mods': return remoteRelease
+      case 'plan_six_packages':
+        assert.deepEqual(args.selections, choices)
+        return { packages: [coreZip, { ...vehicleZip, cached: hit }], downloadBytes: hit ? 0 : vehicleZip.bytes }
+      case 'download_six_packages': zipRequest = args; hit = true; return
+      case 'review_mod_package': return splitReview
+      case 'plan_managed_mod_install': return plan
+      case 'mod_dependency_status': return { cached: [logos.sha256], manual: [] }
+      case 'prepare_mod_dependencies': external = args; return { verified: 2, reused: 1, downloaded: 1, imported: 0 }
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('browse')
+  assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods', 'plan_six_packages'])
+  assert.match(html, /data-package-choice="vehicles\/real-car-logos\/names"[^>]*checked disabled/)
+  assert.doesNotMatch(html, /mod-pkg-fetch|mod-pkg-preview/)
+  await click('packages')
+  assert.deepEqual(zipRequest.approvedDownloads, [vehicleZip.sha256])
+  assert.equal(external, undefined)
+  assert.match(html, /mod-pkg-fetch/)
+  assert.doesNotMatch(html, /mod-pkg-packages|mod-pkg-preview/)
+  await click('fetch')
+  assert.deepEqual(external.approvedDownloads, [names.sha256])
+  assert.equal(external.packagePath, remoteRelease.packagePath)
+  assert.match(html, /mod-pkg-preview/)
+  await click('back')
+  await click('back')
+})
+
+test('canceled and stale package plans cannot authorize another transfer or trust changed release metadata', async () => {
+  let html, request, canceled, downloads = 0, currentReview = splitReview
+  const { click, select } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const late = Promise.withResolvers(), transfer = Promise.withResolvers()
+  let plan = late.promise
+  globalThis.backend = (name, args) => {
+    switch (name) {
+      case 'managed_mod_status': return null
+      case 'discover_six_mods': return remoteRelease
+      case 'plan_six_packages': return plan
+      case 'cancel_mod_review': return Promise.resolve()
+      case 'download_six_packages': request = args; downloads++; return transfer.promise
+      case 'cancel_mod_dependencies': canceled = args.batch; return
+      case 'review_mod_package': return currentReview
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('browse')
+  await select('vehicles')
+  await select('vehicles', false)
+  plan = gpsMiss
+  await select('gps')
+  late.reject('stale error')
+  await tick()
+  assert.doesNotMatch(html, /stale error/)
+  await click('packages')
+  request.onProgress.onmessage({ batch: request.batch, stage: 'download', index: 1, count: 1,
+    bytes: 512, total: 1024, sha256: gpsZip.sha256 })
+  assert.match(renderModPackage(true), /Downloading… · 1\/1/)
+  await click('cancel')
+  assert.equal(canceled, request.batch)
+  transfer.resolve()
+  await tick()
+  assert.equal(state.modsBusy, false)
+  assert.match(html, /mod-pkg-retry/)
+  await click('retry')
+  assert.match(html, /mod-pkg-packages/)
+  assert.equal(downloads, 1)
+  currentReview = { ...splitReview, indexSha256: '4'.repeat(64) }
+  await click('packages')
+  assert.match(html, /Review your selection again/)
+  assert.doesNotMatch(html, /mod-pkg-packages|mod-pkg-preview/)
+  await click('back')
+  await click('back')
+})
+
 test('same-index additions preserve installed options when reselecting their plugin', () => {
   const pkg = new ModPackage()
   pkg.review = splitReview

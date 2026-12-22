@@ -66,7 +66,7 @@ fn redirect_allowed(previous: &[Url], next: &Url) -> bool {
         && next.path() != "/"
 }
 
-fn request(url: &str) -> Result<RequestBuilder> {
+pub(super) fn request(url: &str) -> Result<RequestBuilder> {
     ensure!(automatic(url), "Select a local file for this dependency.");
     let client = Client::builder()
         .https_only(true)

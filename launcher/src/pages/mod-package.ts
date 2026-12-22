@@ -6,7 +6,7 @@ import {
   ModPackage, indexFile, progressContent, renderPackage,
   type InstallPreview, type InstallProgress, type InstallResult,
   type ManagedStatus, type RemovalResult,
-  type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary,
+  type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary, type SixPackages,
 } from '../mod-package'
 import { el, formatDuration } from '../render'
 import { state } from '../state'
@@ -57,19 +57,79 @@ export function renderModPackage(busy: boolean) {
   if (current) return renderPackage(current, busy)
 }
 
-async function review(session: ModPackage) {
+type Release = { manifestPath: string; packagePath: string; review: ModReview }
+
+// Only this button initiates release discovery. Selection, retry and review
+// use the already authenticated metadata for this exact release.
+async function browse(session: ModPackage) {
+  if (session.packagePath || session.manifestPath || session.discovering) return
+  const id = ++revision
+  statusRequest = id
+  session.discovering = true
+  session.error = undefined
+  redraw('mod-pkg-cancel')
+  try {
+    const release = await invoke<Release | null>('discover_six_mods')
+    if (session !== current || id !== revision) return
+    if (!release) {
+      session.error = t('No compatible Six Mods release is available.')
+      return
+    }
+    const { manifestPath, packagePath, review: next } = release
+    const dir = packagePath.slice(0, -indexFile.length)
+    if (!/[\\/]$/.test(dir) || packagePath !== dir + indexFile || manifestPath !== dir + 'vodka-mod.json' ||
+      next.catalog.id !== 'six-mods' || next.trust !== 'signed' || !next.indexSha256 || !/^[a-f0-9]{64}$/.test(next.indexSha256)) {
+      throw new Error(t('Only approved Six Mods packages can be installed.'))
+    }
+    session.packagePath = packagePath
+    session.manifestPath = manifestPath
+    session.remoteIndex = next.indexSha256
+    session.discovering = false
+    statusRequest = undefined
+    await review(session, next)
+  } catch (error) {
+    if (session === current && id === revision) session.error = backendText(String(error))
+  } finally {
+    if (statusRequest === id) statusRequest = undefined
+    if (session === current && id === revision) {
+      session.discovering = false
+      redraw('mod-pkg-browse')
+    }
+  }
+}
+
+function packageSelections(session: ModPackage) {
+  return { indexSha256: session.remoteIndex, selections: [...session.selections] }
+}
+
+function checkedPackages(session: ModPackage, plan: SixPackages) {
+  const selected = new Set(['core', ...[...session.selections].map(s => s.split('/')[0])])
+  let bytes = 0
+  for (const pkg of plan.packages) {
+    if (!selected.delete(pkg.id) || pkg.file !== `six-${pkg.id}-win64.zip` || !/^[a-f0-9]{64}$/.test(pkg.sha256) ||
+      !Number.isSafeInteger(pkg.bytes) || pkg.bytes <= 0 || typeof pkg.cached !== 'boolean') return false
+    if (!pkg.cached) bytes += pkg.bytes
+  }
+  return !selected.size && bytes === plan.downloadBytes
+}
+
+async function review(session: ModPackage, discovered?: ModReview) {
   if (!session.manifestPath || !session.packagePath) { redraw(); return }
-  if (session.checking && session.plan) cancelStatus()
+  if (session.checking && (session.remoteIndex || session.plan)) cancelStatus()
   const id = ++revision
   const valid = () => current === session && id === revision
   session.checking = true
-  session.error = session.result = session.plan = session.sources = session.confirmation = undefined
+  session.error = session.result = session.plan = session.sources = session.confirmation = session.packages = undefined
   redraw()
   try {
     if (!session.review) {
       const { manifestPath, packagePath } = session
-      const next = await invoke<ModReview>('review_mod_package', { manifestPath, packagePath })
+      const next = discovered ?? await invoke<ModReview>('review_mod_package', { manifestPath, packagePath })
       if (!valid()) return
+      if (session.remoteIndex && (next.indexSha256 !== session.remoteIndex || next.trust !== 'signed' ||
+        next.catalog.id !== 'six-mods' || (session.previousManifest && session.previousManifest !== next.manifest))) {
+        throw new Error(t('The required tools or files changed. Review your selection again.'))
+      }
       if (session.previousManifest !== next.manifest || session.previousIndex !== next.indexSha256) {
         session.selections.clear()
         session.local.clear()
@@ -84,6 +144,16 @@ async function review(session: ModPackage) {
       if (!session.trusted && session.catalogPath) session.setCatalog('')
     }
     if (!session.selections.size) { cancelStatus(); return }
+    if (session.remoteIndex) {
+      statusRequest = id
+      const packages = await invoke<SixPackages>('plan_six_packages', packageSelections(session))
+      if (!valid()) return
+      if (!checkedPackages(session, packages)) {
+        throw new Error(t('The required tools or files changed. Review your selection again.'))
+      }
+      session.packages = packages
+      if (packages.downloadBytes) return
+    }
     const args = { manifest: session.review.manifest, selections: [...session.selections] }
     const managed = session.trusted && session.managed
     if (managed) statusRequest = id
@@ -166,7 +236,7 @@ function invalidate(session: ModPackage, error: unknown) {
   const message = String(error)
   const canceled = message === 'Mod installation canceled.' || message === 'Mod dependency transfer canceled.'
   session.error = session.canceling && canceled ? t('Operation canceled') : backendText(message)
-  session.review = session.plan = session.sources = session.confirmation = session.result = undefined
+  session.review = session.plan = session.sources = session.confirmation = session.result = session.packages = undefined
 }
 
 function releaseBatch(session: ModPackage, focus: string) {
@@ -178,13 +248,10 @@ function releaseBatch(session: ModPackage, focus: string) {
   else views.updateChrome()
 }
 
-async function prepare(session: ModPackage) {
-  if (session.checking || !session.plan?.downloads.length || !session.sources || !session.review) return
-  const { localFiles, approvedDownloads, missing } = session.transfer()
-  if (missing) return
+function startTransfer(session: ModPackage) {
   const batch = Date.now()
   const onProgress = new Channel<ModProgress>(progress => {
-    if (session.batch !== batch || progress.batch !== batch || session.canceling) return
+    if (session !== current || session.batch !== batch || progress.batch !== batch || session.canceling) return
     session.progress = progress
     const host = el('mod-pkg-progress')
     if (host) host.innerHTML = progressContent(session)
@@ -193,6 +260,37 @@ async function prepare(session: ModPackage) {
   session.error = session.result = undefined
   state.modsBusy = true
   redraw('mod-pkg-cancel')
+  return { batch, onProgress }
+}
+
+async function downloadPackages(session: ModPackage) {
+  if (session.checking || !session.remoteIndex || !session.trusted || !session.packages?.downloadBytes) return
+  const approvedDownloads = session.packages.packages.filter(p => !p.cached).map(p => p.sha256)
+  const { batch, onProgress } = startTransfer(session)
+  try {
+    await invoke('download_six_packages', { ...packageSelections(session), approvedDownloads, batch, onProgress })
+    if (session.canceling) {
+      invalidate(session, 'Mod dependency transfer canceled.')
+      return
+    }
+  } catch (error) {
+    invalidate(session, error)
+    return
+  } finally {
+    releaseBatch(session, session.error ? 'mod-pkg-retry' : 'mod-pkg-title')
+  }
+  // Reopen both signatures and recompute the cache inventory. A new miss
+  // requires a fresh download approval, even after a successful transfer.
+  if (session !== current) return
+  session.review = undefined
+  await review(session)
+}
+
+async function prepare(session: ModPackage) {
+  if (session.checking || !session.plan?.downloads.length || !session.sources || !session.review) return
+  const { localFiles, approvedDownloads, missing } = session.transfer()
+  if (missing) return
+  const { batch, onProgress } = startTransfer(session)
   try {
     session.result = await invoke<ModSummary>('prepare_mod_dependencies', {
       ...packageArgs(session), localFiles, approvedDownloads, batch, onProgress,
@@ -228,6 +326,9 @@ async function previewInstall(session: ModPackage) {
     const preview = await invoke<InstallPreview>('preview_mod_install', installArgs(session))
     if (session !== current || id !== revision) return
     const index = session.review!.indexSha256
+    if (session.remoteIndex && preview.previousVersion !== (session.managed?.selections.length ? session.managed.version : null)) {
+      throw new Error(t('The Six Mods download plan changed. Review the packages again.'))
+    }
     if (index ? preview.trust !== 'signed' || preview.packageSha256 !== index
       : preview.trust !== 'pinned' && preview.trust !== 'signed') {
       throw new Error(t('Only approved Six Mods packages can be installed.'))
@@ -328,7 +429,13 @@ async function uninstall(session: ModPackage, refreshMods: () => Promise<void>) 
 }
 
 async function action(session: ModPackage, key: string, locked: () => boolean, refreshMods: () => Promise<void>) {
-  if (key === 'cancel' && !session.removal && session.batch && !session.canceling && session.confirmation?.stage !== 'installing') {
+  if (key === 'cancel' && !session.batch && (session.discovering || (session.remoteIndex && session.checking))) {
+    ++revision
+    cancelStatus()
+    session.discovering = session.checking = false
+    invalidate(session, t('Operation canceled'))
+    redraw(session.remoteIndex ? 'mod-pkg-retry' : 'mod-pkg-browse')
+  } else if (key === 'cancel' && !session.removal && session.batch && !session.canceling && session.confirmation?.stage !== 'installing') {
     const batch = session.batch
     session.canceling = true
     redraw()
@@ -351,9 +458,13 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
       return
     }
     cancelStatus()
+    if (session.remoteIndex || session.discovering) {
+      await openModPackage()
+      return
+    }
     current = undefined
     redraw('mods-install')
-  } else if (!locked() && !session.loading && !session.batch) {
+  } else if (!locked() && !session.loading && !session.batch && !session.discovering) {
     if (session.removal) {
       if (key === 'confirm-removal') await uninstall(session, refreshMods)
     } else if (session.confirmation) {
@@ -365,7 +476,9 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
       ++revision
       session.removal = { removeData: false }
       redraw('mod-pkg-title')
-    } else if (key === 'preview') await previewInstall(session)
+    } else if (key === 'browse') await browse(session)
+    else if (key === 'packages') await downloadPackages(session)
+    else if (key === 'preview') await previewInstall(session)
     else if (key === 'fetch') await prepare(session)
     else if (key === 'retry') await review(session)
     else if (['manifest', 'zip', 'catalog', 'generate'].includes(key) || key.startsWith('file-') || key.startsWith('clear-')) {

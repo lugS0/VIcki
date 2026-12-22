@@ -2,6 +2,7 @@
 //! run its preparation tools or write to the game, runtime or active mods folders.
 
 mod cache;
+pub(crate) mod releases;
 #[cfg(test)]
 mod tests;
 mod transfer;

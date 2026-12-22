@@ -1,4 +1,12 @@
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "Sfoglia Six Mods su GitHub o scegli i file locali.",
+  "A newer version of Six Mods is already installed.": "È già installata una versione più recente di Six Mods.",
+  "Browse Six Mods": "Sfoglia Six Mods",
+  "Checking for Six Mods releases\u2026": "Ricerca delle versioni di Six Mods…",
+  "No compatible Six Mods release is available.": "Nessuna versione compatibile di Six Mods disponibile.",
+  "Could not check Six Mods releases on GitHub.": "Impossibile controllare le versioni di Six Mods su GitHub.",
+  "Invalid Six Mods release metadata.": "Metadati della versione di Six Mods non validi.",
+  "The Six Mods download plan changed. Review the packages again.": "Il piano di download di Six Mods è cambiato. Ricontrolla i pacchetti.",
   "Confirm removal": "Conferma rimozione",
   "Files to replace": "File da sostituire",
   "Files to restore": "File da ripristinare",

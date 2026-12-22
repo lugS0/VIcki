@@ -1,6 +1,14 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "在 GitHub 上瀏覽 Six Mods，或選擇本機檔案。",
+  "A newer version of Six Mods is already installed.": "已安裝較新版本的 Six Mods。",
+  "Browse Six Mods": "瀏覽 Six Mods",
+  "Checking for Six Mods releases\u2026": "正在檢查 Six Mods 版本…",
+  "No compatible Six Mods release is available.": "沒有可用的相容 Six Mods 版本。",
+  "Could not check Six Mods releases on GitHub.": "無法在 GitHub 上檢查 Six Mods 版本。",
+  "Invalid Six Mods release metadata.": "Six Mods 版本中繼資料無效。",
+  "The Six Mods download plan changed. Review the packages again.": "Six Mods 下載計畫已變更。請重新檢查套件。",
   "Confirm removal": "確認移除",
   "Files to replace": "將取代的檔案",
   "Files to restore": "將還原的檔案",

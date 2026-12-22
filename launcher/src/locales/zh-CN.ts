@@ -1,5 +1,13 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "在 GitHub 上浏览 Six Mods，或选择本地文件。",
+  "A newer version of Six Mods is already installed.": "已安装更新版本的 Six Mods。",
+  "Browse Six Mods": "浏览 Six Mods",
+  "Checking for Six Mods releases\u2026": "正在检查 Six Mods 版本…",
+  "No compatible Six Mods release is available.": "没有可用的兼容 Six Mods 版本。",
+  "Could not check Six Mods releases on GitHub.": "无法在 GitHub 上检查 Six Mods 版本。",
+  "Invalid Six Mods release metadata.": "Six Mods 版本元数据无效。",
+  "The Six Mods download plan changed. Review the packages again.": "Six Mods 下载计划已更改。请重新检查软件包。",
   "Confirm removal": "确认移除",
   "Files to replace": "将替换的文件",
   "Files to restore": "将恢复的文件",

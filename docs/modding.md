@@ -54,9 +54,20 @@ If the launcher lists no plugins, check for an extra `mods/mods/` level. Keep se
 
 ## Review a mod package and get its dependencies
 
-Open **Mods → Install mod** to review a local package. You can review any supported manifest and cache its dependencies. A [signed Six Mods index](mod-manifest.md#approved-six-mods-installations) supports Core and all nine plugins. The combined ZIP still supports Core, Vehicles and Interiors.
+Open **Mods → Install mod** to browse Six Mods or review a local package. You can review any supported manifest and cache its dependencies. A [signed Six Mods index](mod-manifest.md#approved-six-mods-installations) supports Core and all nine plugins. The combined ZIP still supports Core, Vehicles and Interiors.
+
+### Browse Six Mods on GitHub
+
+1. Stop the game and save the runtime folder in Settings. Choose **Browse Six Mods** to check [lugS0/six-mods releases](https://github.com/lugS0/six-mods/releases). The launcher checks GitHub only when you ask. This step retrieves release details, two JSON files and their signatures.
+2. Check the displayed version and publisher. Select the plugins you want. Each selected plugin shows its ZIP name and size. Core is included once. **New downloads** counts only the ZIPs missing from the verified cache.
+3. Choose **Download and verify**. You can cancel and retry. Completed ZIPs stay cached. The launcher skips this step if every selected ZIP is already verified.
+4. Review external inputs separately. For example, Real Car Logos requires its own download approval or a local file. Choose **Review installation** to check destinations and approve native code and any required preparation tools.
+
+Stable launchers consider stable releases. Prerelease launchers also consider release candidates. If there is no compatible published release, you can still use local files. The browser declines older versions than the installed managed set. Use the local workflow if you intentionally need to roll back.
 
 ### Install individual Six Mods plugins
+
+Use this offline workflow if you already have the release files.
 
 1. From a single signed Six Mods release, put `six-mods-index.json`, `six-mods-index.json.sig`, `vodka-mod.json` and `vodka-mod.json.sig` together in a new folder.
 2. Add `six-core-win64.zip` and the ZIP for each plugin you want. For example, add `six-gps-win64.zip` and `six-story-win64.zip` for GPS and Story. Keep the original names and leave the archives intact. The launcher reads them locally.

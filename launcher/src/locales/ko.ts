@@ -1,6 +1,14 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "GitHub에서 Six Mods를 둘러보거나 로컬 파일을 선택하세요.",
+  "A newer version of Six Mods is already installed.": "더 최신 버전의 Six Mods가 이미 설치되어 있습니다.",
+  "Browse Six Mods": "Six Mods 둘러보기",
+  "Checking for Six Mods releases\u2026": "Six Mods 릴리스 확인 중…",
+  "No compatible Six Mods release is available.": "호환되는 Six Mods 릴리스가 없습니다.",
+  "Could not check Six Mods releases on GitHub.": "GitHub에서 Six Mods 릴리스를 확인할 수 없습니다.",
+  "Invalid Six Mods release metadata.": "Six Mods 릴리스 정보가 올바르지 않습니다.",
+  "The Six Mods download plan changed. Review the packages again.": "Six Mods 다운로드 계획이 변경되었습니다. 패키지를 다시 확인하세요.",
   "Confirm removal": "삭제 확인",
   "Files to replace": "교체할 파일",
   "Files to restore": "복원할 파일",

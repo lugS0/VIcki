@@ -18,6 +18,10 @@ type Catalog = {
 }
 type InstallTrust = 'pinned' | 'signed'
 export type ModReview = { manifest: string; catalog: Catalog; trust: InstallTrust | 'unverified'; indexSha256?: string }
+export type SixPackages = {
+  packages: { id: string; file: string; bytes: number; sha256: string; cached: boolean }[]
+  downloadBytes: number
+}
 export type ModPlan = {
   platform: string; manifest: Catalog; downloads: Source[]; estimatedOutputBytes: number
   reusedAssets?: string[]
@@ -71,6 +75,9 @@ export class ModPackage {
   review?: ModReview
   previousManifest?: string
   previousIndex?: string
+  discovering = false
+  remoteIndex?: string
+  packages?: SixPackages
   selections = new Set<string>()
   plan?: ModPlan
   sources?: ModSources
@@ -100,6 +107,7 @@ export class ModPackage {
   get ready() {
     const { sources, plan } = this
     return this.trusted && !this.batch && !this.checking && !!sources && !!plan &&
+      (!this.remoteIndex || this.packages?.downloadBytes === 0) &&
       plan.manifest.components.length > 0 &&
       plan.manifest.components.every(c => this.review?.indexSha256
         ? plugins.has(c.id) : ['core', 'vehicles', 'interiors'].includes(c.id)) &&
@@ -197,7 +205,8 @@ function catalogPicker(session: ModPackage, busy: boolean) {
 }
 
 function components(session: ModPackage, busy: boolean) {
-  const active = session.plan?.manifest.components ?? []
+  const active = session.plan?.manifest.components ?? session.review!.catalog.components.filter(c =>
+    session.remoteIndex && session.selections.has(c.id))
   function choice(key: string, label: string, note: string, required = false) {
     if (session.installed(key)) required = true
     return `<label class="mod-choice">
@@ -229,7 +238,11 @@ function components(session: ModPackage, busy: boolean) {
         ${enabled && inputs ? `<div class="mod-options">${inputs}</div>` : ''}</div>`
     }).join('')
     const installed = session.sameIndex && session.managed?.selections.includes(c.id)
-    const note = parent ? t('Required by {0}', parent.name) : installed ? t('Installed v{0}', session.managed!.version) : ''
+    const zip = session.packages?.packages.find(item => item.id === c.id)
+    const note = [
+      parent ? t('Required by {0}', parent.name) : installed ? t('Installed v{0}', session.managed!.version) : '',
+      zip?.file, zip && formatBytes(zip.bytes), zip?.cached && t('Cached'),
+    ].filter(Boolean).join(' · ')
     return `<section class="mod-component">${choice(c.id, c.name, note, !!parent)}${features}</section>`
   }).join('')
 }
@@ -256,10 +269,11 @@ export function progressContent(session: ModPackage) {
   const p = session.progress
   if (!p || !p.index) return tx('Verifying archive files')
   const source = session.plan?.downloads.find(d => d.sha256 === p.sha256)
-  const name = source && baseName(session.local.get(p.sha256) ?? source.url)
+  const name = source ? baseName(session.local.get(p.sha256) ?? source.url)
+    : session.packages?.packages.find(item => item.sha256 === p.sha256)?.file
   const status = p.stage === 'download' ? t('Downloading…') : p.stage === 'verified' ? t('Verified') : t('Verifying SHA-256 checksum…')
   return `<span>${esc(status)} · ${p.index}/${p.count}</span>
-    <bdi>${esc(name)}</bdi>
+    <bdi>${esc(name ?? '')}</bdi>
     <progress aria-label="${esc(status)}" value="${p.bytes}" max="${p.total || 1}"></progress>
     <span>${esc(formatBytes(p.bytes))} / ${esc(formatBytes(p.total))}</span>`
 }
@@ -278,8 +292,14 @@ function summary(session: ModPackage, busy: boolean) {
   if (session.batch) {
     action = `<div id="mod-pkg-progress" role="status">${progressContent(session)}</div>`
       + button('cancel', t('Cancel'), session.canceling)
+  } else if (session.discovering || (session.remoteIndex && checking)) {
+    action = `<p role="status">${session.discovering ? tx('Checking for Six Mods releases…') : tx('Checking…')}</p>` +
+      button('cancel', t('Cancel'), false)
   } else if (checking) action = `<p role="status">${tx('Checking…')}</p>`
-  else if (result) {
+  else if (session.packages?.downloadBytes) {
+    action = `<dl><div><dt>${tx('New downloads')}</dt><dd>${esc(formatBytes(session.packages.downloadBytes))}</dd></div></dl>` +
+      button('packages', t('Download and verify'), busy, 'primary', icons.download)
+  } else if (result) {
     action = `<p role="status" class="mod-verified">${icons.check}${tx('{0}/{1} Verified', result.verified, plan!.downloads.length)}</p>
       <p>${tx('Files cached. No mods were activated.')}</p>`
   } else if (plan?.downloads.length && session.sources && !session.ready) {
@@ -449,23 +469,29 @@ function installation(session: ModPackage, busy: boolean) {
 export function renderPackage(session: ModPackage, busy: boolean) {
   const { review, plan, sources, confirmation } = session
   const catalog = review?.catalog
+  const initial = !session.packagePath && !session.manifestPath
+  const localHint = tx('Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.')
   const title = session.removal ? (session.managed!.selections.length ? tx('Uninstall Six Mods?') : tx('Remove generated files'))
-    : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : tx('Install mod')
+    : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : session.remoteIndex ? tx('Browse Six Mods') : tx('Install mod')
   const hint = confirmation ? (confirmation.outcome ? tx('Installed') : tx('Review installation'))
-    : !review ? tx('Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.')
+    : initial ? tx('Browse Six Mods on GitHub or choose local files.')
+    : !review ? (session.remoteIndex ? '' : localHint)
     : session.trusted ? tx('Select components to review dependencies.')
     : tx('Review and cache dependencies. No mod will be installed or run.')
+  const disabled = busy || session.loading || session.discovering
   const filesView = review ? `<details class="mod-package-files"><summary>${text(review.indexSha256 ? indexFile : review.catalog.package.file)} · ${text(review.catalog.gameBuild)}</summary>
-    <code dir="ltr">SHA-256 ${esc(review.indexSha256 ?? review.catalog.package.sha256)}</code>${files(session, busy)}</details>`
-    : files(session, busy || session.loading)
+    <code dir="ltr">SHA-256 ${esc(review.indexSha256 ?? review.catalog.package.sha256)}</code>${session.remoteIndex ? '' : files(session, busy)}</details>`
+    : session.remoteIndex ? '' : files(session, disabled)
   return `<div class="mods-page mod-package" id="mod-package">
     <div class="page-head">
       <div><h1 id="mod-pkg-title" tabindex="-1">${title}</h1>
-      ${session.removal ? '' : `<p>${hint}</p>`}</div>
+      ${session.removal || !hint ? '' : `<p>${hint}</p>`}</div>
       ${button('back', t('Back'), !!session.batch)}
     </div>
     <div class="page-cols">${session.removal ? removal(session, busy) : confirmation ? installation(session, busy) : `<div class="page-main">
-      ${!session.packagePath && !session.manifestPath ? management(session, busy) : ''}
+      ${initial ? management(session, disabled) + `<div class="mod-buttons mod-maintenance">
+        ${button('browse', t('Browse Six Mods'), disabled, 'primary', icons.download)}
+      </div><p class="mod-note">${localHint}</p>` : ''}
       ${filesView}
       ${review ? `<h2>${tx('Components')}</h2>${components(session, busy)}` : ''}
       ${plan?.downloads.length && sources ? `<h2>${tx('Dependencies')}</h2>

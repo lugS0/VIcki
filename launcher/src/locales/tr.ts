@@ -1,4 +1,12 @@
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "GitHub’da Six Mods’a göz atın veya yerel dosyaları seçin.",
+  "A newer version of Six Mods is already installed.": "Six Mods’un daha yeni bir sürümü zaten yüklü.",
+  "Browse Six Mods": "Six Mods’a göz at",
+  "Checking for Six Mods releases\u2026": "Six Mods sürümleri kontrol ediliyor…",
+  "No compatible Six Mods release is available.": "Uyumlu bir Six Mods sürümü yok.",
+  "Could not check Six Mods releases on GitHub.": "GitHub’daki Six Mods sürümleri kontrol edilemedi.",
+  "Invalid Six Mods release metadata.": "Six Mods sürüm bilgileri geçersiz.",
+  "The Six Mods download plan changed. Review the packages again.": "Six Mods indirme planı değişti. Paketleri yeniden inceleyin.",
   "Confirm removal": "Kaldırmayı onayla",
   "Files to replace": "Değiştirilecek dosyalar",
   "Files to restore": "Geri yüklenecek dosyalar",

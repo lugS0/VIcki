@@ -1,4 +1,12 @@
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "تصفح Six Mods على GitHub أو اختر ملفات محلية.",
+  "A newer version of Six Mods is already installed.": "هناك إصدار أحدث من Six Mods مثبت بالفعل.",
+  "Browse Six Mods": "تصفح Six Mods",
+  "Checking for Six Mods releases\u2026": "جارٍ البحث عن إصدارات Six Mods…",
+  "No compatible Six Mods release is available.": "لا يوجد إصدار متوافق من Six Mods.",
+  "Could not check Six Mods releases on GitHub.": "تعذر التحقق من إصدارات Six Mods على GitHub.",
+  "Invalid Six Mods release metadata.": "بيانات إصدار Six Mods غير صالحة.",
+  "The Six Mods download plan changed. Review the packages again.": "تغيّرت خطة تنزيل Six Mods. راجع الحزم مجددًا.",
   "Confirm removal": "تأكيد الإزالة",
   "Files to replace": "ملفات ستُستبدل",
   "Files to restore": "ملفات ستُستعاد",

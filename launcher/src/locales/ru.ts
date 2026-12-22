@@ -1,5 +1,13 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Browse Six Mods on GitHub or choose local files.": "Просмотрите Six Mods на GitHub или выберите локальные файлы.",
+  "A newer version of Six Mods is already installed.": "Уже установлена более новая версия Six Mods.",
+  "Browse Six Mods": "Обзор Six Mods",
+  "Checking for Six Mods releases\u2026": "Проверка выпусков Six Mods…",
+  "No compatible Six Mods release is available.": "Нет совместимых выпусков Six Mods.",
+  "Could not check Six Mods releases on GitHub.": "Не удалось проверить выпуски Six Mods на GitHub.",
+  "Invalid Six Mods release metadata.": "Неверные метаданные выпуска Six Mods.",
+  "The Six Mods download plan changed. Review the packages again.": "План загрузки Six Mods изменился. Проверьте пакеты ещё раз.",
   "Confirm removal": "Подтвердить удаление",
   "Files to replace": "Файлы для замены",
   "Files to restore": "Файлы для восстановления",

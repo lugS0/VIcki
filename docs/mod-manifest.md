@@ -18,6 +18,21 @@ Schema 1 supports `core`, `activities`, `coop`, `districts`, `gps`, `interiors`,
 
 The launcher commands `inspect_mod_index` and `plan_mod_downloads` each verify the original UTF-8 bytes with the pinned publisher key in the SSH namespace `six-mods-index-v1`. They check the expected release version, game build, source commit format and full package list. Edited JSON, unsigned previews and signatures for `vodka-mod.json` fail verification. A preview reads only the index and signature. It cannot download, verify ZIP contents, install files or authorize helper tools.
 
+## Browse and cache a release
+
+`discover_six_mods` checks the first 100 public releases of `lugS0/six-mods` on request. It compares versions numerically, excludes drafts, betas and combined-only releases, and allows RCs on prerelease launchers. A malformed newest candidate stops discovery. The launcher verifies both signed documents, the selected tag and the inventory before showing the catalog.
+
+`plan_six_packages` accepts the signed index digest and selectors. It resolves prerequisites and verifies the length and SHA-256 of cached ZIPs. `download_six_packages` repeats this check and requires the exact missing digests approved by the player. The launcher constructs the URLs using the repository, release version and canonical filenames. The webview cannot choose a download URL or destination. Only the existing GitHub release CDN redirect is permitted.
+
+Each verified archive is published to `six-mod-packages-v1/<index-sha256>/` in the application cache. A canceled transfer can leave previously verified ZIPs available. Retry recalculates the selection and asks for approval again before any further download. To reclaim disk space, close the launcher and remove this cache folder. Installed plugins, generated data and the separate external input cache are unaffected. See [the player workflow](modding.md#browse-six-mods-on-github).
+
+The first optional check below contacts GitHub and verifies any available release metadata without fetching plugin ZIPs. The second uses the same signed local fixture as [the split installation test](#test-a-local-split-release) and exercises cache hits, cancellation and selective repair without network access.
+
+```sh
+cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml public_six_mods_discovery -- --ignored --nocapture
+cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml offline_release_downloads -- --ignored --nocapture
+```
+
 ## Try Six Vehicles
 
 Run from the repository root with the [launcher build prerequisites](../README.md#build-from-source). The [Six Vehicles example](examples/six-vehicles/vodka-mod.json) describes the shared core and one plugin from a Six Mods Windows x64 package. The other plugins in the archive remain unselected. The example pins one specific build. A freshly rebuilt ZIP or tool can have a different checksum.

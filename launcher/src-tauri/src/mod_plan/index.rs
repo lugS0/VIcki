@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const NAMESPACE: &str = "six-mods-index-v1";
-const PACKAGES: [&str; 10] = [
+pub const PACKAGES: [&str; 10] = [
     "core",
     "activities",
     "coop",
@@ -57,12 +57,12 @@ struct Asset {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Package {
-    id: String,
+pub struct Package {
+    pub id: String,
     requires: Vec<String>,
-    file: String,
-    bytes: u64,
-    sha256: String,
+    pub file: String,
+    pub bytes: u64,
+    pub sha256: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,6 +77,12 @@ pub struct DownloadPlan {
     source: String,
     downloads: Vec<Package>,
     download_bytes: u64,
+}
+
+impl DownloadPlan {
+    pub fn packages(&self) -> &[Package] {
+        &self.downloads
+    }
 }
 
 fn asset(file: &str, expected: &str, bytes: u64, limit: usize, sha256: &str) -> Result<()> {

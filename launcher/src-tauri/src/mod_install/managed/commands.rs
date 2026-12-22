@@ -16,6 +16,22 @@ fn runtime(config: &Config) -> Result<&Path> {
     Ok(root)
 }
 
+// Discovery only needs the local receipt. Avoid rehashing large generated
+// inventories until the user selects plugins for an installation.
+pub(crate) fn installed_version(
+    launcher: &Launcher,
+    cancel: &CancellationToken,
+) -> Result<Option<String>> {
+    let Ok(config) = saved(launcher) else {
+        return Ok(None);
+    };
+    let Ok(root) = runtime(&config) else {
+        return Ok(None);
+    };
+    Ok(receipt::read(root, cancel)?
+        .and_then(|(_, record)| (!record.selections.is_empty()).then_some(record.version)))
+}
+
 #[tauri::command]
 pub(crate) async fn managed_mod_status(state: State<'_, Launcher>) -> Reply<Option<Status>> {
     let launcher = state.inner().clone();

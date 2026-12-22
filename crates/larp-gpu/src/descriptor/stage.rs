@@ -1027,32 +1027,91 @@ fn long_history_bounds_single_view_checks_without_missing_overlaps() {
 }
 
 /// Hashes a record's two words; and the keys of the per-list maps
-/// (`crate::host::FastMap`): pointers, addresses and small numbers, each
-/// word mixed once (no SipHash).
+/// (`crate::host::FastMap`): pointers, addresses, small numbers and byte
+/// slices hashed in 8-byte chunks (no SipHash).
 #[derive(Default)]
 pub(crate) struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
+    #[inline]
     fn finish(&self) -> u64 {
         self.0
     }
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in chunks.by_ref() {
+            let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+            self.write_u64(word);
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut tail = [0u8; 8];
+            tail[..rem.len()].copy_from_slice(rem);
+            self.write_u64(u64::from_ne_bytes(tail));
+            // Mix tail length so `[0]` and `[0, 0]` do not collide.
+            self.write_u64(rem.len() as u64);
         }
     }
+    #[inline]
     fn write_u64(&mut self, x: u64) {
         let h = (self.0 ^ x ^ (x >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         self.0 = h ^ (h >> 29);
     }
+    #[inline]
     fn write_usize(&mut self, x: usize) {
         self.write_u64(x as u64);
     }
+    #[inline]
     fn write_u32(&mut self, x: u32) {
         self.write_u64(u64::from(x));
     }
+    #[inline]
+    fn write_u16(&mut self, x: u16) {
+        self.write_u64(u64::from(x));
+    }
+    #[inline]
     fn write_u8(&mut self, x: u8) {
         self.write_u64(u64::from(x));
+    }
+    #[inline]
+    fn write_i32(&mut self, x: i32) {
+        self.write_u64(x as u32 as u64);
+    }
+    #[inline]
+    fn write_i64(&mut self, x: i64) {
+        self.write_u64(x as u64);
+    }
+    #[inline]
+    fn write_u128(&mut self, x: u128) {
+        self.write_u64(x as u64);
+        self.write_u64((x >> 64) as u64);
+    }
+}
+
+#[cfg(test)]
+mod key_hasher_tests {
+    use super::KeyHasher;
+    use std::hash::Hasher;
+
+    fn hash_bytes(bytes: &[u8]) -> u64 {
+        let mut h = KeyHasher::default();
+        h.write(bytes);
+        h.finish()
+    }
+
+    #[test]
+    fn key_hasher_chunks_bytes_and_separates_tail_lengths() {
+        let a = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(hash_bytes(&a), hash_bytes(&a));
+        assert_ne!(hash_bytes(&[0]), hash_bytes(&[0, 0]));
+        assert_ne!(hash_bytes(&[1, 2, 3, 4, 5, 6, 7, 8]), hash_bytes(&[1, 2, 3, 4, 5, 6, 7, 9]));
+        assert_ne!(hash_bytes(&a), hash_bytes(&[1, 2, 3, 4, 5, 6, 7, 8, 10]));
+        let mut h1 = KeyHasher::default();
+        h1.write_u128(0x0123_4567_89ab_cdef_fedc_ba98_7654_3210);
+        let mut h2 = KeyHasher::default();
+        h2.write_u128(0x0123_4567_89ab_cdef_fedc_ba98_7654_3211);
+        assert_ne!(h1.finish(), h2.finish());
     }
 }
 

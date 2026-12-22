@@ -179,7 +179,7 @@ static LIMIT_SAID: AtomicBool = AtomicBool::new(false);
 /// registration must precede that clear, before the slot enters QUEUE.
 #[derive(Default)]
 struct Holds {
-    slots: Mutex<HashSet<u64>>,
+    slots: Mutex<crate::host::FastSet<u64>>,
     any: AtomicBool,
 }
 

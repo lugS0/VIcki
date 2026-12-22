@@ -76,7 +76,7 @@ fn shape(inputs: &Inputs, geometries: &[Geometry]) -> Option<Key> {
 // The map compares full slices, including on hash collisions. The clock
 // shares their allocation and can sweep reference bits without rehashing.
 #[derive(Default)]
-struct Clock<S = RandomState> {
+struct Clock<S = crate::host::FastHash> {
     entries: HashMap<Arc<[u64]>, (Info, usize), S>,
     slots: Vec<(Arc<[u64]>, bool)>,
     hand: usize,

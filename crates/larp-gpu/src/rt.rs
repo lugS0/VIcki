@@ -3468,9 +3468,9 @@ struct Shown {
 /// and what it shows (`None`: awaiting first initialization or a remake after eviction).
 #[derive(Default)]
 struct Slots {
-    by_handle: HashMap<u64, (u64, Option<Shown>)>,
+    by_handle: crate::host::FastMap<u64, (u64, Option<Shown>)>,
     /// By title address, the last generation published by a completed submission.
-    built: HashMap<u64, Shown>,
+    built: crate::host::FastMap<u64, Shown>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -6432,7 +6432,7 @@ fn record_jobs(
 /// different pool allocations. The diagnostic count uses an atomic add.
 #[derive(Default)]
 struct InstanceBatch {
-    arrays: std::collections::HashSet<u64>,
+    arrays: crate::host::FastSet<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

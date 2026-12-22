@@ -161,7 +161,7 @@ unsafe impl Send for Through {}
 unsafe impl Sync for Through {}
 
 /// The copy plans of [`alias`], by the placed view's texture.
-static THROUGH: Mutex<Option<HashMap<usize, Arc<AliasPlan>>>> = Mutex::new(None);
+static THROUGH: Mutex<Option<crate::host::FastMap<usize, Arc<AliasPlan>>>> = Mutex::new(None);
 
 /// W5A, adapted from recompdev/tequila 49973e7 (GPL-3.0). Even the
 /// first copy can follow a shader read in another list of the same
@@ -213,7 +213,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
     let Some(host) = host() else { return false };
     let plan = {
         let mut map = THROUGH.lock().unwrap_or_else(|e| e.into_inner());
-        let map = map.get_or_insert_with(HashMap::new);
+        let map = map.get_or_insert_with(Default::default);
         match map.get(&(placed as usize)) {
             Some(plan) => plan.clone(),
             None => {

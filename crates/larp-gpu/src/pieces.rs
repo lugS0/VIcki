@@ -395,9 +395,9 @@ struct State {
     pieces: BTreeMap<u64, Piece>,
     /// By each [`REACH`] bytes of the arena its system copy meets (pieces'
     /// system ranges may meet each other's).
-    by_system: HashMap<usize, Vec<u64>>,
+    by_system: crate::host::FastMap<usize, Vec<u64>>,
     /// A buffer object's piece.
-    by_object: HashMap<usize, u64>,
+    by_object: crate::host::FastMap<usize, u64>,
     resting: VecDeque<(u64, Rest)>,
     upload: Option<Upload>,
     next_id: u64,

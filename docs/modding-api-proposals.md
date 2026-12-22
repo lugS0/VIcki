@@ -1,14 +1,14 @@
 # Proposed extensions to the Six VODKA Modding API
 
-**Draft for discussion.** None of the new symbols, events or package fields below ship today. Use the [current API](modding-api.md) for production plugins. These proposals let one host implementation serve multiple mods while keeping gameplay decisions in each mod.
+**Draft for discussion.** Use the [current API](modding-api.md) to check which services are implemented. The proposals below build on those services so multiple mods can share host features while each mod controls its own gameplay decisions.
 
 ## 1. Shared services
 
-The [host v1 guide](mod-host.md) covers the implemented entry point, logging, paths, settings and ready and shutdown events. The table below lists possible additions. Keep existing tables compatible by appending optional fields and checking sizes. Change the major version for incompatible ownership, meaning or calling conventions.
+The [host v1 guide](mod-host.md) covers the implemented entry point, logging, paths, settings, ready and shutdown events and [game-thread ticks](mod-host.md#game-updates). The table below lists possible additions. Keep existing tables compatible by appending optional fields and checking sizes. Change the major version for incompatible ownership, meaning or calling conventions.
 
 | Proposed service | Contract and caller behavior | Acceptance check |
 | --- | --- | --- |
-| [Game-thread events](development/game-events.md) | Deliver read-only ticks after the original game update. Offer slot notifications only when the title can confirm the active save. | Two subscribers see the same sequence. Subscription edits apply on the next update. Closing stops new dispatch. |
+| [Active save slots](development/game-events.md#when-a-save-slot-is-trustworthy) | Extend `game_events` only when the title can confirm the active save. | A confirmed transition reaches subscribers before their next tick. Stale loads cannot reactivate the previous slot. |
 | `game_state` | Provide immutable frame snapshots with sequence, validity flags, game clock, player position and current vehicle. Refresh once per tick. Return unavailable while loading or on unsupported builds. | Two readers see the same frame. Changing save slots invalidates stale state. Missing values never masquerade as zero coordinates. |
 | `input` and `overlay` | Register namespaced actions with suggested bindings and accessible labels. Let the launcher resolve conflicts and persist overrides. Submit bounded draw commands for the current frame, including simple map markers and polygons. | Rebinding updates prompts. A closed overlay drops stale commands. Two plugins can share a key only after explicit resolution. |
 | `assets` | Offer common label hashing, stock checks and resource validation. Return structured rejection reasons and the conflicting provider ID where known. Preserve v1 precedence and immutable reads. | A conflicting later batch is rejected without changing the earlier output. A mismatched game build leaves stock data untouched. |
@@ -27,6 +27,6 @@ The current [manifest](mod-manifest.md) supports reviewed recipes. A general cat
 
 ## Suggested implementation order
 
-[Six Vehicles](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-vehicles/src/host.rs) now uses host logging, settings and lifecycle events alongside its Six Core integration. Next, test the [update-thread service](development/game-events.md) with independent observers before migrating any Six Core callbacks. Introduce reusable input and overlay services when two consumers agree on the same behavior. Prototype third-party packaging separately with test keys and no public distribution.
+[Six Vehicles](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-vehicles/src/host.rs) now uses host logging, settings and lifecycle events alongside its Six Core integration. Next, validate the [update-thread service](development/game-events.md) in the game with independent observers before migrating any Six Core callbacks. Introduce reusable input and overlay services when two consumers agree on the same behavior. Prototype third-party packaging separately with test keys and no public distribution.
 
 Keep compatibility tests for existing providers throughout. Native code still has the user's operating-system privileges. A service catalog and permission prompts can explain supported behavior, but cannot sandbox a DLL.

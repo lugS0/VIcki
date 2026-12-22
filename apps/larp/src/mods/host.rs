@@ -1,6 +1,7 @@
 //! Opt-in host services for directly loaded Windows modules. See docs/modding-api.md.
 //! Plugins are trusted native code. The caller must supply valid, non-overlapping
 //! spans, aligned outputs and the original context on every call.
+pub(crate) mod game_events;
 mod lifecycle;
 mod storage;
 #[cfg(test)]
@@ -78,6 +79,14 @@ impl Context {
 // init the module can have saved a pointer; never recycle it for another mod.
 static ACTIVE: Mutex<Vec<&'static Context>> = Mutex::new(Vec::new());
 
+// Share one namespace so a token from one service can never cancel another.
+fn next_token() -> Result<u64, i32> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| LIMIT)
+}
+
 type Init = unsafe extern "system" fn(*const HostV1) -> bool;
 
 fn start(path: &Path, data: Option<PathBuf>, init: Init) -> Option<&'static Context> {
@@ -118,17 +127,24 @@ pub(super) unsafe fn initialize(module: *mut c_void, path: &Path) -> bool {
     true
 }
 
-pub(crate) fn ready() {
+pub(crate) fn ready(tick_installed: bool) {
     let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if !active.is_empty() {
+        if tick_installed {
+            game_events::publish(&active);
+            larp_hle::modules::lifecycle::set_closing_observer(game_events::close);
+        }
         larp_hle::modules::lifecycle::set_shutdown_observer(shutdown);
         for plugin in active {
             plugin.events.dispatch(READY);
         }
+        game_events::start();
     }
 }
 
 pub(crate) fn shutdown() {
+    game_events::close();
+    let deadline = Instant::now() + Duration::from_millis(250);
     let active = std::mem::take(&mut *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()));
     if active.is_empty() {
         return;
@@ -140,11 +156,17 @@ pub(crate) fn shutdown() {
         .name("mod-shutdown".into())
         .spawn(move || {
             for plugin in active.into_iter().rev() {
-                plugin.events.dispatch(SHUTDOWN);
+                if game_events::can_notify(plugin, deadline) {
+                    plugin.events.dispatch(SHUTDOWN);
+                }
             }
             let _ = done.send(());
         });
-    if worker.is_err() || completion.recv_timeout(Duration::from_millis(250)).is_err() {
+    if worker.is_err()
+        || completion
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_err()
+    {
         tracing::warn!("mod shutdown incomplete, continuing exit");
     }
 }
@@ -232,12 +254,16 @@ unsafe extern "system" fn query(
             return Err(INVALID);
         }
         unsafe { table.write(ptr::null()) };
-        unsafe { context(raw)? };
+        let plugin = unsafe { context(raw)? };
         let name = unsafe { text(service, bytes, 64)? };
         if !name.is_ascii() || name.chars().any(char::is_control) {
             return Err(INVALID);
         }
         let (address, size) = match name {
+            "game_events" if game_events::available(plugin) => (
+                ptr::addr_of!(game_events::TABLE).cast::<c_void>(),
+                game_events::TABLE.size,
+            ),
             "paths" => (ptr::addr_of!(PATHS).cast::<c_void>(), PATHS.size),
             "settings" => (ptr::addr_of!(SETTINGS).cast(), SETTINGS.size),
             "lifecycle" => (

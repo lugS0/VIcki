@@ -33,11 +33,13 @@ enum {
 };
 enum { VODKA_PATH_PACKAGE = 1, VODKA_PATH_DATA = 2 };
 enum { VODKA_READY = 1, VODKA_SHUTDOWN = 2 };
+enum { VODKA_TICK = 1, VODKA_SLOT = 2 }; /* VODKA_SLOT is reserved. */
 enum { VODKA_LOG_INFO = 1, VODKA_LOG_WARN = 2, VODKA_LOG_ERROR = 3 };
 
 /* Validate size in bytes and ABI major before using a table. The host owns
  * all tables and the plugin-specific context through shutdown. Pass that
- * context to every service call. Query "paths", "settings" or "lifecycle". */
+ * context to every service call. Query "paths", "settings" or "lifecycle".
+ * Query "game_events" from VODKA_READY when supported by the runtime. */
 typedef struct {
     uint32_t size, abi_version;
     void *context;
@@ -75,6 +77,54 @@ typedef struct {
                                 uint64_t *token);
     int32_t (WINAPI *unsubscribe)(void *context, uint64_t token);
 } VodkaLifecycleV1;
+
+/* Read the size prefix before accessing event fields. Sequence starts at 1
+ * and is shared by all listeners for the same completed game update.
+ * Slot fields are zero on a tick-only host. */
+typedef struct {
+    uint32_t size, kind;
+    uint64_t sequence, generation, scope;
+    uint32_t slot_state, reserved;
+    uint8_t slot[8];
+} VodkaGameEventV1;
+
+/* Keep update callbacks brief. The event is borrowed only for the call.
+ * Callback and user data must be thread-safe and valid until process exit.
+ * Use only advertised capability bits. Subscription changes apply on the
+ * next update. Tokens belong to one service and plugin. Subscribe during
+ * READY when possible. Once updates run, a callback can precede the return
+ * from subscribe. Publish user state first and synchronize token access. */
+typedef void (WINAPI *VodkaGameEventCallback)(void *user, const VodkaGameEventV1 *event);
+typedef struct {
+    uint32_t size, abi_version, capabilities, reserved;
+    int32_t (WINAPI *subscribe)(void *context, uint32_t mask,
+                                VodkaGameEventCallback callback, void *user,
+                                uint64_t *token);
+    int32_t (WINAPI *unsubscribe)(void *context, uint64_t token);
+} VodkaGameEventsV1;
+
+#ifdef __cplusplus
+#define VODKA_CHECK_ABI(expr) static_assert(expr, #expr)
+#else
+#define VODKA_CHECK_ABI(expr) _Static_assert(expr, #expr)
+#endif
+VODKA_CHECK_ABI(sizeof(VodkaGameEventsV1) == 32);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, size) == 0);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, abi_version) == 4);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, capabilities) == 8);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, reserved) == 12);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, subscribe) == 16);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, unsubscribe) == 24);
+VODKA_CHECK_ABI(sizeof(VodkaGameEventV1) == 48);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, size) == 0);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, kind) == 4);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, sequence) == 8);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, generation) == 16);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, scope) == 24);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, slot_state) == 32);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, reserved) == 36);
+VODKA_CHECK_ABI(offsetof(VodkaGameEventV1, slot) == 40);
+#undef VODKA_CHECK_ABI
 
 __declspec(dllexport) bool WINAPI vodka_plugin_init_v1(const VodkaHostV1 *host);
 #endif

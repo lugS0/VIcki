@@ -1,0 +1,296 @@
+//! Read-only observations after the title update. The load order and plugin
+//! contexts live for the process. Only edits allocate new listener lists.
+#[cfg(test)]
+mod tests;
+
+use super::*;
+use arc_swap::ArcSwap;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*},
+};
+use std::thread;
+
+pub(super) static TABLE: GameEventsV1 = GameEventsV1 {
+    size: size_of::<GameEventsV1>() as u32,
+    abi_version: ABI_VERSION,
+    capabilities: TICK,
+    reserved: 0,
+    subscribe,
+    unsubscribe,
+};
+
+const PER_PLUGIN: usize = 32;
+const TOTAL: usize = 64;
+// The update thread invokes one listener at a time. Low bits are zero when
+// idle or the admitted plugin's one-based index. Closing preserves that index.
+const CLOSED: usize = 1 << (usize::BITS - 1);
+static SCHEDULER: OnceLock<Scheduler> = OnceLock::new();
+
+#[derive(Clone, Copy)]
+struct Listener {
+    plugin: usize,
+    token: u64,
+    callback: GameEventCallback,
+    user: *mut c_void,
+}
+
+// SAFETY: the subscriber guarantees thread-safe, process-lifetime code and
+// user data. Readers only copy the pointer, the host never dereferences it.
+unsafe impl Send for Listener {}
+unsafe impl Sync for Listener {}
+
+struct Plugin {
+    context: &'static Context,
+    slow_reported: AtomicBool,
+}
+
+struct Scheduler {
+    plugins: Vec<Plugin>,
+    listeners: ArcSwap<Vec<Listener>>,
+    running: AtomicBool,
+    subscribed: AtomicBool,
+    bound: AtomicBool,
+    sequence: AtomicU64,
+    admission: AtomicUsize,
+}
+
+impl Scheduler {
+    fn new(active: &[&'static Context]) -> Self {
+        Self {
+            plugins: active
+                .iter()
+                .map(|context| Plugin {
+                    context,
+                    slow_reported: AtomicBool::new(false),
+                })
+                .collect(),
+            listeners: ArcSwap::from_pointee(Vec::new()),
+            running: AtomicBool::new(false),
+            subscribed: AtomicBool::new(false),
+            bound: AtomicBool::new(false),
+            sequence: AtomicU64::new(0),
+            admission: AtomicUsize::new(0),
+        }
+    }
+
+    fn index(&self, context: &Context) -> Result<usize, i32> {
+        if self.admission.load(Acquire) & CLOSED != 0 {
+            return Err(UNAVAILABLE);
+        }
+        self.plugins
+            .iter()
+            .position(|p| ptr::eq(p.context, context))
+            .ok_or(UNAVAILABLE)
+    }
+
+    // Retry only on competing edits. The update thread never needs to wait
+    // for a writer, including during a callback that edits its own subscription.
+    fn edit(
+        &self,
+        plugin: &Context,
+        change: impl Fn(&mut Vec<Listener>, usize) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        loop {
+            let index = self.index(plugin)?;
+            let current = self.listeners.load();
+            let mut next = (**current).clone();
+            change(&mut next, index)?;
+            let old = self.listeners.compare_and_swap(&*current, Arc::new(next));
+            if Arc::ptr_eq(&old, &current) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn close(&self) -> bool {
+        self.admission.fetch_or(CLOSED, AcqRel) & CLOSED == 0
+    }
+
+    fn update<R>(&self, original: impl FnOnce() -> R) -> R {
+        if !self.running.load(Acquire) || self.admission.load(Acquire) & CLOSED != 0 {
+            return original();
+        }
+        // One scheduler per process. The first outer call claims the update
+        // thread even if no plugin is listening yet. The idle path needs no
+        // thread handle, listener snapshot, timing or sequence increment.
+        #[derive(Clone, Copy)]
+        enum Local {
+            New,
+            Idle,
+            Updating,
+        }
+        thread_local! {
+            static STATE: std::cell::Cell<Local> = const { std::cell::Cell::new(Local::New) };
+        }
+        match STATE.get() {
+            Local::Updating => return original(),
+            Local::New if self.bound.swap(true, AcqRel) => {
+                if self.close() {
+                    tracing::warn!("game events disabled after an update thread change");
+                }
+                return original();
+            }
+            _ => {}
+        }
+        STATE.set(Local::Updating);
+        let observed = self.subscribed.load(Acquire);
+        let result = original();
+        if observed {
+            let sequence = self.sequence.fetch_add(1, Relaxed) + 1;
+            let snapshot = self.listeners.load();
+            if !snapshot.is_empty() {
+                self.dispatch(&snapshot, sequence);
+            }
+        }
+        STATE.set(Local::Idle);
+        result
+    }
+
+    fn dispatch(&self, snapshot: &[Listener], sequence: u64) {
+        let event = GameEventV1 {
+            size: size_of::<GameEventV1>() as u32,
+            kind: TICK,
+            sequence,
+            generation: 0,
+            scope: 0,
+            slot_state: 0,
+            reserved: 0,
+            slot: [0; 8],
+        };
+        for listener in snapshot {
+            // Either claim this callback before close, or skip the rest of
+            // the batch. No separate check-then-call window at shutdown.
+            if self
+                .admission
+                .compare_exchange(0, listener.plugin + 1, AcqRel, Acquire)
+                .is_err()
+            {
+                break;
+            }
+            let before = Instant::now();
+            // SAFETY: the module is resident, event lives through this call
+            // and user was supplied by this listener for the process lifetime.
+            unsafe { (listener.callback)(listener.user, &event) };
+            self.admission.fetch_and(CLOSED, Release);
+            let elapsed = before.elapsed();
+            let plugin = &self.plugins[listener.plugin];
+            if elapsed >= Duration::from_millis(2) && !plugin.slow_reported.swap(true, Relaxed) {
+                tracing::warn!(plugin = %plugin.context.id, elapsed_us = elapsed.as_micros() as u64,
+                    "slow game tick callback (reported once per plugin)");
+            }
+        }
+    }
+}
+
+pub(super) fn publish(active: &[&'static Context]) {
+    SCHEDULER.get_or_init(|| Scheduler::new(active));
+}
+
+pub(super) fn start() {
+    if let Some(events) = SCHEDULER.get() {
+        events.running.store(true, Release);
+    }
+}
+
+pub(super) fn available(plugin: &Context) -> bool {
+    SCHEDULER
+        .get()
+        .is_some_and(|events| events.index(plugin).is_ok())
+}
+
+pub(crate) fn update<R>(original: impl FnOnce() -> R) -> R {
+    match SCHEDULER.get() {
+        Some(events) => events.update(original),
+        None => original(),
+    }
+}
+
+pub(super) fn close() {
+    if let Some(events) = SCHEDULER.get() {
+        events.close();
+    }
+}
+
+// Called only by the shutdown worker after close. No new listeners can enter.
+// Reserve time for other plugins even if this one is blocked or exiting itself.
+pub(super) fn can_notify(plugin: &Context, deadline: Instant) -> bool {
+    let Some(events) = SCHEDULER.get() else {
+        return true;
+    };
+    let until = deadline.min(Instant::now() + Duration::from_millis(50));
+    loop {
+        if Instant::now() >= until {
+            return false;
+        }
+        let busy = events.admission.load(Acquire) & !CLOSED;
+        if busy == 0 || !ptr::eq(events.plugins[busy - 1].context, plugin) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+unsafe extern "system" fn subscribe(
+    raw: *mut c_void,
+    mask: u32,
+    callback: Option<GameEventCallback>,
+    user: *mut c_void,
+    token: *mut u64,
+) -> i32 {
+    status(|| {
+        if token.is_null() {
+            return Err(INVALID);
+        }
+        unsafe { token.write(0) };
+        let plugin = unsafe { context(raw)? };
+        let callback = callback.ok_or(INVALID)?;
+        if mask == 0 || mask & !(TICK | SLOT) != 0 {
+            return Err(INVALID);
+        }
+        if mask & !TABLE.capabilities != 0 {
+            return Err(UNAVAILABLE);
+        }
+        let events = SCHEDULER.get().ok_or(UNAVAILABLE)?;
+        let id = next_token()?;
+        events.edit(plugin, |list, index| {
+            let end = list.partition_point(|item| item.plugin <= index);
+            let first = list.partition_point(|item| item.plugin < index);
+            if list.len() >= TOTAL || end - first >= PER_PLUGIN {
+                return Err(LIMIT);
+            }
+            list.insert(
+                end,
+                Listener {
+                    plugin: index,
+                    token: id,
+                    callback,
+                    user,
+                },
+            );
+            Ok(())
+        })?;
+        unsafe { token.write(id) };
+        // Keep observing after the first listener to preserve sequence and
+        // thread identity across gaps between subscriptions.
+        events.subscribed.store(true, Release);
+        Ok(())
+    })
+}
+
+unsafe extern "system" fn unsubscribe(raw: *mut c_void, token: u64) -> i32 {
+    status(|| {
+        let plugin = unsafe { context(raw)? };
+        SCHEDULER
+            .get()
+            .ok_or(UNAVAILABLE)?
+            .edit(plugin, |list, index| {
+                let found = list
+                    .iter()
+                    .position(|item| item.plugin == index && item.token == token)
+                    .ok_or(UNAVAILABLE)?;
+                list.remove(found);
+                Ok(())
+            })
+    })
+}

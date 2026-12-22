@@ -27,8 +27,9 @@ def main():
         metadata = subprocess.check_output(
             ["cargo", "metadata", "--locked", "--format-version=1", "--no-deps"], cwd=ROOT)
         lib = Path(json.loads(metadata)["target_directory"]) / "debug" / "libvodka_mod_api.rlib"
-        run("rustc", "--edition=2024", "--crate-type=cdylib", "--extern", f"vodka_mod_api={lib}",
-            EXAMPLES / "host_plugin.rs", "-o", work / "rust_sample.dll")
+        for source, name in (("host_plugin.rs", "rust_sample"), ("tick_plugin.rs", "rust_tick")):
+            run("rustc", "--edition=2024", "--crate-type=cdylib", "-Dwarnings", "--extern",
+                f"vodka_mod_api={lib}", EXAMPLES / source, "-o", work / f"{name}.dll")
 
         def build(source, name, cpp=False):
             run("cl", "/nologo", "/W4", "/WX", "/LD", "/std:c++17" if cpp else "/std:c17",
@@ -36,6 +37,8 @@ def main():
 
         build(EXAMPLES / "host_plugin.c", "c_sample")
         build(EXAMPLES / "host_plugin.c", "cpp_sample", cpp=True)
+        build(EXAMPLES / "tick_plugin.c", "c_tick")
+        build(EXAMPLES / "tick_plugin.c", "cpp_tick", cpp=True)
         build(EXAMPLES / "text_provider.c", "legacy")
         combined = work / "combined.c"
         combined.write_text('#define VODKA_ENABLE_TEXT\n#include "host_plugin.c"\n'
@@ -43,7 +46,9 @@ def main():
         for name in ("disabled", "enabled"):
             build(combined, name)
 
-        for test in ("mods::host::tests::local_host_plugins", "mods::text::tests::local_text_provider"):
+        for test in ("mods::host::tests::local_host_plugins", "mods::text::tests::local_text_provider",
+                     "mods::host::game_events::tests::local_tick_plugins",
+                     "mods::host::game_events::tests::local_tick_unavailable"):
             result = subprocess.run(
                 ["cargo", "test", "--locked", "-p", "larp", "--bin", "vodka",
                  "--", "--exact", test, "--ignored", "--nocapture"],

@@ -1371,6 +1371,11 @@ static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 /// between the driver's sleep with the start of a frame's simulation and
 /// that simulation's end (`larp_gpu::reflex`).
 extern "system" fn ingame_ticking(state: usize) -> usize {
+    crate::mods::host::game_events::update(|| run_ingame_tick(state))
+}
+
+// Keep plugin dispatch outside the original simulation and Reflex markers.
+fn run_ingame_tick(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     #[cfg(feature = "diagnostics")]
@@ -1382,6 +1387,19 @@ extern "system" fn ingame_ticking(state: usize) -> usize {
     #[cfg(feature = "diagnostics")]
     larp_gpu::ticks::returned();
     larp_hle::reflex::tick_end();
+    result
+}
+
+// Exercise the entire update wrapper in an isolated SDK test process without
+// mapping a game image. The original must receive the input and return intact.
+#[cfg(test)]
+pub(crate) fn synthetic_tick(state: usize) -> usize {
+    extern "system" fn original(state: usize) -> usize {
+        state + 7
+    }
+    assert_eq!(INGAME_TICK.swap(original as *const () as usize, Ordering::AcqRel), 0);
+    let result = ingame_ticking(state);
+    INGAME_TICK.store(0, Ordering::Release);
     result
 }
 
@@ -1408,7 +1426,10 @@ extern "system" fn frame_token_posting(token: u64) -> u64 {
 /// the render thread's frame begin is where the upscaler asks for a frame reset
 /// (the third place, the frame heaps' flip, is a heap event's hook). Call
 /// before the title runs.
-pub fn reflex(blake3_hex: &str, base: usize) {
+/// Returns whether the update hook itself was placed, independently of the
+/// render hook or an active driver backend.
+pub fn reflex(blake3_hex: &str, base: usize) -> bool {
+    let mut tick_installed = false;
     let hooks = larp_game::hooks::hooks(blake3_hex);
     const NO_TICK: &str = "Reflex's markers have no simulation and its sleep is not called";
     const NO_POST: &str = "no present carries its tick's frame number, and a change of upscaler waits for the next start";
@@ -1426,8 +1447,9 @@ pub fn reflex(blake3_hex: &str, base: usize) {
         match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original) } {
             Ok(()) => {
                 tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
-                #[cfg(feature = "diagnostics")]
                 if std::ptr::eq(original, &INGAME_TICK) {
+                    tick_installed = true;
+                    #[cfg(feature = "diagnostics")]
                     larp_gpu::ticks::configure();
                 }
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
@@ -1437,6 +1459,7 @@ pub fn reflex(blake3_hex: &str, base: usize) {
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {without}", f.rva),
         }
     }
+    tick_installed
 }
 
 /// Graphics and compute share one written byte per block, cleared by the

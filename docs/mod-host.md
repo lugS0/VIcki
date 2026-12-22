@@ -1,6 +1,6 @@
 # Six VODKA host services v1
 
-A native plugin can ask the runtime for logging, paths, settings and lifecycle events. This experimental Windows x64 interface is independent of Six Core and works alongside the [asset providers](modding-api.md). Only plugins that VODKA loads directly receive a host table. A Linux launcher still runs Windows plugins through the Windows runtime.
+A native plugin can ask the runtime for logging, paths, settings, lifecycle events and [game updates](#game-updates). This experimental Windows x64 interface is independent of Six Core and works alongside the [asset providers](modding-api.md). Only plugins that VODKA loads directly receive a host table. A Linux launcher still runs Windows plugins through the Windows runtime.
 
 ## Try the examples
 
@@ -14,6 +14,8 @@ The [test script](../scripts/test_mod_host.py) builds the [C example](examples/h
 
 Each sample reads an optional `enabled` boolean, defaults to true and logs `sample initialized`, `sample ready` and `sample shutdown` once each. The tests also verify that only the enabled copy of a combined plugin contributes its text provider and that a provider with no host export still passes three label checks.
 
+The script also builds [tick_plugin.c](examples/tick_plugin.c) as C and C++ and [tick_plugin.rs](examples/tick_plugin.rs) as Rust. It sends three synthetic updates through the runtime wrapper. Each plugin logs `tick sample 1` and `tick sample 2`, then unsubscribes. A separate process checks that each plugin reports `tick sample unavailable` when the service is absent.
+
 ## Opt in
 
 For C or C++, define `VODKA_ENABLE_HOST` before including [vodka_mod_api.h](examples/vodka_mod_api.h). Use the exact export with C linkage, Windows calling convention and C `bool`.
@@ -22,7 +24,7 @@ For C or C++, define `VODKA_ENABLE_HOST` before including [vodka_mod_api.h](exam
 VODKA_EXPORT bool WINAPI vodka_plugin_init_v1(const VodkaHostV1 *host);
 ```
 
-For Rust, build a `cdylib` with the [vodka-mod-api crate](../crates/vodka-mod-api) as a local path dependency. Use `extern "system"` and `#[unsafe(no_mangle)]`. The SDK has no runtime dependencies. Its `Host::from_raw` and `paths()`, `settings()` and `lifecycle()` helpers validate the table prefixes.
+For Rust, build a `cdylib` with the [vodka-mod-api crate](../crates/vodka-mod-api) as a local path dependency. Use `extern "system"` and `#[unsafe(no_mangle)]`. The SDK has no runtime dependencies. Its `Host::from_raw`, `paths()`, `settings()`, `lifecycle()`, and `game_events()` helpers validate the table prefixes.
 
 1. Windows loads the DLL or ASI. Keep `DllMain` minimal. VODKA calls the optional export after `LoadLibraryW` returns and before discovering providers.
 2. Check the host prefix, request needed services, initialize state and subscribe. Log the reason before declining when possible. Return true to continue. False discards subscriptions and skips all providers from that module. The DLL stays resident and any side effects from loading or initialization remain.
@@ -80,4 +82,21 @@ Query `lifecycle` and subscribe with a nonzero event mask, callback, user pointe
 
 Each plugin's listeners are copied before dispatch. You may unsubscribe from a callback using the original context and token. This affects future snapshots only. An already queued callback can still run. Keep callback code and user data thread-safe and valid until process exit. An event already delivered cannot be requested again.
 
-Keep callbacks brief. Save changes as they happen. Exit waits up to 250 ms for all shutdown listeners combined and can end sooner under the title's suspend deadline. A stalled listener may prevent later callbacks. A crash or forced exit may skip shutdown entirely. Avoid game calls in either event. Ticks, save slots and gameplay services remain with [Six Core](https://github.com/lugS0/six-mods). See [proposed extensions](modding-api-proposals.md) for future services.
+Keep callbacks brief. Save changes as they happen. Exit waits up to 250 ms for all shutdown listeners combined and can end sooner under the title's suspend deadline. A stalled listener may prevent later callbacks. A crash or forced exit may skip shutdown entirely. Avoid game calls in either event.
+
+### Game updates
+
+Use the optional `game_events` service to observe completed game updates. For example, a mod can sample its own counters once per update without installing a hook. The callback runs synchronously on the title's update thread after the original update and its Reflex markers finish. It does not depend on a Reflex-capable GPU. Loading screens can produce no ticks. A tick alone tells you nothing about pause state, elapsed simulation time, a loaded player or permission to call game natives.
+
+1. In `vodka_plugin_init_v1`, subscribe to `READY` through `lifecycle`. Keep the original host table for the callback.
+2. **At ready**, query `game_events` major 1, or call Rust's `Host::game_events()`. A query during initialization is too early. Older hosts, unsupported game builds and failed update hook placement return `UNAVAILABLE`. Keep unrelated providers working in that case.
+3. Check the service prefix and `capabilities`. Subscribe with `VODKA_TICK` in C or `TICK` in Rust. Pass the host context, callback, user state and a writable 64-bit token. Store the token only on `OK`. Pass it back to the same plugin and service to unsubscribe.
+4. In the callback, check the event size and kind. Copy only the values you need before returning. Never retain the event pointer. Use the [C/C++](examples/tick_plugin.c) or [Rust](examples/tick_plugin.rs) sample as a starting point.
+
+Each update has one `sequence` shared by all listeners. It starts at 1 on the first observed outer update following subscription. A later subscriber joins the existing sequence. Nested calls produce no additional events. Unexpected changes of update thread stop delivery for the session. The `SLOT` bit is reserved. Slot-related fields stay zero and requests for `SLOT`, even combined with `TICK`, return `UNAVAILABLE`. Unknown bits and empty masks return `INVALID`.
+
+The host accepts 32 game subscriptions per plugin and 64 total. It returns `LIMIT` when full. It invokes listeners in plugin load order, then subscription order. Edits during a callback affect the next update. Unsubscribing never revokes a callback already in the snapshot. Keep code and user data thread-safe and valid until exit. All ready callbacks finish before the first tick. If subscribing later from another thread, a callback may run before `subscribe` returns. Initialize user state first, then publish the token separately with synchronization after success.
+
+Avoid file access, blocking waits and per-frame logging. A slow callback delays the game. The host warns once per plugin for a callback taking at least 2 ms. It cannot interrupt native code. Closing stops new callbacks. The shutdown worker can skip a plugin still executing a tick after 50 ms or when the shared exit budget expires.
+
+Six Core continues to supply its own clock snapshots, save handling and gameplay services. See the [scheduling design](development/game-events.md) for the migration plan.

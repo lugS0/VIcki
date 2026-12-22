@@ -1,6 +1,6 @@
 # Game-thread events and save slots
 
-**Phase 7C.1 design proposal.** The [current host API](../mod-host.md) provides ready and shutdown. The service below is a draft for implementation and testing. No game-event symbols are available yet.
+**Implementation status.** The [host API](../mod-host.md#game-updates) implements the tick portion of this design. The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. Save-slot events and migration of Six Core remain proposals.
 
 Use VODKA's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
 
@@ -17,24 +17,24 @@ Use VODKA's existing in-game update callback for a read-only tick service. Keep 
 
 The installer in `hooks::reflex` attempts the tick and render hooks independently. Record success for **the tick site itself** outside the diagnostics feature gate. The [driver backend](../../crates/larp-gpu/src/reflex.rs) can be inactive even when the wrapper runs. A missing build entry or failed placement leaves the service unavailable. Never install a second detour or require a particular GPU.
 
-## Proposed service contract
+## Game events v1
 
 Query `game_events`, major 1, **from the ready callback**. Return `UNAVAILABLE` before ready, on unsupported builds, or after closing begins. The [existing lifecycle dispatcher](../../apps/larp/src/mods/host/lifecycle.rs) consumes one-shot event bits and has no payload argument. Leave its ABI and behavior unchanged.
 
-Use the [host v1](../mod-host.md#call-the-host) calling convention, size and version checks, status codes, context and lifetime rules. Both functions return an `i32` status. Add matching C and Rust definitions together in 7C.2.
+Use the [host v1](../mod-host.md#call-the-host) calling convention, size and version checks, status codes, context and lifetime rules. Both functions return an `i32` status. The [C header](../examples/vodka_mod_api.h) and [Rust SDK](../../crates/vodka-mod-api/src/lib.rs) assert the x64 layout.
 
-| Proposed table member | Semantics |
+| Table member | Semantics |
 | --- | --- |
-| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. Capability bits are `TICK = 1` and `SLOT = 2`. Announce only verified sources. Initially expect tick alone. |
+| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. Capability bits are `TICK = 1` and `SLOT = 2`. Announce only verified sources. Only tick is advertised. |
 | `subscribe(context, mask, callback, user, token_out)` | On `OK` write a nonzero `u64` token scoped to this plugin and service. Clear a valid output on failure. Reject null callbacks or token outputs with `INVALID`. Reject empty or unknown bits with `INVALID` and unavailable bits with `UNAVAILABLE`. Never silently downgrade a combined request. |
 | `unsubscribe(context, token)` | Remove a live subscription and return `OK`, or return `UNAVAILABLE`. Already captured callbacks may still run. Keep user data and code valid across threads through exit. |
 
-Proposed callback shape is `void WINAPI callback(void *user, const VodkaGameEventV1 *event)`. Borrow the immutable event for the call only. Use fixed-width fields in this order.
+The callback signature is `void WINAPI callback(void *user, const VodkaGameEventV1 *event)`. Borrow the immutable event for the call only. Use fixed-width fields in this order.
 
 | Field | Meaning |
 | --- | --- |
 | `u32 size, kind` | Payload size in bytes and one event bit. |
-| `u64 sequence` | Starts at 1. Each accepted outer update advances once. Every listener sees the same number for that update. |
+| `u64 sequence` | Starts at 1 on the first observed update after subscription. Each subsequent outer update advances once. Every listener sees the same number for that update. |
 | `u64 generation, scope` | Slot revision and opaque process-local profile/configuration identity. Zero means unavailable. Never use scope as a persistent filename. |
 | `u32 slot_state, reserved` and `u8 slot[8]` | Unknown (0) or confirmed (1). Clear reserved and unused bytes. A confirmed slot contains exactly `SARC` and four ASCII digits, without a terminator. No paths, account IDs or save data. |
 
@@ -44,7 +44,7 @@ On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDK
 
 1. Start dispatch only after all ready listeners return. Bind to the first outer update thread. Preserve every original call, suppress nested dispatch and stop event delivery on an unexpected thread change. Report it once. Never replay missed ticks in a burst.
 2. Snapshot the ordered listener list and current slot revision once per update. Use plugin load order and then subscription order. Deliver every due slot notification before any tick for that sequence. Changes during either pass take effect on the next update.
-3. Publish immutable listener lists on edits. Propose 32 subscriptions per plugin and 64 total, returning `LIMIT` on overflow. Keep the idle path to a fast availability check. Avoid per-tick allocation, blocking waits, file access, and calls into plugins while holding host, save or driver locks. Plugins should hand expensive work to their own bounded workers and discard stale results by generation.
+3. Publish immutable listener lists on edits. Allow 32 subscriptions per plugin and 64 total, returning `LIMIT` on overflow. Keep the idle path to a fast availability check. Avoid per-tick allocation, blocking waits, file access, and calls into plugins while holding host, save or driver locks. Plugins should hand expensive work to their own bounded workers and discard stale results by generation.
 4. Add a nonblocking close signal at the start of [suspend](../../crates/larp-hle/src/modules/lifecycle.rs), [CRT exit](../../crates/larp-hle/src/modules/kernel.rs) and direct return. The existing shutdown observer runs after suspend routines or save draining. The suspend deadline can bypass it entirely. Close admission before that work. Use one atomic admission protocol for the closing flag and in-flight count. Either a callback claims a permit before close or it is skipped, even in a captured batch.
 5. Keep shutdown notification separate. Track the admitted plugin, let its callback finish before notifying it, and skip its notification if it stalls. Never join the update thread from an exit callback. Keep one [250 ms total shutdown allowance](../../apps/larp/src/mods/host.rs) including any wait for callbacks. Preserve the independent suspend deadline.
 6. An in-process callback can stall the game. Record overruns with rate-limited, plugin-scoped diagnostics. Timeouts cannot safely unwind native code. Do not unload a module or run a replacement tick on another thread.
@@ -85,7 +85,7 @@ Before transferring ownership, provide one validated owner per site and report a
 - Fix Core's eight-entry dispatch snapshot before extending it. Registration currently accepts additional distinct plugins. Test nine listeners so accepted registrations cannot silently disappear. Current tick consumers are Activities, Co-op, Interiors, Properties and Robberies.
 - Keep the legacy slot path until sidecar handoff is safe. [Interiors](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-interiors/src/lib.rs) can flush dirty state during a switch. [Properties](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-properties/src/lib.rs) loads and publishes claims before registration. Both assume slot zero at startup. Prevent premature writes and isolate profiles before adopting scoped identities. Stage old-state flush and new-state load away from the update thread. Publish prepared claims only on a matching confirmed update. Resume dependent ticks only after the matching generation is ready. On failure preserve the prior files and keep dependent work paused.
 
-## Acceptance checks for 7C.2
+## Acceptance checks
 
 | Test | Required observation |
 | --- | --- |
@@ -95,10 +95,11 @@ Before transferring ownership, provide one validated owner per site and report a
 | Disposable save profiles | Older manual save after newer autosave, cancelled load, same-slot reload, A → B → A and identical names under different profiles never select a slot from timestamps. |
 | In-game validation | Compare update order and timing with zero and two listeners, Reflex on and off where supported, weather on and off, menus, pause, loading and exit. Verify Windows and Linux through Proton separately. |
 
-Run the existing baseline checks in their respective checkouts. They cover today's behavior. The new service will need the additional tests above.
+Run the existing baseline checks in their respective checkouts. The [scheduler tests](../../apps/larp/src/mods/host/game_events/tests.rs) use isolated processes. The slot tests and in-game comparisons above remain future work.
 
 ```powershell
 # Six VODKA
+python -I -B scripts/test_mod_host.py
 cargo test --locked -p larp-game --lib hooks::tests
 cargo test --locked -p larp --bin vodka -- mods::host:: weather::
 cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::lifecycle::

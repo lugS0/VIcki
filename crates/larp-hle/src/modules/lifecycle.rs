@@ -31,7 +31,22 @@ fn routines() -> MutexGuard<'static, Vec<(usize, Routine, usize)>> {
 /// How long the console lets suspend routines run before it ends the title.
 const SUSPEND_DEADLINE: Duration = Duration::from_secs(1);
 
+static CLOSING_OBSERVER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 static SHUTDOWN_OBSERVER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Register before the title starts. Each exit path signals the host
+/// before suspension or save draining. Close admission idempotently. Never
+/// block, run plugin code or wait for outstanding callbacks on this thread.
+pub fn set_closing_observer(observer: fn()) {
+    let _ = CLOSING_OBSERVER.set(observer);
+}
+
+pub(super) fn notify_closing() {
+    // One exit path cannot assume a racing observer has finished closing.
+    if let Some(observer) = CLOSING_OBSERVER.get() {
+        observer();
+    }
+}
 
 /// Optional host notification on orderly exit. The observer must handle
 /// concurrent exit paths. Never call it from the suspend deadline thread.
@@ -242,6 +257,8 @@ pub(crate) fn window_gone() {
 /// Stop accepting async saves and drain pending commits while the save
 /// workers are still running. Call only when the title is ending.
 pub fn drain_saves() {
+    // A direct return from the title entry point bypasses the CRT exit hook.
+    notify_closing();
     super::xgamesave::shutdown();
 }
 
@@ -252,6 +269,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    notify_closing();
     let suspend = routines().clone();
     tracing::info!(routines = suspend.len(), "title: suspending ({why})");
     // Whoever comes first (the routines or the deadline) runs `then`; the
@@ -263,7 +281,8 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
         if let Some(then) = then.take() {
             // Suspend routines can submit saves. Drain before relaunch or
             // termination even when the suspend deadline won the race.
-            drain_saves();
+            // Admission closed above. The deadline never calls host observers.
+            super::xgamesave::shutdown();
             then();
         }
         end();
@@ -395,7 +414,18 @@ mod close_tests {
                 }
                 eprintln!("returned from suspend");
             }
-            assert!(matches!(mode.as_str(), "quick" | "stall"));
+            set_closing_observer(|| eprintln!("closed admission"));
+            set_shutdown_observer(|| eprintln!("notified shutdown"));
+            match mode.as_str() {
+                "crt" => crate::modules::kernel::exit(0),
+                "return" => {
+                    drain_saves();
+                    eprintln!("returned from drain");
+                    return;
+                }
+                "quick" | "stall" => {}
+                _ => panic!("unknown close mode"),
+            }
             let mut id = 0;
             assert_eq!(RegisterAppStateChangeNotification(Some(suspend), std::ptr::null_mut(), &mut id), 0);
             window_gone();
@@ -404,7 +434,7 @@ mod close_tests {
             panic!("shutdown missed the deadline");
         }
 
-        for mode in ["quick", "stall"] {
+        for mode in ["quick", "stall", "crt", "return"] {
             let start = Instant::now();
             let mut child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture"])
@@ -427,6 +457,21 @@ mod close_tests {
                 assert!(start.elapsed() >= SUSPEND_DEADLINE, "shutdown cut short the suspend period");
             }
             let log = String::from_utf8_lossy(&result.stderr);
+            assert!(log.contains("closed admission"), "{mode}: {log}");
+            let (_, after_close) = log.split_once("closed admission").unwrap();
+            if mode == "return" {
+                assert!(after_close.contains("returned from drain"), "{mode}: {log}");
+                continue;
+            }
+            assert_eq!(after_close.contains("notified shutdown"), mode != "stall", "{mode}: {log}");
+            if mode == "crt" {
+                continue;
+            }
+            assert!(after_close.contains("entered suspend"), "{mode}: {log}");
+            if mode == "quick" {
+                let (_, after_suspend) = log.split_once("returned from suspend").unwrap();
+                assert!(after_suspend.contains("notified shutdown"), "{mode}: {log}");
+            }
             assert_eq!(log.matches("entered suspend").count(), 1, "{mode}: {log}");
             assert_eq!(log.contains("returned from suspend"), mode == "quick", "{mode}: {log}");
         }

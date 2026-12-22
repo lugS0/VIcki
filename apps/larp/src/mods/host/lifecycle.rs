@@ -1,7 +1,6 @@
 //! A subscription is scoped to its plugin. Take a snapshot before calling
 //! foreign code so the callback can subscribe or unsubscribe without deadlock.
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) static TABLE: LifecycleV1 = LifecycleV1 {
     size: size_of::<LifecycleV1>() as u32,
@@ -67,7 +66,6 @@ unsafe extern "system" fn subscribe(
     user: *mut c_void,
     token: *mut u64,
 ) -> i32 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
     status(|| {
         if token.is_null() {
             return Err(INVALID);
@@ -85,9 +83,7 @@ unsafe extern "system" fn subscribe(
         if state.listeners.len() >= 32 {
             return Err(LIMIT);
         }
-        let id = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| LIMIT)?;
+        let id = next_token()?;
         state.listeners.push(Subscription {
             token: id,
             events,

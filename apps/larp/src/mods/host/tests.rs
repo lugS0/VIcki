@@ -238,8 +238,8 @@ fn local_host_plugins() {
     let active = ACTIVE.lock().unwrap().clone();
     assert_eq!(active.len(), 4);
 
-    ready();
-    ready();
+    ready(false);
+    ready(false);
 
     shutdown();
     shutdown();

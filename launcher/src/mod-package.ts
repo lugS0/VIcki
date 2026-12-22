@@ -34,6 +34,8 @@ export type ModPlan = {
 }
 export type ManagedStatus = {
   version: string; runtime: string; selections: string[]; receiptSha256: string; packageSha256: string
+  generatedPlugins: string[]
+  sharedDataPlugins: string[]
   missing: string[]; modified: string[]; disabled: string[]; owned: number; generated: number; sharedCore: boolean
 }
 export type RemovalResult = { removed: number; kept: number }
@@ -74,7 +76,8 @@ export class ModPackage {
   managed?: ManagedStatus
   loading = false
   statusError?: string
-  removal?: { removeData: boolean }
+  // An empty plugin selection must never fall back to full uninstall.
+  removal?: { removeData: boolean; plugins?: string[]; retained?: true }
   removed?: RemovalResult
   manifestPath = ''
   packagePath = ''
@@ -86,6 +89,8 @@ export class ModPackage {
   remoteIndex?: string
   update: SixUpdate | null = null
   notes = ''
+  query = ''
+  filter: 'all' | 'installed' | 'available' | 'changed' = 'all'
   packages?: SixPackages
   selections = new Set<string>()
   plan?: ModPlan
@@ -98,6 +103,24 @@ export class ModPackage {
   result?: ModSummary
   confirmation?: Confirmation
   error?: string
+
+  get removablePlugins() {
+    return [...plugins.keys()].filter(id => id !== 'core' && this.managed?.selections.includes(id))
+  }
+
+  get retainedDataPlugins() {
+    const status = this.managed
+    return status?.selections.length ? (status.generatedPlugins ?? []).filter(id =>
+      (id === 'interiors' || id === 'vehicles') && !status.selections.includes(id)) : []
+  }
+
+  get selectedDataPlugins() {
+    return this.removal?.plugins?.filter(id => this.managed?.generatedPlugins.includes(id)) ?? []
+  }
+
+  get canRemoveData() {
+    return !this.removal?.retained && !!this.managed?.generatedPlugins.length && (!this.removal?.plugins || this.selectedDataPlugins.length > 0)
+  }
 
   get trusted() {
     const review = this.review
@@ -189,7 +212,7 @@ function button(action: string, label: string, disabled: boolean, style = '', ic
 }
 
 function text(value: string) {
-  return `<bdi>${esc(value.replace(/[\u202a-\u202e\u2066-\u2069]/g, ''))}</bdi>`
+  return `<bdi>${esc(value.replace(/\p{Bidi_Control}/gu, ''))}</bdi>`
 }
 
 function files(session: ModPackage, busy: boolean) {
@@ -229,17 +252,68 @@ function releaseInfo(session: ModPackage) {
     <div class="mod-release-notes" dir="auto" tabindex="0">${esc(plain)}</div></details>` : ''}`
 }
 
-function components(session: ModPackage, busy: boolean) {
-  const active = session.plan?.manifest.components ?? session.review!.catalog.components.filter(c =>
-    session.remoteIndex && session.selections.has(c.id))
+function filters(session: ModPackage, busy: boolean) {
+  const options = [['all', t('All')]]
+  if (session.trusted && session.managed?.selections.length) {
+    options.push(['installed', t('Installed')], ['available', t('Available to add')])
+    if (session.update && Object.values(session.update.packages).includes('changed')) {
+      options.push(['changed', t('ZIP changed')])
+    }
+  }
+  return `<div class="mod-filters">
+    <input class="input" id="mod-search" type="search" aria-label="${tx('Search plugins')}"
+      placeholder="${tx('Search plugins')}" value="${esc(session.query)}" ${busy ? 'disabled' : ''}>
+    ${options.length > 1 ? `<select class="input" id="mod-filter" aria-label="${tx('Filter plugins')}" ${busy ? 'disabled' : ''}>
+      ${options.map(([key, label]) => `<option value="${key}" ${session.filter === key ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+    </select>` : ''}
+    ${button('reset-filter', t('Clear search'), busy, 'sm ghost')}
+  </div>`
+}
+
+function visible(session: ModPackage, c: Component) {
+  const installed = session.managed?.selections.includes(c.id)
+  if (session.filter === 'installed' && !installed || session.filter === 'available' && installed ||
+    session.filter === 'changed' && session.update?.packages[c.id] !== 'changed') return false
+  const query = session.query.trim().toLowerCase()
+  return !query || [c.id, c.name, ...c.features.map(f => f.name)].some(value => value.toLowerCase().includes(query))
+}
+
+// Before ZIPs have been fetched the backend has no installation plan yet.
+// The reviewed catalog lists prerequisites first, including shared Core.
+function selectedComponents(session: ModPackage) {
+  if (session.plan) return session.plan.manifest.components
+  const catalog = session.review!.catalog.components
+  const selected = new Set(session.selections)
+  for (const c of [...catalog].reverse()) {
+    if (selected.has(c.id)) for (const id of c.requires) selected.add(id)
+  }
+  return catalog.filter(c => selected.has(c.id))
+}
+
+export function selectionSummary(session: ModPackage) {
+  const selected = selectedComponents(session)
+  if (!selected.length) return ''
+  const hidden = selected.filter(c => !visible(session, c))
+  const packages = session.packages?.packages
+  const cached = packages?.filter(p => p.cached).length ?? 0
+  return `<p><strong>${tx('Selected plugins')} · ${selected.length}</strong><br>
+    ${selected.map(c => text(c.name)).join(' · ')}</p>
+    ${hidden.length ? `<p class="mod-caution">${tx('Hidden by filters')} · ${hidden.map(c => text(c.name)).join(' · ')}</p>` : ''}
+    ${packages ? `<p>${tx('ZIPs cached')} · ${cached}<br>${tx('ZIPs to download')} · ${packages.length - cached}</p>` : ''}`
+}
+
+export function components(session: ModPackage, busy: boolean) {
+  const active = selectedComponents(session)
   function choice(key: string, label: string, note: string, required = false) {
     if (session.installed(key)) required = true
     return `<label class="mod-choice">
       <input type="checkbox" id="mod-choice-${esc(key)}" data-package-choice="${esc(key)}"
         ${session.selections.has(key) || required ? 'checked' : ''} ${busy || required ? 'disabled' : ''}>
-      <span>${text(label)}${note ? `<small>${esc(note)}</small>` : ''}</span></label>`
+      <span>${text(label)}${note ? `<small>${text(note)}</small>` : ''}</span></label>`
   }
-  return session.review!.catalog.components.map(c => {
+  const matches = session.review!.catalog.components.filter(c => visible(session, c))
+  if (!matches.length) return `<p role="status">${tx('No matching plugins.')}</p>`
+  return matches.map(c => {
     const parent = active.find(p => p.requires.includes(c.id))
     const selected = !!parent || session.selections.has(c.id)
     const features = c.features.map(f => {
@@ -347,6 +421,7 @@ function summary(session: ModPackage, busy: boolean) {
     ${review ? `<p class="mod-verified">${icons.shieldCheck}${review.indexSha256 ? indexFile + ' · ' : ''}${tx('SHA-256 Verified')}</p>` : ''}
     ${!review ? `<p>${tx('Only approved Six Mods packages can be installed.')}</p>`
       : session.trusted ? trustLabel(review.trust) : `<p>${tx('Publisher unverified. Only use files you trust.')}</p>`}
+    ${review ? `<div id="mod-selection" aria-live="polite">${selectionSummary(session)}</div>` : ''}
     ${plan && session.sources ? `<dl>
       <div><dt>${tx('New downloads')}</dt><dd>${esc(formatBytes(bytes))}</dd></div>
       <div><dt>${tx('Estimated output')}</dt><dd>${esc(formatBytes(plan.estimatedOutputBytes))}</dd></div>
@@ -382,10 +457,15 @@ function managedFiles(status: ManagedStatus) {
     ${components.length ? `<p>${components.join(' · ')}</p>` : ''}
     <code dir="ltr">${text(status.runtime)}</code>
     <p>${tx('Managed files')} · ${status.owned} (${tx('Generated files')} · ${status.generated})</p>
+    ${status.sharedDataPlugins?.length ? `<p class="mod-caution">${tx('Another copy may use these files. Keeping generated data for {0}.', status.sharedDataPlugins.map(id => plugins.get(id)).join(' · '))}</p>` : ''}
     ${fileList(tx('Installed but turned off'), status.disabled)}
     ${fileList(tx('Missing'), status.missing)}
     ${fileList(tx('Modified files'), status.modified)}
   </section>`
+}
+
+function dataLabel(ids: string[]) {
+  return t('Remove generated files for {0}', ids.map(id => plugins.get(id)).join(' · '))
 }
 
 function management(session: ModPackage, busy: boolean) {
@@ -396,7 +476,9 @@ function management(session: ModPackage, busy: boolean) {
     ${managed ? managedFiles(managed) : ''}
     ${managed || statusError ? `<div class="mod-buttons mod-maintenance">
       ${button('refresh', t('Refresh'), busy, 'sm ghost', icons.refresh)}
-      ${managed ? button('uninstall', managed.selections.length ? t('Uninstall') : t('Remove generated files'), busy, 'sm') : ''}
+      ${session.removablePlugins.length ? button('remove-plugins', t('Remove selected plugins'), busy, 'sm') : ''}
+      ${session.retainedDataPlugins.length ? button('remove-retained', dataLabel(session.retainedDataPlugins), busy, 'sm') : ''}
+      ${managed && (managed.selections.length || managed.generatedPlugins.length) ? button('uninstall', managed.selections.length ? t('Uninstall') : t('Remove generated files'), busy, 'sm') : ''}
     </div>` : ''}
     ${managed?.selections.length ? `<h2>${tx('Update or repair')}</h2>
       <p class="mod-note">${tx('Repair restores missing files. Modified files stay unchanged.')}</p>` : ''}`
@@ -404,17 +486,27 @@ function management(session: ModPackage, busy: boolean) {
 
 function removal(session: ModPackage, busy: boolean) {
   const status = session.managed!
-  const { removeData } = session.removal!
+  const { removeData, plugins: selected, retained } = session.removal!
+  const names = (ids: string[]) => ids.map(id => plugins.get(id)).join(' · ')
+  const ready = retained ? session.retainedDataPlugins.length > 0
+    : selected ? selected.length > 0 : status.selections.length > 0 || removeData
   return `<div class="page-main">${managedFiles(status)}
-    ${status.generated ? `<label class="mod-choice"><input type="checkbox" data-remove-generated
+    ${selected ? `<h2>${tx('Plugins')}</h2>${session.removablePlugins.map(id =>
+      `<label class="mod-choice"><input type="checkbox" id="mod-remove-${id}" data-remove-plugin="${id}"
+        ${selected.includes(id) ? 'checked' : ''} ${busy ? 'disabled' : ''}>
+        <span>${esc(plugins.get(id))}</span></label>`).join('')}` : ''}
+    ${session.canRemoveData ? `<label class="mod-choice"><input type="checkbox" data-remove-generated
       id="mod-remove-generated" ${removeData ? 'checked' : ''} ${busy ? 'disabled' : ''}>
-      <span>${tx('Remove generated files')}</span></label>` : ''}
+      <span>${selected ? esc(dataLabel(session.selectedDataPlugins)) : tx('Remove generated files')}</span></label>` : ''}
   </div><aside class="side-card mod-review">
     <h2>${tx('Review')}</h2>
-    ${status.sharedCore ? `<p>${tx('Six Core stays installed because another mod uses it.')}</p>` : ''}
+    ${selected?.length ? `<p role="status"><strong>${esc(names(selected))}</strong></p>` : ''}
+    ${retained ? `<p><strong>${esc(dataLabel(session.retainedDataPlugins))}</strong></p>` : ''}
+    ${selected || retained ? `<p>${tx('Six Core stays installed.')}</p>`
+      : status.sharedCore ? `<p>${tx('Six Core stays installed because another mod uses it.')}</p>` : ''}
     <p>${tx('Settings, saves, modified files and files you added stay in place.')}</p>
     ${session.batch ? `<p role="status">${tx('Removing…')}</p>` :
-      button('confirm-removal', t('Confirm removal'), busy || (!status.selections.length && !removeData))}
+      button('confirm-removal', t('Confirm removal'), busy || !ready)}
   </aside>`
 }
 
@@ -502,7 +594,9 @@ export function renderPackage(session: ModPackage, busy: boolean) {
   const initial = !session.packagePath && !session.manifestPath
   const browse = session.managed?.selections.length ? t('Check for updates') : t('Browse Six Mods')
   const localHint = tx('Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.')
-  const title = session.removal ? (session.managed!.selections.length ? tx('Uninstall Six Mods?') : tx('Remove generated files'))
+  const title = session.removal?.retained ? tx('Remove generated files')
+    : session.removal?.plugins ? tx('Remove selected plugins')
+    : session.removal ? (session.managed!.selections.length ? tx('Uninstall Six Mods?') : tx('Remove generated files'))
     : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : session.remoteIndex ? esc(browse) : tx('Install mod')
   const hint = confirmation ? (confirmation.outcome ? tx('Installed') : tx('Review installation'))
     : initial ? tx('Browse Six Mods on GitHub or choose local files.')
@@ -525,7 +619,8 @@ export function renderPackage(session: ModPackage, busy: boolean) {
       </div><p class="mod-note">${localHint}</p>` : ''}
       ${releaseInfo(session)}
       ${filesView}
-      ${review ? `<h2>${tx('Components')}</h2>${components(session, busy)}` : ''}
+      ${review ? `<h2>${tx('Components')}</h2>${filters(session, busy)}
+        <div id="mod-plugin-list">${components(session, busy)}</div>` : ''}
       ${plan?.downloads.length && sources ? `<h2>${tx('Dependencies')}</h2>
         ${plan.downloads.map(d => dependency(session, d, busy)).join('')}` : ''}
     </div>${summary(session, busy)}`}</div></div>`

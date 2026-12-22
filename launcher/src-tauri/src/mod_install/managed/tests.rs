@@ -1,3 +1,5 @@
+mod partial;
+
 use super::*;
 
 use crate::{
@@ -425,9 +427,13 @@ fn keep_core_for_dll_plugins_in_both_mod_folders() -> Result<()> {
     let pkg = package("0.1.0", "core")?;
     apply(root, &pkg, None)?;
     let installed = state(root)?;
-    assert!(!installed.check_shared(root, None)?);
+    assert!(installed.unmanaged_plugins(root, None)?.is_empty());
     fs::write(extra.path().join("six_gps.dll.off"), b"other plugin")?;
-    assert!(installed.check_shared(root, Some(extra.path()))?);
+    assert!(
+        !installed
+            .unmanaged_plugins(root, Some(extra.path()))?
+            .is_empty()
+    );
     fs::write(root.join("mods/six_story.dll.disabled"), b"local plugin")?;
     assert_eq!(uninstall(root, true)?.removed, 0);
     assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
@@ -506,6 +512,24 @@ fn stale_receipt_rolls_back_before_removing_player_files() -> Result<()> {
     Ok(())
 }
 
+pub(in crate::mod_install) fn remove_selected(
+    launcher: &crate::Launcher,
+    root: &Path,
+    ids: &[String],
+    data: bool,
+) -> Result<Removed> {
+    let status = state(root)?.status(root, None)?.unwrap();
+    commands::uninstall(
+        launcher,
+        status,
+        commands::Removal::Plugins {
+            ids: ids.to_vec(),
+            remove_data: data,
+        },
+        &CancellationToken::new(),
+    )
+}
+
 // Called by both optional offline installer tests with a real verified ZIP.
 pub(in crate::mod_install) fn check_removal(
     launcher: &crate::Launcher,
@@ -519,17 +543,24 @@ pub(in crate::mod_install) fn check_removal(
     };
     let cancel = CancellationToken::new();
     let before = status()?;
+    let plugin_id = plugin
+        .strip_prefix("mods/six_")
+        .unwrap()
+        .strip_suffix(".asi")
+        .unwrap();
+    assert_eq!(before.generated_plugins, [plugin_id]);
     let parked = root.join(format!("{plugin}.off"));
     fs::rename(root.join(plugin), &parked)?;
-    assert!(commands::uninstall(launcher, before, false, &cancel).is_err());
+    let all = |remove_data| commands::Removal::All { remove_data };
+    assert!(commands::uninstall(launcher, before, all(false), &cancel).is_err());
     assert!(parked.is_file() && root.join(CORE).is_file());
-    let removed = commands::uninstall(launcher, status()?, false, &cancel)?;
+    let removed = commands::uninstall(launcher, status()?, all(false), &cancel)?;
     assert_eq!(removed.removed, 11);
     assert!(!parked.exists() && !root.join(CORE).exists());
     let kept = status()?;
     assert!(kept.selections.is_empty() && kept.generated > 0 && kept.missing.is_empty());
     assert_eq!(kept.generated, removed.kept);
-    let deleted = commands::uninstall(launcher, kept, true, &cancel)?;
+    let deleted = commands::uninstall(launcher, kept, all(true), &cancel)?;
     assert_eq!((deleted.removed, deleted.kept), (removed.kept, 0));
     assert!(state(root)?.status(root, None)?.is_none());
     Ok(())

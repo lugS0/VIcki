@@ -145,12 +145,45 @@ fn check(dir: &Path) -> Result<()> {
         assert_eq!(updated.package_pins, review.package_pins());
         assert_eq!(Some(updated.package_sha256), review.index_sha256);
         assert!(parked.exists() && !gps.exists());
-        assert_eq!(format!("{:x}", Sha256::digest(fs::read(parked)?)), gps_hash);
-        assert_eq!(fs::read(settings)?, b"preserve");
-        assert_eq!(fs::read(catalog)?, before);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(fs::read(&parked)?)),
+            gps_hash
+        );
+        assert_eq!(fs::read(&settings)?, b"preserve");
+        assert_eq!(fs::read(&catalog)?, before);
         eprintln!(
             "Upgraded all plugins to {} with existing settings, disabled GPS and compatible catalog",
             updated.version
+        );
+        let ids = ["interiors".to_owned(), "story".to_owned()];
+        managed::tests::remove_selected(&launcher, &runtime, &ids, false)?;
+        let remaining =
+            managed::commands::installed_release(&launcher, &CancellationToken::new())?.unwrap();
+        assert_eq!(remaining.package_pins.len(), 8);
+        for id in &ids {
+            assert!(!remaining.selections.contains(id));
+            assert!(
+                !runtime
+                    .join(mod_plan::index::plugin_destination(id).unwrap())
+                    .exists()
+            );
+        }
+        assert!(runtime.join("mods/six_core.dll").is_file());
+        assert_eq!(fs::read(&catalog)?, before);
+        let restore = Package::open(&manifest, &index, &review.manifest, &ids, None)?;
+        assert_eq!(
+            restore.preview(&config)?.reused_assets,
+            [managed::INTERIORS]
+        );
+        assert_eq!(execute(restore, &quiet)?.installed, 2);
+        let restored =
+            managed::commands::installed_release(&launcher, &CancellationToken::new())?.unwrap();
+        assert_eq!(restored.package_pins, updated.package_pins);
+        assert_eq!(fs::read(catalog)?, before);
+        assert!(parked.exists() && !gps.exists());
+        assert_eq!(fs::read(settings)?, b"preserve");
+        eprintln!(
+            "Removed and restored Interiors and Story with retained catalog, pins and disabled GPS"
         );
     }
     Ok(())

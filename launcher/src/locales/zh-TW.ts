@@ -1,6 +1,18 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Another copy may use these files. Keeping generated data for {0}.": "另一份副本可能需要這些檔案。將保留為 {0} 產生的資料。",
+  "Search plugins": "搜尋外掛程式",
+  "Filter plugins": "篩選外掛程式",
+  "Available to add": "可新增",
+  "No matching plugins.": "沒有符合的外掛程式。",
+  "Selected plugins": "已選取的外掛程式",
+  "Hidden by filters": "被篩選條件隱藏",
+  "ZIPs cached": "已快取的 ZIP",
+  "ZIPs to download": "待下載的 ZIP",
+  "Remove selected plugins": "移除所選外掛程式",
+  "Six Core stays installed.": "將保留已安裝的 Six Core。",
+  "Remove generated files for {0}": "移除為 {0} 產生的檔案",
   "Release notes": "版本資訊",
   "Available v{0}": "可用版本 v{0}",
   "Update available": "有可用的更新",

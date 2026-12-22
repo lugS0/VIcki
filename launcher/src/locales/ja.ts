@@ -1,6 +1,18 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Another copy may use these files. Keeping generated data for {0}.": "別のコピーがこれらのファイルを使用している可能性があるため、{0} 用に生成したデータを保持します。",
+  "Search plugins": "プラグインを検索",
+  "Filter plugins": "プラグインを絞り込む",
+  "Available to add": "追加可能",
+  "No matching plugins.": "該当するプラグインはありません。",
+  "Selected plugins": "選択したプラグイン",
+  "Hidden by filters": "フィルターで非表示",
+  "ZIPs cached": "キャッシュ済みの ZIP",
+  "ZIPs to download": "ダウンロードする ZIP",
+  "Remove selected plugins": "選択したプラグインを削除",
+  "Six Core stays installed.": "Six Core はインストールされたままになります。",
+  "Remove generated files for {0}": "{0} 用に生成したファイルを削除",
   "Release notes": "リリースノート",
   "Available v{0}": "利用可能なバージョン v{0}",
   "Update available": "アップデートがあります",

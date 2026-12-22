@@ -1,5 +1,17 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Another copy may use these files. Keeping generated data for {0}.": "Эти файлы может использовать другая копия. Данные, созданные для {0}, будут сохранены.",
+  "Search plugins": "Поиск плагинов",
+  "Filter plugins": "Фильтр плагинов",
+  "Available to add": "Можно добавить",
+  "No matching plugins.": "Подходящих плагинов нет.",
+  "Selected plugins": "Выбранные плагины",
+  "Hidden by filters": "Скрыты фильтрами",
+  "ZIPs cached": "ZIP в кеше",
+  "ZIPs to download": "ZIP для загрузки",
+  "Remove selected plugins": "Удалить выбранные плагины",
+  "Six Core stays installed.": "Six Core останется установленным.",
+  "Remove generated files for {0}": "Удалить файлы, созданные для {0}",
   "Release notes": "Примечания к выпуску",
   "Available v{0}": "Доступна версия v{0}",
   "Update available": "Доступно обновление",

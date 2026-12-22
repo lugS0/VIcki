@@ -50,6 +50,17 @@
   font: 800 18px/1.2 var(--font-sans);
 }
 .mod-package .page-head p { line-height: 1.4; }
+.mod-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px;
+}
+.mod-filters .input { min-width: 0; max-width: 100%; height: 36px; }
+#mod-search { flex: 2 1 175px; }
+#mod-filter { flex: 1 1 140px; }
+#mod-selection:not(:empty) { margin-block: 12px; font-size: 14px; line-height: 1.5; }
 .mod-component, .mod-dependency, .mod-package-files {
   border-bottom: 1px solid var(--border);
   padding-block: 8px;

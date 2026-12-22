@@ -1,6 +1,18 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Another copy may use these files. Keeping generated data for {0}.": "다른 복사본에서 이 파일을 사용할 수 있어 {0}용으로 생성된 데이터를 유지합니다.",
+  "Search plugins": "플러그인 검색",
+  "Filter plugins": "플러그인 필터",
+  "Available to add": "추가 가능",
+  "No matching plugins.": "일치하는 플러그인이 없습니다.",
+  "Selected plugins": "선택한 플러그인",
+  "Hidden by filters": "필터로 숨겨짐",
+  "ZIPs cached": "캐시된 ZIP",
+  "ZIPs to download": "다운로드할 ZIP",
+  "Remove selected plugins": "선택한 플러그인 제거",
+  "Six Core stays installed.": "Six Core는 설치된 상태로 유지됩니다.",
+  "Remove generated files for {0}": "{0}용으로 생성된 파일 제거",
   "Release notes": "릴리스 노트",
   "Available v{0}": "사용 가능한 버전 v{0}",
   "Update available": "업데이트 사용 가능",

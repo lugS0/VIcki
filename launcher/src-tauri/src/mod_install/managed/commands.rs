@@ -99,10 +99,16 @@ pub(crate) async fn plan_managed_mod_install(
     .map_err(|e| e.to_string())?
 }
 
+pub(super) enum Removal {
+    All { remove_data: bool },
+    Plugins { ids: Vec<String>, remove_data: bool },
+    Retained(Vec<String>),
+}
+
 pub(super) fn uninstall(
     launcher: &Launcher,
     preview: Status,
-    remove_data: bool,
+    request: Removal,
     cancel: &CancellationToken,
 ) -> Result<Removed> {
     let (_operation, settings) = begin_operation(launcher, "Another operation is in progress.")
@@ -133,7 +139,13 @@ pub(super) fn uninstall(
     let work = tempfile::Builder::new()
         .prefix(".six-uninstall-")
         .tempdir_in(root)?;
-    snapshot.remove(&preview, remove_data, work.path(), cancel)
+    match request {
+        Removal::Plugins { ids, remove_data } => {
+            snapshot.remove_plugins(&preview, &ids, remove_data, work.path(), cancel)
+        }
+        Removal::All { remove_data } => snapshot.remove(&preview, remove_data, work.path(), cancel),
+        Removal::Retained(ids) => snapshot.remove_retained(&preview, &ids, work.path(), cancel),
+    }
 }
 
 #[tauri::command]
@@ -143,10 +155,51 @@ pub(crate) async fn uninstall_mod_package(
     remove_data: bool,
     batch: u64,
 ) -> Reply<Removed> {
+    run_removal(state, preview, Removal::All { remove_data }, batch).await
+}
+
+// A missing or empty selection must never turn a plugin request into a full
+// uninstall. Only the separate full-uninstall command can request that.
+#[tauri::command]
+pub(crate) async fn remove_mod_plugins(
+    state: State<'_, Launcher>,
+    preview: Status,
+    plugins: Vec<String>,
+    remove_data: bool,
+    batch: u64,
+) -> Reply<Removed> {
+    run_removal(
+        state,
+        preview,
+        Removal::Plugins {
+            ids: plugins,
+            remove_data,
+        },
+        batch,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn remove_retained_mod_data(
+    state: State<'_, Launcher>,
+    preview: Status,
+    plugins: Vec<String>,
+    batch: u64,
+) -> Reply<Removed> {
+    run_removal(state, preview, Removal::Retained(plugins), batch).await
+}
+
+async fn run_removal(
+    state: State<'_, Launcher>,
+    preview: Status,
+    request: Removal,
+    batch: u64,
+) -> Reply<Removed> {
     let launcher = state.inner().clone();
     let lease = reply(launcher.mod_inputs.start_install(batch))?;
     async_runtime::spawn_blocking(move || {
-        reply(uninstall(&launcher, preview, remove_data, &lease.cancel))
+        reply(uninstall(&launcher, preview, request, &lease.cancel))
     })
     .await
     .map_err(|e| e.to_string())?

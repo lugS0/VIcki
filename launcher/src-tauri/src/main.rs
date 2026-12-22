@@ -1182,6 +1182,8 @@ fn main() {
             mod_install::managed::commands::managed_mod_status,
             mod_install::managed::commands::plan_managed_mod_install,
             mod_install::managed::commands::uninstall_mod_package,
+            mod_install::managed::commands::remove_mod_plugins,
+            mod_install::managed::commands::remove_retained_mod_data,
             mod_install::preview_mod_install,
             mod_install::install_mod_package,
             check_mods_dir,

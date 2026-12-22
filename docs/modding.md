@@ -16,6 +16,8 @@ flowchart TD
 
 A plugin can use the shared Six services, the host's asset interfaces, or both. For example, `six_vehicles.asi` can provide replacement textures and vehicle names. The runtime checks the original asset and the proposed replacement when the game requests it. The original archives stay intact.
 
+Writing a plugin? Start with the [Six VODKA Modding API](modding-api.md) for the runtime contract, a C/C++ header and a first provider you can test without the game.
+
 ## Install a compatible set
 
 1. Start the unmodified runtime first. Close the game and back up your saves. Only install native plugins you trust. They run code on your PC and can access files.
@@ -64,6 +66,8 @@ Open **Mods → Install mod** to browse Six Mods or review a local package. You 
 4. Review external inputs separately. For example, Real Car Logos requires its own download approval or a local file. Choose **Review installation** to check destinations and approve native code and any required preparation tools.
 
 Stable launchers consider stable releases. Prerelease launchers also consider release candidates. If there is no compatible published release, you can still use local files. The browser declines older versions than the installed managed set. Use the local workflow if you intentionally need to roll back.
+
+Search by plugin name, ID or feature. For example, searching for **Real Car Logos** finds Vehicles. With an active installation, filter by **Installed** or **Available to add**. **ZIP changed** appears when a comparison finds changes. Filtering leaves the selection intact. The review lists selected components, including required Core and any hidden by the filter, and counts cached ZIPs and ZIPs to download. **Clear search** restores the full list.
 
 Six Mods uses one version for the whole set. The launcher shows the installed and available versions, flags a different build of the same version and displays GitHub release notes when available. A new release keeps your installed selections together. You can add plugins during the update. Settings and disabled plugins stay as they are. Compatible, intact catalogs and vehicle imports can be reused.
 
@@ -122,13 +126,17 @@ Stop the game and open **Mods → Install mod**. The launcher reads `six-mods-in
 | Update Six Mods | Choose the new index or compatible ZIP and matching manifest. For a different release, supply every installed component and keep installed options selected. Review replacements and approve the native files. A plugin disabled in **Mods** stays disabled. |
 | Repair missing files | Select the same package. Check the list of files to restore. Back up any modified files and move them aside first. |
 | Reuse generated data | Look for **Reuse verified files**. Intact compatible assets skip the tool, game scan and downloads. A changed data version, format, game build or input hash requires a fresh import. |
-| Uninstall | Review the installed package and confirm removal. The ZIP is unnecessary. Leave **Remove generated files** unchecked to keep those files. You can remove them separately later. |
+| Remove individual plugins | Choose **Remove selected plugins**, select one or more names and check the review before confirming. Six Core stays installed even if you select every plugin. Disabled copies are included. |
+| Keep or delete generated data | Leave the box unchecked to reuse compatible files later. Selecting it affects only the plugins named beside it. Changing the selection resets this choice. After removal, use **Remove generated files for …** to clean up retained data without removing the remaining plugins. |
+| Uninstall the whole set | Choose **Uninstall**, review the package and confirm removal. You do not need the ZIP. Leave **Remove generated files** unchecked to keep those files. |
+
+For example, to remove Interiors and keep GPS, select only **Six Interiors**. Leave the catalog in place to avoid a future scan. If another copy of the same plugin is present in the default or extra mods folder, the launcher protects its generated data. Manually installed or modified plugins may still load after managed removal. Check **Mods** and turn them off separately if needed.
 
 The launcher keeps player settings, saves, logs, streaming caches, verified downloads, pre-existing files and local edits. It leaves shared Core files in place if another Six plugin still needs them. A reinstall with retained vehicle data requires the matching **Real Car Logos** options. On Linux you can reuse verified assets from a managed Windows installation. For fresh imports and repairs on Linux, use a package and manifest with both importers. Older Windows-only packages can still install the plugin alone or reuse verified assets on Linux. Both platforms can regenerate the Interiors catalog.
 
 ## Write a native provider
 
-Native loading builds on LarpCity. The provider interfaces are experimental and target Windows x64 and game build `1.0.2.1`. Restart after changing providers or assets.
+Native loading builds on LarpCity. The [Six VODKA Modding API](modding-api.md) documents the experimental interfaces for Windows x64 and game build `1.0.2.1`. Restart after changing providers or assets.
 
 | Goal | Read |
 | --- | --- |

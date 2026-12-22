@@ -183,7 +183,21 @@ The launcher writes `six-mods-install.json` to the runtime root. This local reco
 
 `managed_mod_status` checks file contents and recognizes parked plugins. `plan_managed_mod_install` verifies the package and omits preparation for compatible, complete assets. Compatibility includes `gameBuild`, `dataVersion`, `dataFormat` and the hashes of selected inputs. Bump `dataVersion` when output semantics change, including catalog classification changes. Bump `dataFormat` when readers need a new representation. A package rebuild or new tool digest alone preserves compatibility. New recipes still require launcher review. Explicit local catalog selection always goes through validation.
 
-For individual packages the receipt stores the signed index digest. Only the same index and version can carry forward intact omitted plugins and their generated files. A different release requires all installed selections. `uninstall_mod_package` requires a fresh status and explicit generated-data choice. Keeping assets retains their record for a later reinstall. Neither operation downloads dependencies. After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
+For individual packages the receipt stores the signed index digest. Only the same index and version can carry forward intact omitted plugins and their generated files. A different release requires all installed selections.
+
+### Managed removal
+
+These are internal launcher commands. Each requires a fresh managed status and a batch ID. None needs an archive or network connection.
+
+| Command | Scope |
+| --- | --- |
+| `remove_mod_plugins` | A nonempty list of distinct installed plugin IDs. Reject Core, feature IDs and paths. Remove the corresponding selections, options and ZIP hashes. Preserve Core, other plugins and their ownership records. |
+| `remove_retained_mod_data` | Only named generated inventories for removed plugins. Refuse active, unknown or shared targets. |
+| `uninstall_mod_package` | The entire managed set. Keep Core when other Six plugins still need it. |
+
+Plugin and full removal retain generated files unless explicitly selected for deletion. The launcher compares managed file hashes and checks both mod directories for unmanaged copies, including disabled ones. Shared inventories stay protected. Only unchanged files owned by the installer can be removed. The launcher stops if the runtime or reviewed status changes.
+
+After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
 
 ## Test a local split release
 

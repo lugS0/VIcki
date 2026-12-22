@@ -643,7 +643,7 @@ for (const platform of ['windows-x86_64', 'linux-x86_64']) {
 
 const managed = {
   version: '0.0.9', runtime: 'C:/<runtime>', receiptSha256: '3'.repeat(64),
-  owned: 13, generated: 1, sharedCore: true,
+  owned: 13, generated: 1, generatedPlugins: ['interiors'], sharedCore: true,
   selections: ['core', 'interiors', 'interiors/catalog', 'vehicles', vehicles, all],
   missing: ['mods/six_interiors.asi'], disabled: ['mods/six_vehicles.asi.off'], modified: [],
 }
@@ -677,6 +677,84 @@ const coreZip = { id: 'core', file: 'six-core-win64.zip', bytes: 2048, cached: t
 const gpsZip = { id: 'gps', file: 'six-gps-win64.zip', bytes: 1024, cached: false, sha256: 'c'.repeat(64) }
 const gpsMiss = { packages: [coreZip, gpsZip], downloadBytes: gpsZip.bytes }
 const gpsHit = { packages: [coreZip, { ...gpsZip, cached: true }], downloadBytes: 0 }
+
+test('catalog filters hide rows without losing choices, approval scope or escaped labels', () => {
+  const pkg = new ModPackage()
+  pkg.review = structuredClone(splitReview)
+  pkg.review.catalog.components.find(c => c.id === 'gps').name = '<img onerror="x">\u202eGPS'
+  pkg.managed = sameRelease
+  pkg.update = { ...currentUpdate, state: 'update', packages: { ...currentUpdate.packages, vehicles: 'changed' } }
+  pkg.select('gps', true)
+  pkg.packages = gpsMiss
+  pkg.filter = 'changed'
+  let html = renderPackage(pkg, false)
+  assert.match(html, /option value="changed" selected/)
+  assert.match(html, /mod-choice-vehicles/)
+  assert.doesNotMatch(html, /mod-choice-gps|mod-choice-interiors|mod-choice-core|<img|\p{Bidi_Control}/u)
+  assert.match(html, /Selected plugins · 2/)
+  assert.match(html, /Hidden by filters · <bdi>Six Core<\/bdi> · <bdi>&lt;img onerror=&quot;x&quot;&gt;GPS/)
+  assert.match(html, /ZIPs cached · 1<br>ZIPs to download · 1/)
+  pkg.filter = 'available'
+  html = renderPackage(pkg, false)
+  assert.match(html, /data-package-choice="gps"[^>]*checked/)
+  assert.doesNotMatch(html, /mod-choice-vehicles|mod-choice-core/)
+  pkg.filter = 'installed'
+  html = renderPackage(pkg, false)
+  assert.match(html, /mod-choice-interiors/)
+  assert.doesNotMatch(html, /mod-choice-gps/)
+  pkg.query = '"><svg onload="x">'
+  html = renderPackage(pkg, false)
+  assert.match(html, /No matching plugins\./)
+  assert.doesNotMatch(html, /<svg onload/)
+  assert.deepEqual([...pkg.selections], ['gps'])
+})
+
+test('typing, keyboard selection and clearing filters leave controls mounted and issue no IPC', async () => {
+  let rendered = 0, approved
+  const { click, select } = mountInstaller(() => { rendered++ }, async () => assert.fail())
+  const get = document.getElementById
+  const search = { value: '', focus() { this.focused = true } }, filter = { value: 'all' }, list = {}, summary = {}
+  const controls = { 'mod-search': search, 'mod-filter': filter, 'mod-plugin-list': list, 'mod-selection': summary }
+  document.getElementById = id => controls[id] ?? get(id)
+  const calls = []
+  globalThis.backend = (name, args) => {
+    calls.push(name)
+    switch (name) {
+      case 'managed_mod_status': return sameRelease
+      case 'discover_six_mods': return { ...remoteRelease, update: currentUpdate }
+      case 'plan_six_packages': return gpsMiss
+      case 'download_six_packages': approved = args; throw new Error('test transfer')
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  await click('browse')
+  await select('gps')
+  const old = rendered
+  search.value = '  gPs '
+  search.oninput()
+  assert.match(list.innerHTML, /mod-choice-gps/)
+  assert.doesNotMatch(list.innerHTML, /mod-choice-core/)
+  filter.value = 'installed'
+  filter.onchange()
+  assert.match(list.innerHTML, /No matching plugins/)
+  assert.match(summary.innerHTML, /Hidden by filters .*Six Core.*Six GPS/)
+  await click('reset-filter')
+  assert.equal(search.focused, true)
+  assert.equal(search.value, '')
+  assert.equal(filter.value, 'all')
+  assert.match(list.innerHTML, /data-package-choice="gps"[^>]*checked/)
+  assert.doesNotMatch(summary.innerHTML, /Hidden by filters/)
+  assert.equal(rendered, old)
+  search.value = 'interiors'
+  search.oninput()
+  assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods', 'plan_six_packages'])
+  await click('packages')
+  assert.deepEqual(approved.selections, ['gps'])
+  assert.deepEqual(approved.approvedDownloads, [gpsZip.sha256])
+  await click('back')
+  await click('back')
+})
 
 test('release discovery requires a click and rejects unsigned, mismatched and late responses', async () => {
   let html, next, canceled = 0, requests = 0
@@ -1164,6 +1242,151 @@ test('managed review never grants permission for a changed reuse plan, a missing
   await click('back')
 })
 
+test('shared generated data stays protected after removing the managed copy', () => {
+  const session = new ModPackage()
+  session.managed = { ...managed, selections: ['core'], generatedPlugins: [], sharedDataPlugins: ['interiors'] }
+  assert.match(renderPackage(session, false), /Keeping generated data for Six Interiors/)
+  assert.doesNotMatch(renderPackage(session, false), /mod-pkg-remove-retained/)
+  session.removal = { removeData: false }
+  assert.doesNotMatch(renderPackage(session, false), /data-remove-generated/)
+})
+
+test('plugin removal scopes selection and generated file approval to whole installed plugins', async () => {
+  let html, refreshes = 0
+  const { click, change } = mountInstaller(view => { html = view }, async () => { refreshes++ })
+  const initial = { ...managed, generated: 2, generatedPlugins: ['vehicles', 'interiors'],
+    selections: [...managed.selections, 'gps'], sharedCore: false }
+  const pending = Promise.withResolvers()
+  const removals = []
+  let status = initial
+  globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return status
+    assert.equal(name, 'remove_mod_plugins')
+    removals.push(args)
+    return pending.promise
+  }
+  await openModPackage()
+  assert.match(html, /Remove selected plugins/)
+  assert.match(html, /mod-pkg-uninstall/)
+  await click('remove-plugins')
+  assert.match(html, /Six Core stays installed\./)
+  assert.match(html, /modified files and files you added stay in place/)
+  assert.doesNotMatch(html, /checked|data-remove-generated|mod-pkg-zip/)
+  assert.deepEqual([...html.matchAll(/data-remove-plugin="([^"]+)"/g)].map(m => m[1]), ['vehicles', 'interiors', 'gps'])
+  for (const id of ['core', vehicles, 'story']) await change({ removePlugin: id })
+  assert.match(html, /mod-pkg-confirm-removal"[^>]*disabled/)
+  await click('confirm-removal')
+  assert.equal(removals.length, 0)
+  await change({ removePlugin: 'gps' })
+  assert.doesNotMatch(html, /data-remove-generated/)
+  await change({ removePlugin: 'vehicles' })
+  assert.match(html, /Remove generated files for Six Vehicles/)
+  await change({ removeGenerated: '' })
+  assert.match(html, /id="mod-remove-generated" checked/)
+  const old = document.getElementById('mod-package')
+  await change({ removePlugin: 'interiors' })
+  assert.match(html, /Remove generated files for Six Vehicles · Six Interiors/)
+  assert.doesNotMatch(html, /id="mod-remove-generated" checked/)
+  old.onclick({ target: { closest: () => ({ dataset: { packageAction: 'confirm-removal' } }) } })
+  assert.equal(removals.length, 0)
+  await change({ removeGenerated: '' })
+  await change({ removePlugin: 'vehicles' }, false)
+  assert.doesNotMatch(html, /id="mod-remove-generated" checked/)
+  assert.match(html, /<strong>Six GPS · Six Interiors<\/strong>/)
+  await change({ removeGenerated: '' })
+  await click('confirm-removal')
+  assert.equal(state.modsBusy, true)
+  assert.match(html, /Removing…/)
+  await click('back')
+  await change({ removePlugin: 'vehicles' })
+  await click('confirm-removal')
+  assert.equal(removals.length, 1)
+  const { batch, ...request } = removals[0]
+  assert.ok(Number.isSafeInteger(batch) && batch > 0)
+  assert.deepEqual(request, { plugins: ['gps', 'interiors'], preview: initial, removeData: true })
+  status = { ...managed, selections: ['core', 'vehicles', vehicles, all], generatedPlugins: ['vehicles'] }
+  pending.resolve({ removed: 3, kept: 11 })
+  await tick()
+  assert.equal(refreshes, 1)
+  assert.equal(state.modsBusy, false)
+  assert.match(html, /Removed 3 · Kept 11/)
+  await click('remove-plugins')
+  assert.doesNotMatch(html, /checked|data-remove-plugin="gps"|data-remove-plugin="interiors"/)
+  await click('back')
+  await click('back')
+})
+
+test('plugin removal discards stale approvals, defaults to keeping data and never removes Core', async () => {
+  let html, attempts = 0
+  const { click, change } = mountInstaller(view => { html = view }, async () => {})
+  let status = managed
+  globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return status
+    assert.equal(name, 'remove_mod_plugins')
+    assert.deepEqual(args.plugins, ['interiors'])
+    assert.equal(args.preview, status)
+    if (++attempts === 1) {
+      assert.equal(args.removeData, true)
+      status = { ...managed, receiptSha256: '7'.repeat(64) }
+      throw new Error('Receipt changed')
+    }
+    assert.equal(args.removeData, false)
+    status = { ...managed, selections: ['core'] }
+    return { removed: 1, kept: 11 }
+  }
+  await openModPackage()
+  await click('remove-plugins')
+  await change({ removePlugin: 'vehicles' })
+  assert.doesNotMatch(html, /data-remove-generated/)
+  await click('back')
+  await click('remove-plugins')
+  await change({ removePlugin: 'interiors' })
+  await change({ removeGenerated: '' })
+  await click('confirm-removal')
+  assert.match(html, /Receipt changed/)
+  await click('confirm-removal')
+  assert.equal(attempts, 1)
+  await click('remove-plugins')
+  assert.doesNotMatch(html, /checked/)
+  await change({ removePlugin: 'interiors' })
+  await click('confirm-removal')
+  assert.equal(attempts, 2)
+  assert.doesNotMatch(html, /mod-pkg-remove-plugins/)
+  assert.match(html, /mod-pkg-uninstall/)
+  await click('back')
+})
+
+test('cleaning retained data excludes installed plugins and needs a separate confirmation', async () => {
+  let html, request
+  const { click, change } = mountInstaller(view => { html = view }, async () => {})
+  const initial = { ...managed, selections: ['core', 'vehicles', vehicles], generatedPlugins: ['interiors', 'vehicles'] }
+  let status = initial
+  globalThis.backend = (name, args) => {
+    if (name === 'managed_mod_status') return status
+    assert.equal(name, 'remove_retained_mod_data')
+    request = args
+    status = { ...initial, generatedPlugins: ['vehicles'] }
+    return { removed: 1, kept: 20 }
+  }
+  await openModPackage()
+  assert.match(html, /Remove generated files for Six Interiors/)
+  await click('remove-retained')
+  assert.doesNotMatch(html, /data-remove-plugin|data-remove-generated|Remove generated files for Six Vehicles/)
+  assert.match(html, /<strong>Remove generated files for Six Interiors<\/strong>/)
+  await click('back')
+  await click('confirm-removal')
+  assert.equal(request, undefined)
+  await click('remove-retained')
+  await change({ removePlugin: 'vehicles' })
+  await click('confirm-removal')
+  const { batch, ...rest } = request
+  assert.ok(batch > 0)
+  assert.deepEqual(rest, { preview: initial, plugins: ['interiors'] })
+  assert.doesNotMatch(html, /mod-pkg-remove-retained/)
+  assert.match(html, /mod-pkg-remove-plugins/)
+  await click('back')
+})
+
 test('uninstall requires a fresh review, keeps generated data by default and removes it only on opt in', async () => {
   let html, refreshes = 0
   const { click, change } = mountInstaller(view => { html = view }, async () => { refreshes++ })
@@ -1199,6 +1422,7 @@ test('uninstall requires a fresh review, keeps generated data by default and rem
   assert.deepEqual(removals, [{ preview: full, removeData: false }])
   assert.match(html, /Removed 2 · Kept 11/)
   assert.match(html, /Six Mods · Generated files/)
+  assert.doesNotMatch(html, /mod-pkg-remove-plugins|mod-pkg-remove-retained/)
   await click('uninstall')
   assert.match(html, /mod-pkg-confirm-removal"[^>]+disabled/)
   await click('confirm-removal')

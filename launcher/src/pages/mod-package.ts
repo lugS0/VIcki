@@ -3,7 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { backendText } from '../backend-text'
 import { t } from '../i18n'
 import {
-  ModPackage, indexFile, progressContent, renderPackage,
+  ModPackage, components, indexFile, progressContent, renderPackage, selectionSummary,
   type InstallPreview, type InstallProgress, type InstallResult,
   type ManagedStatus, type RemovalResult,
   type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary, type SixPackages, type SixUpdate,
@@ -437,14 +437,20 @@ async function install(session: ModPackage, refreshMods: () => Promise<void>) {
 async function uninstall(session: ModPackage, refreshMods: () => Promise<void>) {
   const { managed: preview, removal } = session
   if (!preview || !removal || (!preview.selections.length && !removal.removeData)) return
+  const { plugins, removeData, retained } = removal
+  if (retained && !session.retainedDataPlugins.length) return
+  if (plugins && (!plugins.length || !plugins.every(id => session.removablePlugins.includes(id)))) return
+  if (removeData && !session.canRemoveData) return
   session.batch = Date.now()
   session.error = session.removed = undefined
   state.modsBusy = true
   redraw('mod-pkg-title')
   try {
-    session.removed = await invoke<RemovalResult>('uninstall_mod_package', {
-      preview, removeData: removal.removeData, batch: session.batch,
-    })
+    const args = { preview, removeData, batch: session.batch }
+    session.removed = retained
+      ? await invoke<RemovalResult>('remove_retained_mod_data', { preview, plugins: session.retainedDataPlugins, batch: session.batch })
+      : plugins ? await invoke<RemovalResult>('remove_mod_plugins', { ...args, plugins })
+      : await invoke<RemovalResult>('uninstall_mod_package', args)
   } catch (error) {
     session.error = backendText(String(error))
   } finally {
@@ -477,8 +483,10 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
     }
   } else if (key === 'back' && !session.batch) {
     if (session.removal) {
+      const focus = session.removal.retained ? 'mod-pkg-remove-retained'
+        : session.removal.plugins ? 'mod-pkg-remove-plugins' : 'mod-pkg-uninstall'
       session.removal = undefined
-      redraw('mod-pkg-uninstall')
+      redraw(focus)
       return
     }
     if (session.confirmation && !session.confirmation.outcome) {
@@ -501,9 +509,13 @@ async function action(session: ModPackage, key: string, locked: () => boolean, r
     } else if (key === 'refresh' && !session.packagePath && !session.manifestPath) {
       session.error = undefined
       await loadManaged(session)
-    } else if (key === 'uninstall' && session.managed && !session.packagePath && !session.manifestPath) {
+    } else if (['uninstall', 'remove-plugins', 'remove-retained'].includes(key) && session.managed && !session.packagePath && !session.manifestPath) {
+      if (key === 'remove-plugins' && !session.removablePlugins.length ||
+        key === 'remove-retained' && !session.retainedDataPlugins.length) return
       ++revision
       session.removal = { removeData: false }
+      if (key === 'remove-plugins') session.removal.plugins = []
+      if (key === 'remove-retained') session.removal.retained = true
       redraw('mod-pkg-title')
     } else if (key === 'browse') await browse(session)
     else if (key === 'packages') await downloadPackages(session)
@@ -520,12 +532,36 @@ export function wireModPackage(locked: () => boolean, refreshMods: () => Promise
   const container = el('mod-package')
   const session = current
   if (!container || !session) return
+  // Bind removal actions to the exact selection rendered with the button.
+  const removal = session.removal
+  // Filtering never replans or changes a selection. Leave the native controls
+  // mounted so typing, IME composition and keyboard navigation keep focus.
+  const search = el<HTMLInputElement>('mod-search')
+  const filter = el<HTMLSelectElement>('mod-filter')
+  const updateList = () => {
+    if (session !== current || !session.review || session.confirmation || locked() || session.batch) return
+    session.query = search?.value ?? ''
+    const value = filter?.value
+    session.filter = value === 'installed' || value === 'available' || value === 'changed' ? value : 'all'
+    const list = el('mod-plugin-list')
+    const summary = el('mod-selection')
+    if (list) list.innerHTML = components(session, false)
+    if (summary) summary.innerHTML = selectionSummary(session)
+  }
+  if (search) search.oninput = updateList
+  if (filter) filter.onchange = updateList
   container.onchange = event => {
     const input = event.target as HTMLInputElement
-    if (input.disabled || session !== current || locked()) return
-    if (session.removal) {
-      if (input.dataset.removeGenerated !== undefined && session.managed?.generated) {
-        session.removal.removeData = input.checked
+    if (input.disabled || session !== current || removal !== session.removal || locked() || session.batch) return
+    if (removal) {
+      const id = input.dataset.removePlugin
+      if (id && removal.plugins && session.removablePlugins.includes(id)) {
+        if (removal.plugins.includes(id) === input.checked) return
+        const plugins = input.checked ? [...removal.plugins, id] : removal.plugins.filter(key => key !== id)
+        session.removal = { plugins, removeData: false }
+        redraw('mod-remove-' + id)
+      } else if (input.dataset.removeGenerated !== undefined && session.canRemoveData) {
+        session.removal = { ...removal, removeData: input.checked }
         redraw('mod-remove-generated')
       }
       return
@@ -547,7 +583,14 @@ export function wireModPackage(locked: () => boolean, refreshMods: () => Promise
   container.onclick = event => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-package-action]')
     const key = button?.dataset.packageAction
-    if (!key || button?.disabled || session !== current) return
+    if (!key || button?.disabled || session !== current || removal !== session.removal) return
+    if (key === 'reset-filter' && search && !locked()) {
+      search.value = ''
+      if (filter) filter.value = 'all'
+      updateList()
+      search.focus()
+      return
+    }
     void action(session, key, locked, refreshMods).catch(error => {
       if (current !== session) return
       session.error = backendText(String(error))

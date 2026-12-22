@@ -1,6 +1,18 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Another copy may use these files. Keeping generated data for {0}.": "Une autre copie peut utiliser ces fichiers. Les données générées pour {0} seront conservées.",
+  "Search plugins": "Rechercher des plugins",
+  "Filter plugins": "Filtrer les plugins",
+  "Available to add": "Disponibles à l’ajout",
+  "No matching plugins.": "Aucun plugin correspondant.",
+  "Selected plugins": "Plugins sélectionnés",
+  "Hidden by filters": "Masqués par les filtres",
+  "ZIPs cached": "ZIP en cache",
+  "ZIPs to download": "ZIP à télécharger",
+  "Remove selected plugins": "Supprimer les plugins sélectionnés",
+  "Six Core stays installed.": "Six Core reste installé.",
+  "Remove generated files for {0}": "Supprimer les fichiers générés pour {0}",
   "Release notes": "Notes de version",
   "Available v{0}": "Version disponible v{0}",
   "Update available": "Mise à jour disponible",

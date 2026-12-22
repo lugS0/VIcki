@@ -1,5 +1,17 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Another copy may use these files. Keeping generated data for {0}.": "另一个副本可能需要这些文件。将保留为 {0} 生成的数据。",
+  "Search plugins": "搜索插件",
+  "Filter plugins": "筛选插件",
+  "Available to add": "可添加",
+  "No matching plugins.": "没有匹配的插件。",
+  "Selected plugins": "已选插件",
+  "Hidden by filters": "被筛选条件隐藏",
+  "ZIPs cached": "已缓存的 ZIP",
+  "ZIPs to download": "待下载的 ZIP",
+  "Remove selected plugins": "移除所选插件",
+  "Six Core stays installed.": "将保留已安装的 Six Core。",
+  "Remove generated files for {0}": "移除为 {0} 生成的文件",
   "Release notes": "发行说明",
   "Available v{0}": "可用版本 v{0}",
   "Update available": "有可用更新",

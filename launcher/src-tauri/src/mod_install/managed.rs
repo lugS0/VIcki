@@ -46,6 +46,10 @@ fn check_unmanaged_assets(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn component_id(choice: &str) -> &str {
+    choice.split_once('/').map_or(choice, |(id, _)| id)
+}
+
 fn asset(path: &str) -> Option<&'static str> {
     match path {
         CATALOG => Some(INTERIORS),
@@ -70,6 +74,8 @@ pub(crate) struct Status {
     shared_core: bool,
     owned: usize,
     generated: usize,
+    generated_plugins: Vec<String>,
+    shared_data_plugins: Vec<String>,
     receipt_sha256: String,
 }
 
@@ -150,6 +156,7 @@ impl Snapshot {
         let Some(record) = &self.record else {
             return Ok(None);
         };
+        let unmanaged = self.unmanaged_plugins(runtime, extra)?;
         let mut status = Status {
             version: record.version.clone(),
             package_sha256: record.package_sha256.clone(),
@@ -159,18 +166,31 @@ impl Snapshot {
                 .digest
                 .clone()
                 .context("Missing installation record digest.")?,
-            shared_core: self.check_shared(runtime, extra)?,
+            shared_core: !unmanaged.is_empty(),
             disabled: self.disabled(),
             missing: vec![],
             modified: vec![],
             owned: 0,
             generated: 0,
+            generated_plugins: vec![],
+            shared_data_plugins: vec![],
         };
         for (path, entry) in &record.files {
             let current = &self.files[path];
             if entry.owned {
                 status.owned += 1;
-                status.generated += usize::from(asset(path).is_some());
+                if let Some(feature) = asset(path) {
+                    status.generated += 1;
+                    let plugin = component_id(feature);
+                    let list = if unmanaged.contains(plugin) {
+                        &mut status.shared_data_plugins
+                    } else {
+                        &mut status.generated_plugins
+                    };
+                    if !list.iter().any(|id| id == plugin) {
+                        list.push(plugin.to_owned());
+                    }
+                }
             }
             match &current.sha256 {
                 None => status.missing.push(current.path.clone()),
@@ -195,7 +215,7 @@ impl Snapshot {
             return Ok(kept);
         }
         for choice in &record.selections {
-            let component = choice.split_once('/').map_or(choice.as_str(), |(id, _)| id);
+            let component = component_id(choice);
             if !package.plan.includes(component) {
                 kept.selections.push(choice.clone());
                 if let Some(path) = mod_plan::index::plugin_destination(choice) {
@@ -509,7 +529,8 @@ impl Snapshot {
         Ok(Summary { installed, reused })
     }
 
-    fn check_shared(&self, runtime: &Path, extra: Option<&Path>) -> Result<bool> {
+    fn unmanaged_plugins(&self, runtime: &Path, extra: Option<&Path>) -> Result<BTreeSet<String>> {
+        let mut unmanaged = BTreeSet::new();
         let default = runtime.join("mods");
         for folder in std::iter::once(default.as_path()).chain(extra) {
             if !mods::check_dir(folder)? {
@@ -533,12 +554,65 @@ impl Snapshot {
                             f.owned && self.files[&path].sha256.as_ref() == Some(&f.sha256)
                         })
                     {
-                        return Ok(true);
+                        unmanaged.insert(base[4..base.len() - 4].to_owned());
                     }
                 }
             }
         }
-        Ok(false)
+        Ok(unmanaged)
+    }
+
+    fn remove_retained(
+        self,
+        preview: &Status,
+        plugins: &[String],
+        work: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Removed> {
+        let record = self.record.as_ref().context("Six Mods is not installed.")?;
+        let mut seen = BTreeSet::new();
+        ensure!(
+            !plugins.is_empty()
+                && plugins
+                    .iter()
+                    .all(|id| preview.generated_plugins.contains(id)
+                        && !record.selections.contains(id)
+                        && seen.insert(id)),
+            "Invalid installed selection."
+        );
+        // No plugin paths are in scope. Only inactive generated inventories
+        // can be forgotten, even if every installed plugin is selected elsewhere.
+        self.remove_scoped(
+            preview,
+            Some((plugins, BTreeSet::new())),
+            true,
+            work,
+            cancel,
+        )
+    }
+
+    fn remove_plugins(
+        self,
+        preview: &Status,
+        plugins: &[String],
+        remove_data: bool,
+        work: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Removed> {
+        let record = self.record.as_ref().context("Six Mods is not installed.")?;
+        let mut targets = BTreeSet::new();
+        ensure!(!plugins.is_empty(), "Select at least one installed plugin.");
+        for id in plugins {
+            // Only compiled-in whole plugin IDs can contribute paths. This
+            // excludes Core, feature selectors and caller-supplied filenames.
+            let path =
+                mod_plan::index::plugin_destination(id).context("Unknown installed component.")?;
+            ensure!(
+                record.selections.contains(id) && targets.insert(path),
+                "Invalid installed selection."
+            );
+        }
+        self.remove_scoped(preview, Some((plugins, targets)), remove_data, work, cancel)
     }
 
     fn remove(
@@ -548,10 +622,32 @@ impl Snapshot {
         work: &Path,
         cancel: &CancellationToken,
     ) -> Result<Removed> {
+        self.remove_scoped(preview, None, remove_data, work, cancel)
+    }
+
+    fn remove_scoped(
+        self,
+        preview: &Status,
+        scope: Option<(&[String], BTreeSet<String>)>,
+        remove_data: bool,
+        work: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Removed> {
         let mut record = self.record.context("Six Mods is not installed.")?;
         let mut changes = vec![];
         let mut kept = 0;
         let mut retained = BTreeSet::new();
+        let selected = |choice: &str| {
+            scope.as_ref().is_none_or(|(ids, _)| {
+                let component = component_id(choice);
+                ids.iter().any(|id| id == component)
+            })
+        };
+        let targeted = |path: &str| {
+            scope
+                .as_ref()
+                .is_none_or(|(_, paths)| paths.contains(path) || asset(path).is_some_and(selected))
+        };
         let recipe = mod_plan::inspect(super::trust::SIX_MODS)?;
         let core: BTreeSet<_> = recipe
             .package_files()
@@ -563,13 +659,18 @@ impl Snapshot {
             let Some(pin) = current.sha256.as_ref() else {
                 continue;
             };
-            if !file.owned
+            if !targeted(path)
+                || !file.owned
                 || pin != &file.sha256
                 || (preview.shared_core && core.contains(path.as_str()))
             {
                 kept += 1;
             } else if let Some(id) = asset(path)
-                && !remove_data
+                && (!remove_data
+                    || preview
+                        .shared_data_plugins
+                        .iter()
+                        .any(|plugin| plugin == component_id(id)))
             {
                 retained.insert(id);
                 kept += 1;
@@ -582,12 +683,14 @@ impl Snapshot {
             }
         }
         let removed = changes.len();
-        record.selections.clear();
-        record.package_pins.clear();
-        record.assets.retain(|id, _| retained.contains(id.as_str()));
+        record.selections.retain(|choice| !selected(choice));
+        record.package_pins.retain(|id, _| !selected(id));
         record
-            .files
-            .retain(|path, _| asset(path).is_some_and(|id| retained.contains(id)));
+            .assets
+            .retain(|id, _| !selected(id) || retained.contains(id.as_str()));
+        record.files.retain(|path, _| {
+            !targeted(path) || asset(path).is_some_and(|id| retained.contains(id))
+        });
         let next = (!record.files.is_empty()).then_some(record);
         receipt::publish(&preview.runtime, work, changes, self.digest, next, cancel)?;
         Ok(Removed { removed, kept })

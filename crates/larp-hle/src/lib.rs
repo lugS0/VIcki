@@ -18,6 +18,7 @@ mod host;
 pub mod input_gates;
 pub mod inputnames;
 pub mod inputrules;
+pub mod joinwake;
 pub mod keymap;
 pub mod lastinput;
 pub mod mapmouse;

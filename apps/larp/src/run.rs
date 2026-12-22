@@ -445,6 +445,10 @@ pub fn run(
     larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
+    // SAFETY: title image is mapped and no title code runs yet.
+    unsafe {
+        larp_hle::joinwake::install(&hash, image.base(), image.info().size_of_image as usize, None);
+    }
     crate::mods::host::ready(tick_installed);
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_main_thread)? };

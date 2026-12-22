@@ -2830,7 +2830,30 @@ pub(crate) fn removal_context() -> String {
     for (at, thread, what) in trail.iter() {
         let _ = write!(text, "\n  {:.1} ms before, thread {thread}: {what}", ms(*at));
     }
+    if let Some(frees) = try_snapshot(&FREES, Clone::clone)
+        && !frees.is_empty()
+    {
+        let _ = write!(text, "; last {} frees:", frees.len());
+        for (at, thread, what) in frees.iter() {
+            let _ = write!(text, "\n  {:.1} ms before, thread {thread}: {what}", ms(*at));
+        }
+    }
     text
+}
+
+const FREES_LEN: usize = 160;
+static FREES: Mutex<std::collections::VecDeque<(u64, u64, String)>> =
+    Mutex::new(std::collections::VecDeque::new());
+
+pub(crate) fn note_freed(what: &str, kind: &str, bytes: u64) {
+    crate::hangring::note_retired(kind, now_us(), u64::from(thread_id()));
+    let Ok(mut frees) = FREES.try_lock() else {
+        return;
+    };
+    if frees.len() >= FREES_LEN {
+        frees.pop_front();
+    }
+    frees.push_back((now_us(), u64::from(thread_id()), format!("{what} ({kind}, {bytes} B)")));
 }
 
 /// Says [`removal_context`] in the log, once: called by whoever finds the
@@ -2844,6 +2867,10 @@ pub(crate) fn log_removal_context() {
         return;
     }
     tracing::error!("device removal: {}", removal_context());
+    let ring_text = crate::hangring::removal_text();
+    if !ring_text.is_empty() {
+        tracing::error!("device removal rings:\n{ring_text}");
+    }
     let Some(flights) = line_snapshot(0) else {
         tracing::error!("device removal: line of flights unavailable");
         return;

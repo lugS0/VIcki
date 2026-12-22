@@ -663,6 +663,7 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
     let error = made.as_ref().err().map(|e| e.code());
     let Some(heap) = made.ok().and(heap) else {
+        crate::host::drain_held();
         if len == 0 {
             return None;
         }
@@ -757,6 +758,11 @@ fn put_back(kind: Kind, heap: usize, at: u64, len: u64) {
 
 fn release(kind: Kind, released: Option<Heap>) {
     if let Some(h) = released {
+        crate::host::note_freed(
+            "placed buffer heap released",
+            &format!("{kind:?}"),
+            h.size,
+        );
         crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
         COUNT[2].fetch_add(1, Ordering::Relaxed);
         drop(h);

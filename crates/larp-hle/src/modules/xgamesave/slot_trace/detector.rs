@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) struct Slot {
+pub struct Slot {
     pub scope: u64,
     pub name: [u8; 8],
 }
@@ -43,17 +43,17 @@ struct Burst {
 }
 
 struct Evidence {
-    sequence: u32,
+    sequence: u64,
     at: Instant,
     slot: Slot,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Snapshot {
-    pub generation: u32,
+    pub generation: u64,
     pub loaded: Option<Slot>,
     pub destination: Option<Slot>,
-    pub commit_seq: Option<u32>,
+    pub commit_seq: Option<u64>,
 }
 
 impl Default for Snapshot {
@@ -84,7 +84,6 @@ impl Detector {
     fn invalidate(&mut self) {
         self.pending = None;
         self.state.loaded = None;
-        // At most two generation changes per observation, bounded by LIMIT.
         self.state.generation += 1;
     }
 
@@ -114,7 +113,7 @@ impl Detector {
 
     pub fn delivered(
         &mut self,
-        sequence: u32,
+        sequence: u64,
         now: Instant,
         slot: Slot,
         parts: Parts,
@@ -150,7 +149,7 @@ impl Detector {
 
     // Consume the candidate once. Keep the entry sequence separate from
     // the generation so an old return cannot finish a newer attempt.
-    pub fn before_load(&mut self, entry: u32, now: Instant) -> Option<u32> {
+    pub fn before_load(&mut self, entry: u64, now: Instant) -> Option<u64> {
         self.invalidate();
         self.burst = None;
         let read = self
@@ -165,7 +164,7 @@ impl Detector {
         Some(read.sequence)
     }
 
-    pub fn after_load(&mut self, entry: Option<u32>, now: Instant) {
+    pub fn after_load(&mut self, entry: Option<u64>, now: Instant) {
         // Never carry a whole or partial burst across a return, even
         // if an intervening read invalidated the original attempt.
         self.clear_reads();
@@ -186,7 +185,7 @@ impl Detector {
         self.pending = None;
     }
 
-    pub fn commit(&mut self, sequence: u32, slot: Slot, writes_data: bool) {
+    pub fn commit(&mut self, sequence: u64, slot: Slot, writes_data: bool) {
         self.select_scope(slot);
         self.after_save();
         if writes_data {
@@ -216,13 +215,13 @@ mod tests {
     };
     const BOTH: Parts = Parts { data: true, ..H };
 
-    fn read(d: &mut Detector, n: u32, t: Instant, slot: Slot) {
+    fn read(d: &mut Detector, n: u64, t: Instant, slot: Slot) {
         for (i, parts) in [H, H, BOTH].into_iter().enumerate() {
-            assert_eq!(d.delivered(n + i as u32, t, slot, parts), (i == 2, i == 2));
+            assert_eq!(d.delivered(n + i as u64, t, slot, parts), (i == 2, i == 2));
         }
     }
 
-    fn start(d: &mut Detector, n: u32, t: Instant, slot: Slot) {
+    fn start(d: &mut Detector, n: u64, t: Instant, slot: Slot) {
         read(d, n, t, slot);
         assert_eq!(d.before_load(n + 3, t), Some(n + 2));
         assert_eq!(d.snapshot().loaded, None);
@@ -236,7 +235,7 @@ mod tests {
         assert_eq!(d.snapshot().loaded, None);
         d.sync_read(A);
         for (i, slot) in [A, B, A, B].into_iter().enumerate() {
-            assert_eq!(d.delivered(5 + i as u32, t, slot, H), (false, false));
+            assert_eq!(d.delivered(5 + i as u64, t, slot, H), (false, false));
         }
         assert_eq!(d.before_load(9, t), None);
         d.after_load(Some(9), t);
@@ -244,7 +243,7 @@ mod tests {
 
         let mut generation = d.snapshot().generation;
         for (i, slot) in [A, B, B, A].into_iter().enumerate() {
-            let n = 11 + 5 * i as u32;
+            let n = 11 + 5 * i as u64;
             start(&mut d, n, t, slot);
             d.after_load(Some(n + 3), t);
             assert_eq!(d.snapshot().loaded, Some(slot));
@@ -285,7 +284,7 @@ mod tests {
         ] {
             let mut d = Detector::default();
             for (i, p) in parts.into_iter().enumerate() {
-                assert_eq!(d.delivered(i as u32 + 1, t, A, p), (i == 2, false));
+                assert_eq!(d.delivered(i as u64 + 1, t, A, p), (i == 2, false));
             }
             assert_eq!(d.before_load(4, t), None);
         }
@@ -399,7 +398,7 @@ mod tests {
             let mut d = Detector::default();
             start(&mut d, 1, now, A);
             for (i, part) in [H, H, BOTH].into_iter().enumerate() {
-                d.delivered(5 + i as u32, now, B, part);
+                d.delivered(5 + i as u64, now, B, part);
                 if i + 1 == split {
                     d.after_load(Some(4), now);
                 }

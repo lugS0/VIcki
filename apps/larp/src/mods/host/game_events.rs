@@ -1,5 +1,6 @@
 //! Read-only observations after the title update. The load order and plugin
 //! contexts live for the process. Only edits allocate new listener lists.
+mod saves;
 mod slots;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,7 @@ struct Listener {
     ticks: bool,
     // Shared across listener-list snapshots. A new token gets its own replay.
     slot_seen: Option<Arc<AtomicU64>>,
+    saves: Option<Arc<saves::Cursor>>,
 }
 
 // SAFETY: the subscriber guarantees thread-safe, process-lifetime code and
@@ -65,7 +67,13 @@ impl Scheduler {
     fn new(active: &[&'static Context], slots: Option<slots::Reader>) -> Self {
         Self {
             table: GameEventsV1 {
-                capabilities: if slots.is_some() { TICK | SLOT } else { TICK },
+                capabilities: if slots.is_some() {
+                    TICK | SLOT
+                } else if larp_hle::modules::xgamesave::slot_trace::events_enabled() {
+                    TICK | saves::MASK
+                } else {
+                    TICK
+                },
                 ..TABLE
             },
             slots,
@@ -169,6 +177,9 @@ impl Scheduler {
             reserved: 0,
             slot: [0; 8],
         };
+        if self.table.capabilities & saves::MASK != 0 {
+            self.dispatch_saves(snapshot, sequence);
+        }
         // One immutable slot snapshot for both passes, even when a callback
         // starts another transition or changes subscriptions.
         if let Some(slots) = &self.slots {
@@ -192,27 +203,34 @@ impl Scheduler {
             } else if !listener.ticks {
                 continue;
             }
-            // Either claim this callback before close, or skip the rest of
-            // the batch. No separate check-then-call window at shutdown.
-            if self
-                .admission
-                .compare_exchange(0, listener.plugin + 1, AcqRel, Acquire)
-                .is_err()
-            {
+            if !self.invoke(listener, event) {
                 break;
             }
-            let before = Instant::now();
-            // SAFETY: the module is resident, event lives through this call
-            // and user was supplied by this listener for the process lifetime.
-            unsafe { (listener.callback)(listener.user, event) };
-            self.admission.fetch_and(CLOSED, Release);
-            let elapsed = before.elapsed();
-            let plugin = &self.plugins[listener.plugin];
-            if elapsed >= Duration::from_millis(2) && !plugin.slow_reported.swap(true, Relaxed) {
-                tracing::warn!(plugin = %plugin.context.id, elapsed_us = elapsed.as_micros() as u64,
-                    "slow game event callback (reported once per plugin)");
-            }
         }
+    }
+
+    fn invoke(&self, listener: &Listener, event: &GameEventV1) -> bool {
+        // Either claim this callback before close, or skip the rest of
+        // the batch. No separate check-then-call window at shutdown.
+        if self
+            .admission
+            .compare_exchange(0, listener.plugin + 1, AcqRel, Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let before = Instant::now();
+        // SAFETY: the module is resident, event lives through this call
+        // and user was supplied by this listener for the process lifetime.
+        unsafe { (listener.callback)(listener.user, event) };
+        self.admission.fetch_and(CLOSED, Release);
+        let elapsed = before.elapsed();
+        let plugin = &self.plugins[listener.plugin];
+        if elapsed >= Duration::from_millis(2) && !plugin.slow_reported.swap(true, Relaxed) {
+            tracing::warn!(plugin = %plugin.context.id, elapsed_us = elapsed.as_micros() as u64,
+                    "slow game event callback (reported once per plugin)");
+        }
+        true
     }
 }
 
@@ -280,7 +298,7 @@ unsafe extern "system" fn subscribe(
         unsafe { token.write(0) };
         let plugin = unsafe { context(raw)? };
         let callback = callback.ok_or(INVALID)?;
-        if mask == 0 || mask & !(TICK | SLOT) != 0 {
+        if mask == 0 || mask & !(TICK | SLOT | saves::MASK) != 0 {
             return Err(INVALID);
         }
         let events = SCHEDULER.get().ok_or(UNAVAILABLE)?;
@@ -304,6 +322,7 @@ unsafe extern "system" fn subscribe(
                     user,
                     ticks: mask & TICK != 0,
                     slot_seen: slot_seen.clone(),
+                    saves: saves::Cursor::subscribe(mask),
                 },
             );
             Ok(())

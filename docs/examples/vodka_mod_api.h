@@ -33,7 +33,14 @@ enum {
 };
 enum { VODKA_PATH_PACKAGE = 1, VODKA_PATH_DATA = 2 };
 enum { VODKA_READY = 1, VODKA_SHUTDOWN = 2 };
-enum { VODKA_TICK = 1, VODKA_SLOT = 2 }; /* VODKA_SLOT is reserved. */
+/* Game event kinds and capability bits. VODKA_SLOT stays reserved.
+ * The two experimental kinds require VODKA_EXPERIMENTAL_SAVE_EVENTS=1. */
+enum {
+    VODKA_TICK = 1, VODKA_SLOT = 2,
+    VODKA_LOAD_OBSERVED = 4, VODKA_SAVE_COMMITTED = 8
+};
+/* slot_state values. State 1 is reserved for a verified active slot. */
+enum { VODKA_SLOT_UNKNOWN = 0, VODKA_SLOT_INFERRED = 2, VODKA_SLOT_COMMITTED = 3 };
 enum { VODKA_LOG_INFO = 1, VODKA_LOG_WARN = 2, VODKA_LOG_ERROR = 3 };
 
 /* Validate size in bytes and ABI major before using a table. The host owns
@@ -80,7 +87,11 @@ typedef struct {
 
 /* Read the size prefix before accessing event fields. Sequence starts at 1
  * and is shared by all listeners for the same completed game update.
- * Slot fields are zero on a tick-only host. */
+ * Experimental save events leave ticks unchanged. A load observation can
+ * be unknown (scope and slot zero) or inferred. Never persist by inference.
+ * A commit names the destination of a new successful game-data write.
+ * Generation is the load revision starting at 1. Scope is process-local.
+ * A known slot contains eight ASCII bytes without a trailing NUL. */
 typedef struct {
     uint32_t size, kind;
     uint64_t sequence, generation, scope;
@@ -108,6 +119,9 @@ typedef struct {
 #else
 #define VODKA_CHECK_ABI(expr) _Static_assert(expr, #expr)
 #endif
+VODKA_CHECK_ABI(VODKA_TICK == 1 && VODKA_SLOT == 2);
+VODKA_CHECK_ABI(VODKA_LOAD_OBSERVED == 4 && VODKA_SAVE_COMMITTED == 8);
+VODKA_CHECK_ABI(VODKA_SLOT_UNKNOWN == 0 && VODKA_SLOT_INFERRED == 2 && VODKA_SLOT_COMMITTED == 3);
 VODKA_CHECK_ABI(sizeof(VodkaGameEventsV1) == 32);
 VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, size) == 0);
 VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, abi_version) == 4);

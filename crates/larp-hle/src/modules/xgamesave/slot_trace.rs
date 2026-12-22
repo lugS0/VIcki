@@ -2,31 +2,69 @@
 //! active slot. No paths, profile identifiers, payloads or blob names leave here.
 
 mod detector;
+pub mod events;
 use detector::{Detector, Parts, Snapshot};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
-const LIMIT: u32 = 4096;
-static ENABLED: LazyLock<bool> =
+const LIMIT: u64 = 4096;
+static TRACE: LazyLock<bool> =
     LazyLock::new(|| std::env::var("VODKA_TRACE_SAVE_SLOTS").as_deref() == Ok("1"));
-static COUNT: AtomicU32 = AtomicU32::new(0);
+static EVENTS: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("VODKA_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1"));
+static COUNT: AtomicU64 = AtomicU64::new(0);
 
-fn next() -> Option<u32> {
+fn next() -> Option<u64> {
     COUNT
-        .fetch_update(Relaxed, Relaxed, |n| (n < LIMIT).then_some(n + 1))
+        .fetch_update(Relaxed, Relaxed, |n| {
+            (n < LIMIT || events_enabled()).then(|| n + 1)
+        })
         .ok()
         .map(|n| n + 1)
 }
 
-static DETECTOR: LazyLock<Mutex<Detector>> = LazyLock::new(Default::default);
+#[derive(Default)]
+struct Tracker {
+    detector: Detector,
+    history: events::History,
+}
+
+impl Tracker {
+    fn record(&mut self, sequence: u64) -> Snapshot {
+        let state = self.detector.snapshot();
+        if events_enabled() {
+            let destination = state
+                .destination
+                .filter(|_| state.commit_seq == Some(sequence));
+            self.history
+                .record(state.generation, state.loaded, destination);
+            self.history.publish();
+        }
+        state
+    }
+}
+
+static TRACKER: LazyLock<Mutex<Tracker>> = LazyLock::new(Default::default);
+
+pub fn events_enabled() -> bool {
+    *EVENTS
+}
+
+pub fn trace_enabled() -> bool {
+    *TRACE
+}
 
 pub fn enabled() -> bool {
-    *ENABLED
+    trace_enabled() || events_enabled()
+}
+
+fn logging(sequence: u64) -> bool {
+    trace_enabled() && sequence <= LIMIT
 }
 
 #[derive(Clone, Copy)]
@@ -57,14 +95,14 @@ pub fn clock(event: Clock) {
 // Pair returns only with an entry on the same thread. A nested load drops
 // the outer association rather than assigning its return to another slot.
 thread_local! {
-    static ENTRY: Cell<Option<(&'static str, u32)>> = const { Cell::new(None) };
+    static ENTRY: Cell<Option<(&'static str, u64)>> = const { Cell::new(None) };
 }
 
 fn observe(event: Clock, owner: &'static str) {
     if !enabled() {
         return;
     }
-    let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
     let Some(sequence) = next() else { return };
     let (observation, entry, candidate_seq) = match event {
         Clock::BeforeLoad => {
@@ -72,7 +110,7 @@ fn observe(event: Clock, owner: &'static str) {
             (
                 "before_load",
                 Some(sequence),
-                detector.before_load(sequence, Instant::now()),
+                tracker.detector.before_load(sequence, Instant::now()),
             )
         }
         Clock::AfterLoad => {
@@ -80,7 +118,7 @@ fn observe(event: Clock, owner: &'static str) {
                 .take()
                 .filter(|(source, _)| *source == owner)
                 .map(|(_, seq)| seq);
-            detector.after_load(entry, Instant::now());
+            tracker.detector.after_load(entry, Instant::now());
             ("after_load", entry, None)
         }
         Clock::AfterSave => ("after_save", None, None),
@@ -88,10 +126,13 @@ fn observe(event: Clock, owner: &'static str) {
         Clock::Unavailable => ("clock_unavailable", None, None),
     };
     if matches!(event, Clock::AfterSave) {
-        detector.after_save();
+        tracker.detector.after_save();
     }
-    let state = detector.snapshot();
-    drop(detector);
+    let state = tracker.record(sequence);
+    drop(tracker);
+    if !logging(sequence) {
+        return;
+    }
     tracing::info!(
         sequence,
         observation,
@@ -114,9 +155,9 @@ pub(super) struct Transfer {
     parts: Parts,
 }
 
-pub(super) use detector::Slot;
+pub use detector::Slot;
 pub(super) fn slot(name: &str, dir: &Path) -> Option<Slot> {
-    if !*ENABLED || COUNT.load(Relaxed) >= LIMIT {
+    if !events_enabled() && (!trace_enabled() || COUNT.load(Relaxed) >= LIMIT) {
         return None;
     }
     let name: [u8; 8] = name.as_bytes().try_into().ok()?;
@@ -158,20 +199,21 @@ impl Slot {
             .rev()
             .find(|(name, _)| name == "Save Game Data")
             .is_some_and(|(_, data)| data.as_ref().is_some_and(|bytes| !bytes.is_empty()));
-        let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
         let sequence = next()?;
-        detector.commit(sequence, self, writes_data);
-        Some(Commit {
+        tracker.detector.commit(sequence, self, writes_data);
+        let state = tracker.record(sequence);
+        logging(sequence).then_some(Commit {
             sequence,
             slot: self,
             writes_data,
-            state: detector.snapshot(),
+            state,
         })
     }
 }
 
 pub(super) struct Commit {
-    sequence: u32,
+    sequence: u64,
     slot: Slot,
     writes_data: bool,
     state: Snapshot,
@@ -197,16 +239,21 @@ impl Commit {
 
 impl Transfer {
     pub(super) fn record(self, asynchronous: bool) {
-        let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
         let Some(sequence) = next() else { return };
         let (triple, candidate) = if asynchronous {
-            detector.delivered(sequence, Instant::now(), self.slot, self.parts)
+            tracker
+                .detector
+                .delivered(sequence, Instant::now(), self.slot, self.parts)
         } else {
-            detector.sync_read(self.slot);
+            tracker.detector.sync_read(self.slot);
             (false, false)
         };
-        let generation = detector.snapshot().generation;
-        drop(detector);
+        let generation = tracker.record(sequence).generation;
+        drop(tracker);
+        if !logging(sequence) {
+            return;
+        }
         let observation = if asynchronous {
             "async_read"
         } else {
@@ -247,7 +294,7 @@ thread_local! {
 /// call so failed pointer fixups or count writes produce no observation.
 /// A block address can already belong to a new request by the time we return.
 pub(super) fn capture<T>(take: impl FnOnce() -> T) -> (T, Option<Transfer>) {
-    if !*ENABLED {
+    if !enabled() {
         return (take(), None);
     }
     let previous = COPIED.take();
@@ -271,11 +318,12 @@ mod tests {
                 "{}::trace_only_successful_transfers_in_the_right_scope",
                 module_path!().split_once("::").unwrap().1
             );
-            for mode in ["0", "1"] {
+            for (mode, experimental) in [("0", "0"), ("1", "0"), ("0", "1"), ("1", "1")] {
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", &test])
                     .env(CHILD, "1")
                     .env("VODKA_TRACE_SAVE_SLOTS", mode)
+                    .env("VODKA_EXPERIMENTAL_SAVE_EVENTS", experimental)
                     .output()
                     .unwrap();
                 let out = String::from_utf8_lossy(&result.stdout);
@@ -342,6 +390,26 @@ mod tests {
         let lines = log.0.lock().unwrap();
         if std::env::var("VODKA_TRACE_SAVE_SLOTS").unwrap() == "0" {
             assert!(lines.is_empty());
+            drop(lines);
+            if events_enabled() {
+                let index = events::latest();
+                assert!(index > 1);
+                let write = Update {
+                    dir: b.dir.clone(),
+                    name: b.name.clone(),
+                    display: None,
+                    changes: vec![("Save Game Data".into(), Some(vec![7]))],
+                };
+                assert_eq!(write.submit(), S_OK);
+                assert_eq!(events::latest(), index + 1);
+                let record = events::try_history().unwrap().get(index + 1).unwrap();
+                assert!(record.loaded.is_none());
+                assert_eq!(record.destination, slot("SARC0000", &b.dir));
+                assert!(log.0.lock().unwrap().is_empty());
+            } else {
+                assert_eq!(COUNT.load(Relaxed), 0);
+                assert!(events::try_history().is_none());
+            }
             return;
         }
         for malformed in [
@@ -477,7 +545,7 @@ mod tests {
         clock(Clock::AfterSave);
         assert_eq!(save.submit(), S_OK);
         clock(Clock::AfterSave);
-        let saved = DETECTOR.lock().unwrap().snapshot();
+        let saved = TRACKER.lock().unwrap().detector.snapshot();
         assert_eq!(saved.loaded.unwrap().name, *b"SARC0000");
         assert_eq!(saved.destination.unwrap().name, *b"SARC0002");
         let seq = saved.commit_seq.unwrap();
@@ -506,14 +574,44 @@ mod tests {
         ] {
             save.changes = changes;
             assert_eq!(save.submit(), S_OK);
-            let state = DETECTOR.lock().unwrap().snapshot();
+            let state = TRACKER.lock().unwrap().detector.snapshot();
             assert_eq!(state.commit_seq, Some(seq));
             assert_eq!(state.loaded, saved.loaded);
             assert_eq!(state.destination, saved.destination);
         }
 
-        COUNT.store(LIMIT - 1, Relaxed);
-        assert_eq!(next(), Some(LIMIT));
-        assert_eq!(next(), None);
+        if events_enabled() {
+            let history = events::try_history().unwrap();
+            let last = history.last();
+            let commit = history.get(last).unwrap();
+            assert_eq!(commit.destination, saved.destination);
+            assert_eq!(commit.loaded, saved.loaded);
+            assert_eq!(commit.generation, saved.generation);
+            let load = history.get(last - 1).unwrap();
+            assert_eq!(load.loaded, saved.loaded);
+            assert!(load.destination.is_none());
+            assert!(history.get(last - 2).unwrap().loaded.is_none());
+            let guard = TRACKER.lock().unwrap();
+            assert!(events::try_history().is_none());
+            drop(guard);
+            COUNT.store(LIMIT, Relaxed);
+            let logged = log.0.lock().unwrap().len();
+            clock(Clock::BeforeLoad);
+            assert_eq!(log.0.lock().unwrap().len(), logged);
+            assert_eq!(events::latest(), last + 1);
+            assert!(
+                events::try_history()
+                    .unwrap()
+                    .get(last + 1)
+                    .unwrap()
+                    .loaded
+                    .is_none()
+            );
+        } else {
+            assert!(events::try_history().is_none());
+            COUNT.store(LIMIT - 1, Relaxed);
+            assert_eq!(next(), Some(LIMIT));
+            assert_eq!(next(), None);
+        }
     }
 }

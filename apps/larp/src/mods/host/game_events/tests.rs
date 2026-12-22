@@ -55,6 +55,14 @@ fn child(name: &str) -> bool {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &full])
         .env(CHILD, "1")
+        .env(
+            "VODKA_EXPERIMENTAL_SAVE_EVENTS",
+            if name.starts_with("experimental_") {
+                "1"
+            } else {
+                "0"
+            },
+        )
         .output()
         .unwrap();
     let report = String::from_utf8_lossy(&output.stdout);
@@ -103,7 +111,9 @@ fn contract_and_capacity() {
     let mut token = 9;
     for (mask, callback, status) in [
         (0, Some(noop as GameEventCallback), INVALID),
-        (4, Some(noop), INVALID),
+        (16, Some(noop), INVALID),
+        (LOAD_OBSERVED, Some(noop), UNAVAILABLE),
+        (TICK | SAVE_COMMITTED, Some(noop), UNAVAILABLE),
         (TICK, None, INVALID),
         (SLOT, Some(noop), UNAVAILABLE),
         (SLOT | TICK, Some(noop), UNAVAILABLE),
@@ -462,4 +472,269 @@ fn slot_callback_changes_are_deferred_until_next_update() {
     update(|| ());
     update(|| ());
     assert_eq!(*LOG.lock().unwrap(), [(SLOT, 1), (TICK, 1), (SLOT, 2)]);
+}
+
+#[test]
+fn experimental_clock_replays_unknown_and_defers_callback_changes() {
+    if !child("experimental_clock_replays_unknown_and_defers_callback_changes") {
+        return;
+    }
+    use larp_hle::modules::xgamesave::slot_trace::{self, Clock};
+    static LOG: Mutex<Vec<(u32, u64, u64, u64, u32, [u8; 8])>> = Mutex::new(Vec::new());
+    unsafe extern "system" fn record(_: *mut c_void, raw: *const GameEventV1) {
+        let e = unsafe { &*raw };
+        LOG.lock().unwrap().push((
+            e.kind,
+            e.sequence,
+            e.generation,
+            e.scope,
+            e.slot_state,
+            e.slot,
+        ));
+        if e.kind == LOAD_OBSERVED && e.sequence == 1 {
+            // Reenter the real producer. Its lock must be released and the
+            // change cannot leak into the current update.
+            slot_trace::clock(Clock::BeforeLoad);
+        }
+    }
+    let a = plugin("observations.dll");
+    publish(&[a]);
+    let api = service(a).unwrap();
+    assert_eq!(api.capabilities, TICK | LOAD_OBSERVED | SAVE_COMMITTED);
+    let mut token = 0;
+    let ctx = a.table().context;
+    let add =
+        |mask, token| unsafe { (api.subscribe)(ctx, mask, Some(record), ptr::null_mut(), token) };
+    assert_eq!(add(SLOT | SAVE_COMMITTED, &mut token), UNAVAILABLE);
+    assert_eq!(token, 0);
+    assert_eq!(add(TICK | LOAD_OBSERVED | SAVE_COMMITTED, &mut token), OK);
+    start();
+    for i in 1..=3 {
+        assert_eq!(crate::hooks::synthetic_tick(i), i + 7);
+    }
+    let unknown = |kind, seq, generation| (kind, seq, generation, 0, SLOT_UNKNOWN, [0; 8]);
+    assert_eq!(
+        *LOG.lock().unwrap(),
+        [
+            unknown(LOAD_OBSERVED, 1, 1),
+            unknown(TICK, 1, 0),
+            unknown(LOAD_OBSERVED, 2, 2),
+            unknown(TICK, 2, 0),
+            unknown(TICK, 3, 0),
+        ]
+    );
+    assert_eq!(unsafe { (api.unsubscribe)(ctx, token) }, OK);
+    slot_trace::clock(Clock::BeforeLoad);
+    slot_trace::clock(Clock::BeforeLoad);
+    assert_eq!(add(LOAD_OBSERVED, &mut token), OK);
+    update(|| ());
+    assert_eq!(
+        LOG.lock().unwrap().last(),
+        Some(&unknown(LOAD_OBSERVED, 4, 4))
+    );
+    close();
+    slot_trace::clock(Clock::BeforeLoad);
+    update(|| ());
+    assert_eq!(LOG.lock().unwrap().len(), 6);
+}
+
+#[test]
+fn experimental_saves_are_ordered_per_commit_and_never_replay() {
+    if !child("experimental_saves_are_ordered_per_commit_and_never_replay") {
+        return;
+    }
+    use larp_hle::modules::xgamesave::slot_trace::{Slot, events::History};
+    #[derive(Debug, PartialEq)]
+    struct Seen(usize, u32, u64, u64, u64, u32, [u8; 8]);
+    static LOG: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+    unsafe extern "system" fn record(user: *mut c_void, raw: *const GameEventV1) {
+        let e = unsafe { &*raw };
+        LOG.lock().unwrap().push(Seen(
+            user as usize,
+            e.kind,
+            e.sequence,
+            e.generation,
+            e.scope,
+            e.slot_state,
+            e.slot,
+        ));
+    }
+    let (a, b) = (plugin("a.dll"), plugin("b.dll"));
+    publish(&[a, b]);
+    let scheduler = SCHEDULER.get().unwrap();
+    let add = |plugin: &Context, id: usize, mask| {
+        let mut token = 0;
+        assert_eq!(
+            unsafe {
+                (scheduler.table.subscribe)(
+                    plugin.table().context,
+                    mask,
+                    Some(record),
+                    id as *mut c_void,
+                    &mut token,
+                )
+            },
+            OK
+        );
+    };
+    add(b, 3, SAVE_COMMITTED);
+    add(a, 1, LOAD_OBSERVED | SAVE_COMMITTED);
+    add(a, 2, LOAD_OBSERVED);
+    let src = Slot {
+        scope: 1,
+        name: *b"SARC0000",
+    };
+    let dst = Slot {
+        scope: 1,
+        name: *b"SARC0003",
+    };
+    let mut history = History::default();
+    history.record(2, None, None);
+    history.record(3, Some(src), None);
+    history.record(3, Some(src), Some(dst));
+    history.record(3, Some(src), Some(dst));
+    let listeners = scheduler.listeners.load();
+    let drain = |history: &History, first, seq| {
+        scheduler.deliver_history(&listeners, seq, history, first);
+        std::mem::take(&mut *LOG.lock().unwrap())
+    };
+    let load = |id, seq, generation| {
+        Seen(
+            id,
+            LOAD_OBSERVED,
+            seq,
+            generation,
+            1,
+            SLOT_INFERRED,
+            src.name,
+        )
+    };
+    let clear =
+        |id, seq, generation| Seen(id, LOAD_OBSERVED, seq, generation, 0, SLOT_UNKNOWN, [0; 8]);
+    let save = |id, seq| Seen(id, SAVE_COMMITTED, seq, 3, 1, SLOT_COMMITTED, dst.name);
+    assert_eq!(
+        drain(&history, 1, 1),
+        [
+            clear(1, 1, 1),
+            clear(2, 1, 1),
+            clear(1, 1, 2),
+            clear(2, 1, 2),
+            load(1, 1, 3),
+            load(2, 1, 3),
+            save(1, 1),
+            save(3, 1),
+            save(1, 1),
+            save(3, 1)
+        ]
+    );
+    assert!(drain(&history, 1, 2).is_empty());
+    // An overflowing consumer recovers only the load. The newest
+    // destination is historical and must never be replayed as a write.
+    for _ in 0..40 {
+        history.record(3, Some(src), Some(dst));
+    }
+    assert_eq!(drain(&history, 6, 3), [load(1, 3, 3), load(2, 3, 3)]);
+    let next = history.last() + 1;
+    history.record(3, Some(src), Some(dst));
+    assert_eq!(drain(&history, next, 4), [save(1, 4), save(3, 4)]);
+    let other = Slot { scope: 2, ..dst };
+    history.record(4, None, Some(other));
+    assert_eq!(
+        drain(&history, next + 1, 5),
+        [
+            clear(1, 5, 4),
+            clear(2, 5, 4),
+            Seen(1, SAVE_COMMITTED, 5, 4, 2, SLOT_COMMITTED, other.name),
+            Seen(3, SAVE_COMMITTED, 5, 4, 2, SLOT_COMMITTED, other.name),
+        ]
+    );
+}
+
+#[test]
+fn experimental_full_first_batch_preserves_all_new_writes() {
+    if !child("experimental_full_first_batch_preserves_all_new_writes") {
+        return;
+    }
+    use larp_hle::modules::xgamesave::slot_trace::{Slot, events::History};
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "system" fn record(_: *mut c_void, raw: *const GameEventV1) {
+        if unsafe { &*raw }.kind == SAVE_COMMITTED {
+            WRITES.fetch_add(1, Relaxed);
+        }
+    }
+    let a = plugin("saves.dll");
+    publish(&[a]);
+    let scheduler = SCHEDULER.get().unwrap();
+    let mut token = 0;
+    assert_eq!(
+        unsafe {
+            (scheduler.table.subscribe)(
+                a.table().context,
+                SAVE_COMMITTED,
+                Some(record),
+                ptr::null_mut(),
+                &mut token,
+            )
+        },
+        OK
+    );
+    let mut history = History::default();
+    let destination = Slot {
+        scope: 1,
+        name: *b"SARC0015",
+    };
+    for _ in 0..32 {
+        history.record(1, None, Some(destination));
+    }
+    assert_eq!(history.first(), 2);
+    let listeners = scheduler.listeners.load();
+    scheduler.deliver_history(&listeners, 1, &history, 2);
+    assert_eq!(WRITES.load(Relaxed), 32);
+}
+
+#[test]
+#[ignore = "Run scripts/test_mod_host.py with freshly built SDK examples"]
+fn local_save_plugins() {
+    use larp_hle::modules::xgamesave::slot_trace::{Slot, events::History};
+    let folder = PathBuf::from(std::env::var_os("VODKA_TEST_HOST_EXAMPLES").unwrap());
+    for name in ["c_saves.dll", "cpp_saves.dll"] {
+        crate::mods::load_library(&folder.join(name), &mut Vec::new()).unwrap();
+    }
+    let plugins = ACTIVE.lock().unwrap().clone();
+    assert_eq!(plugins.len(), 2);
+    ready(true);
+    let scheduler = SCHEDULER.get().unwrap();
+    let listeners = scheduler.listeners.load();
+    let enabled = std::env::var("VODKA_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1");
+    assert_eq!(listeners.len(), if enabled { 2 } else { 0 });
+    let src = Slot {
+        scope: 1,
+        name: *b"SARC0000",
+    };
+    let dst = Slot {
+        scope: 1,
+        name: *b"SARC0003",
+    };
+    let mut history = History::default();
+    history.record(2, None, None);
+    history.record(3, Some(src), None);
+    history.record(3, Some(src), Some(dst));
+    scheduler.deliver_history(&listeners, 1, &history, 1);
+    shutdown();
+    for plugin in plugins {
+        let messages = plugin.messages.lock().unwrap();
+        if enabled {
+            assert_eq!(
+                *messages,
+                [
+                    "load unknown",
+                    "load unknown",
+                    "inferred SARC0000",
+                    "committed SARC0003"
+                ]
+            );
+        } else {
+            assert_eq!(*messages, ["save events unavailable"]);
+        }
+    }
 }

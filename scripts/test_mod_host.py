@@ -39,6 +39,8 @@ def main():
         build(EXAMPLES / "host_plugin.c", "cpp_sample", cpp=True)
         build(EXAMPLES / "tick_plugin.c", "c_tick")
         build(EXAMPLES / "tick_plugin.c", "cpp_tick", cpp=True)
+        build(EXAMPLES / "save_events.c", "c_saves")
+        build(EXAMPLES / "save_events.c", "cpp_saves", cpp=True)
         build(EXAMPLES / "text_provider.c", "legacy")
         combined = work / "combined.c"
         combined.write_text('#define VODKA_ENABLE_TEXT\n#include "host_plugin.c"\n'
@@ -46,13 +48,21 @@ def main():
         for name in ("disabled", "enabled"):
             build(combined, name)
 
-        for test in ("mods::host::tests::local_host_plugins", "mods::text::tests::local_text_provider",
-                     "mods::host::game_events::tests::local_tick_plugins",
-                     "mods::host::game_events::tests::local_tick_unavailable"):
+        saves = "mods::host::game_events::tests::local_save_plugins"
+        for test, gate in (
+            ("mods::host::tests::local_host_plugins", "0"),
+            ("mods::text::tests::local_text_provider", "0"),
+            ("mods::host::game_events::tests::local_tick_plugins", "0"),
+            ("mods::host::game_events::tests::local_tick_plugins", "1"),
+            ("mods::host::game_events::tests::local_tick_unavailable", "0"),
+            (saves, "0"),
+            (saves, "1"),
+        ):
             result = subprocess.run(
                 ["cargo", "test", "--locked", "-p", "larp", "--bin", "vodka",
                  "--", "--exact", test, "--ignored", "--nocapture"],
-                cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+                cwd=ROOT, env=dict(env, VODKA_EXPERIMENTAL_SAVE_EVENTS=gate),
+                stdout=subprocess.PIPE, text=True)
             print(result.stdout, end="")
             result.check_returncode()
             if "1 passed" not in result.stdout:

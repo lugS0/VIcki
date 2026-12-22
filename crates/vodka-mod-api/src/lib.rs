@@ -24,6 +24,19 @@ pub const SHUTDOWN: u32 = 2;
 pub const TICK: u32 = 1;
 /// Reserved game-event bit. Hosts without a verified slot source reject it.
 pub const SLOT: u32 = 2;
+/// Experimental load snapshot and transitions. See [SLOT_UNKNOWN] and [SLOT_INFERRED].
+pub const LOAD_OBSERVED: u32 = 4;
+/// Experimental destination of a successful game-data write. No history replay.
+pub const SAVE_COMMITTED: u32 = 8;
+
+/// No load identity. Suspend work tied to any previous observation.
+pub const SLOT_UNKNOWN: u32 = 0;
+// State 1 is reserved for a verified active slot.
+/// Reads matched a clock load. The game may still reject the load.
+pub const SLOT_INFERRED: u32 = 2;
+/// The destination of a write, independent of the inferred load.
+pub const SLOT_COMMITTED: u32 = 3;
+
 pub const LOG_INFO: u32 = 1;
 pub const LOG_WARN: u32 = 2;
 pub const LOG_ERROR: u32 = 3;
@@ -79,17 +92,23 @@ pub struct LifecycleV1 {
     pub unsubscribe: unsafe extern "system" fn(*mut c_void, u64) -> i32,
 }
 
-/// A borrowed update notification. Slot fields are zero on a tick-only host.
+/// A borrowed update notification. Experimental save events leave ticks unchanged.
+/// Never use an inferred identity to select files for persistence.
 #[repr(C)]
 pub struct GameEventV1 {
     pub size: u32,
     pub kind: u32,
     /// Starts at one and is shared by every listener for the same update.
     pub sequence: u64,
+    /// Load revision starting at one for save events. A commit carries the
+    /// revision at the write and does not advance it.
     pub generation: u64,
+    /// Process-local provider label. Zero for unknown identity.
     pub scope: u64,
+    /// [SLOT_UNKNOWN], [SLOT_INFERRED] or [SLOT_COMMITTED] on save events.
     pub slot_state: u32,
     pub reserved: u32,
+    /// Eight ASCII bytes (SARC and four digits), or all zero for unknown.
     pub slot: [u8; 8],
 }
 
@@ -358,6 +377,33 @@ mod tests {
             unsafe { Host::from_raw(&raw) }.unwrap().game_events(),
             Err(INCOMPATIBLE)
         ));
+    }
+
+    #[test]
+    fn experimental_save_events_use_the_v1_prefix() {
+        assert_eq!([TICK, SLOT, LOAD_OBSERVED, SAVE_COMMITTED], [1, 2, 4, 8]);
+        assert_eq!([SLOT_UNKNOWN, SLOT_INFERRED, SLOT_COMMITTED], [0, 2, 3]);
+        for (kind, state, slot) in [
+            (LOAD_OBSERVED, SLOT_UNKNOWN, [0; 8]),
+            (LOAD_OBSERVED, SLOT_INFERRED, *b"SARC0000"),
+            (SAVE_COMMITTED, SLOT_COMMITTED, *b"SARC0003"),
+        ] {
+            let raw = GameEventV1 {
+                size: 48,
+                kind,
+                sequence: 1,
+                generation: 3,
+                scope: u64::from(state != SLOT_UNKNOWN),
+                slot_state: state,
+                reserved: 0,
+                slot,
+            };
+            let event = unsafe { GameEventV1::from_raw(&raw) }.unwrap();
+            assert_eq!(
+                (event.kind, event.slot_state, event.slot),
+                (kind, state, slot)
+            );
+        }
     }
 
     #[test]

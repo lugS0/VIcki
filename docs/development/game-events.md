@@ -1,6 +1,6 @@
 # Game-thread events and save slots
 
-**Implementation status.** The [host API](../mod-host.md#game-updates) implements the tick portion of this design. The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with Six Core. [Slot dispatch](#testing-slot-transitions) runs with a synthetic source in tests. No supported build advertises active slots. Six Core still dispatches its own plugin ticks.
+**Implementation status.** The [host API](../mod-host.md#game-updates) provides ticks and [opt-in save observations](#experimental-save-event-delivery). The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with Six Core. [Slot dispatch](#testing-slot-transitions) runs with a synthetic source in tests. No supported build advertises active slots. Six Core still dispatches its own plugin ticks.
 
 Use VODKA's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
 
@@ -25,7 +25,7 @@ Use the [host v1](../mod-host.md#call-the-host) calling convention, size and ver
 
 | Table member | Semantics |
 | --- | --- |
-| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. Capability bits are `TICK = 1` and `SLOT = 2`. Announce only verified sources. Only tick is advertised. |
+| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. The default capability is `TICK = 1`. Reserve `SLOT = 2` for verified identity. The [experimental switch](#experimental-save-event-delivery) adds `LOAD_OBSERVED = 4` and `SAVE_COMMITTED = 8`. |
 | `subscribe(context, mask, callback, user, token_out)` | On `OK` write a nonzero `u64` token scoped to this plugin and service. Clear a valid output on failure. Reject null callbacks or token outputs with `INVALID`. Reject empty or unknown bits with `INVALID` and unavailable bits with `UNAVAILABLE`. Never silently downgrade a combined request. |
 | `unsubscribe(context, token)` | Remove a live subscription and return `OK`, or return `UNAVAILABLE`. Already captured callbacks may still run. Keep user data and code valid across threads through exit. |
 
@@ -36,7 +36,7 @@ The callback signature is `void WINAPI callback(void *user, const VodkaGameEvent
 | `u32 size, kind` | Payload size in bytes and one event bit. |
 | `u64 sequence` | Starts at 1 on the first observed update after subscription. Each subsequent outer update advances once. Every listener sees the same number for that update. |
 | `u64 generation, scope` | Slot revision and opaque process-local profile/configuration identity. Zero means unavailable. Never use scope as a persistent filename. |
-| `u32 slot_state, reserved` and `u8 slot[8]` | Unknown (0) or confirmed (1). Clear reserved and unused bytes. A confirmed slot contains exactly `SARC` and four ASCII digits, without a terminator. No paths, account IDs or save data. |
+| `u32 slot_state, reserved` and `u8 slot[8]` | Unknown (0), reserved for confirmed identity (1), inferred load (2) or committed destination (3). Clear reserved and unused bytes. An identified slot contains exactly `SARC` and four ASCII digits, without a terminator. No paths, account IDs or save data. |
 
 On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDKs. Check field offsets and calling conventions too. A tick reports a completed update. It makes no promises about elapsed simulation time, pause, player readiness or script ownership. Keep the event independent of Six's [`GameClockSnapshot`](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-sdk/src/abi.rs). A later state service can expose validated samples. Never synthesize missing clock values from wall time.
 
@@ -98,7 +98,7 @@ With tracing enabled, VODKA asks an already loaded Six Core for its optional pri
 
 ### Interpreting the tracker
 
-The [tracker](../../crates/larp-hle/src/modules/xgamesave/slot_trace/detector.rs) runs only during tracing. It compares an inferred load with the last successful game-data write. Neither value reaches plugins or changes sidecar files.
+The [tracker](../../crates/larp-hle/src/modules/xgamesave/slot_trace/detector.rs) runs when tracing or experimental save events are enabled. It compares an inferred load with the last successful game-data write. Tracing alone never exposes either value to plugins. Neither option changes sidecar files.
 
 1. Three consecutive async deliveries for one scope and slot within one second set `triple=true`. Only two header-only deliveries followed by one header-plus-data delivery set `candidate=true`. Empty, duplicate or unexpected blobs set `other=true` and disqualify the pattern.
 2. A `before_load` within one second consumes the candidate once and records its `candidate_seq`. Every load entry clears `loaded` and advances `generation`, even if there was no match.
@@ -110,6 +110,26 @@ For example, load A and save to B. Expect `loaded=A` and `destination=B` on the 
 The trace stops at 4,096 observations per process. Sort by `sequence` across threads. Commit observations receive their sequence under the storage lock and log after releasing it. The tracker assigns each provider root a process-local numeric `scope`. Switching scope clears both identities and invalidates outstanding matches. Trace rows omit paths, account identifiers, blob names and contents.
 
 Compare browsing without loading, cancelling, loading an older manual save after an autosave, reloading the same slot and switching A → B → A. Repeat with an identically named slot under a different test profile. Record the player action and the world that actually appeared separately. A read close to a clock callback remains circumstantial. Before enabling the capability, identify a title signal for the start of a specific attempt and a matching acceptance signal that survives those controls.
+
+## Experimental save event delivery
+
+Set `VODKA_EXPERIMENTAL_SAVE_EVENTS=1` before launching the runtime. The default is off. This switch is independent of `VODKA_TRACE_SAVE_SLOTS=1`. The 4,096-row log limit never stops event processing. With both switches off, the runtime skips observation and keeps the original tick-only capability mask. The existing update hook must be available. The flag adds no new game hooks.
+
+Subscribe at `READY` using [the SDK](../modding-api.md#experimental-save-events). The [C and C++ sample](../examples/save_events.c) reports observations without opening save files. A clock owner is necessary to infer a load. Without compatible Six Core or the VODKA weather hooks, load identity stays unknown and successful writes still report their destinations. An advertised capability only indicates support for notifications.
+
+| Moment | Delivery rule |
+| --- | --- |
+| Subscription | Each load token starts with its own snapshot, initially unknown. A late subscriber gets the load at its subscription boundary, even when the latest event was a commit. A commit token skips all prior writes. |
+| Load entry or provider change | Advance the generation and report unknown. Clear cached identity and invalidate pending work. |
+| Matched clock return | Advance the generation again and report the inferred scope and slot. A failed, expired or interrupted match stays unknown. A clock callback cannot establish whether the title accepted the world. |
+| Successful nonempty game-data write | Deliver the destination once per observed commit, including repeated writes to the same slot. Preserve the load generation. On a scope change the invalidation precedes the commit. |
+| Eligible update | Capture one listener list and one retained batch. Process observations in source order, with plugin and subscription order inside each entry, before delivering ticks. Every callback in that update shares its update sequence. Changes from callbacks wait until a later update. |
+
+The [history](../../crates/larp-hle/src/modules/xgamesave/slot_trace/events.rs) retains 32 changes in memory. The [dispatcher](../../apps/larp/src/mods/host/game_events/saves.rs) never blocks on a busy producer. Ticks continue and pending notifications wait for the next eligible update. Loading screens can delay callbacks. An overrun logs a warning and skips the incomplete history for affected tokens. A load subscription needs its initial snapshot to remain in history through first delivery. After an overrun, load listeners resynchronize to the current snapshot. Commit-only listeners receive future writes without a gap callback. Closing the service can discard undelivered events.
+
+This interface is for observation. Do not persist sidecars from inferred loads, treat commits as a durable journal, use an update sequence as a write ID, or use a process-local scope as a cross-session profile key. Never run file I/O or game natives in a callback. The verified `SLOT` bit stays unavailable.
+
+To check the gate, run the [native sample tests](testing.md) with a Windows x64 developer shell. The harness builds C and C++ listeners and exercises both switch values. For a disposable game test enable tracing as well, load A, save to B, reload A and inspect the trace next to the listener messages. Expect a commit for B while A remains the inferred load. Repeat with a cancelled save and an autosave when possible. A save callback without a data commit must produce no destination event.
 
 ## Six Core migration gates
 
@@ -159,6 +179,7 @@ Run the existing baseline checks in their respective checkouts. The [scheduler t
 ```powershell
 # Six VODKA
 python -I -B scripts/test_mod_host.py
+cargo test --locked -p vodka-mod-api
 cargo test --locked -p larp-game --lib hooks::tests
 cargo test --locked -p larp --bin vodka -- mods::host:: weather::
 cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::xasync:: modules::lifecycle::

@@ -7,7 +7,7 @@ From the repository root in PowerShell, choose the checks that exercise the affe
 | Change | Check |
 | --- | --- |
 | One runtime area | `cargo test --locked -p larp-gpu --lib tile_copy_tests` is an example. Confirm the filter actually runs tests in the target checkout. |
-| Native plugin host | In an x64 Developer PowerShell run `python -I -B scripts/test_mod_host.py`. This runs the [host examples](../mod-host.md) and [tick examples](../mod-host.md#game-updates) with a simulated update and missing service. |
+| Native plugin host | In an x64 Developer PowerShell run `python -I -B scripts/test_mod_host.py`. This runs the [host examples](../mod-host.md), [tick examples](../mod-host.md#game-updates) and [save event listeners](../modding-api.md#experimental-save-events) with simulated updates, the experimental switch off and on, and a missing service. |
 | Save-slot observations | Follow the [isolated trace procedure](game-events.md#collect-save-observations) and run the [scheduler and storage checks](game-events.md#acceptance-checks). Keep live saves outside the test profile. |
 | Runtime and CLI | `.\scripts\check.ps1 -Scope Runtime` |
 | Launcher | `.\scripts\check.ps1 -Scope Launcher` installs locked dependencies, runs frontend tests and builds the UI before Tauri tests. |

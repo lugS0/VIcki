@@ -15,6 +15,7 @@ Use this guide to build a native plugin that uses host services or supplies repl
 | Edit an existing decoded archive request | `vodka_assets_v1` | [Decoded blocks](asset-mods.md#decoded-blocks) |
 | Supply named metadata | `vodka_loose_v1` | [PSIN and path rules](asset-mods.md#named-metadata-files) |
 | Observe completed game updates | [`game_events` at ready](mod-host.md#game-updates) | [C and C++](examples/tick_plugin.c) and [Rust](examples/tick_plugin.rs) |
+| Compare observed loads with save destinations | [Experimental save events](#experimental-save-events) | [Ordering and validation](development/game-events.md) |
 | Use the Six clock snapshot, player state, wallets or interior ownership | [Six SDK and Six Core](https://github.com/lugS0/six-mods/blob/main/crates/six-sdk/src/abi.rs) | Separate optional dependency with its own ABI |
 | Declare downloads or prepare data for installation | [Launcher package format](mod-manifest.md) | Reviewed Six Mods recipes only for managed installation |
 
@@ -39,6 +40,24 @@ cargo test --locked -p larp --bin vodka local_text_provider -- --ignored --nocap
 The test loads the named DLL with your user permissions. Use only a trusted build. Expect one callback and **three verified results**. The [test cases](examples/text_provider.tsv) cover a match, different original text and a different hash. For C++ replace `/std:c17 /LD /TC` with `/std:c++17 /LD /TP` in the compiler options. `dumpbin /exports target/mod-api-check/text.dll` should list exactly `vodka_text_v1` for this example.
 
 For a real plugin, supply a verified key and original wording for each intended translation. Test in a disposable runtime with a backup of your saves. Put the DLL directly under `mods/` beside `vodka.exe`, enable **Native mods** and restart. Confirm that a targeted label changes and a nearby control stays unchanged. Then disable the plugin and restart to verify the original behavior. [Loading diagnostics](modding.md#diagnose-loading) explain where to look when nothing changes.
+
+## Experimental save events
+
+Set `VODKA_EXPERIMENTAL_SAVE_EVENTS=1` before starting the runtime to test these read-only notifications. They default to off. The separate `VODKA_TRACE_SAVE_SLOTS` logging switch works independently. Check the [game event service](mod-host.md#game-updates) at `READY` and request only supported bits. Leave unrelated plugin features running if the service or either bit is missing.
+
+The [C and C++ sample](examples/save_events.c) subscribes to both event kinds and logs the distinction between a load and a write. Load inference needs a clock source from Six Core or VODKA’s weather hooks. Without one, expect unknown load identity even when writes are observable.
+
+Check `event->size` before reading the borrowed payload. Dispatch on `kind` first, then inspect `slot_state`. The table uses the Rust names. Add the `VODKA_` prefix in C and C++.
+
+| Kind | State | Meaning |
+| --- | --- | --- |
+| `LOAD_OBSERVED` | `SLOT_UNKNOWN` | Clear any cached load identity. Scope and all eight slot bytes are zero. |
+| `LOAD_OBSERVED` | `SLOT_INFERRED` | A read pattern matched a clock load. The game can still reject that load. |
+| `SAVE_COMMITTED` | `SLOT_COMMITTED` | A successful update wrote nonempty game data to this destination. Loading A and saving to B produces a commit for B. |
+
+Load subscriptions receive an initial snapshot and changes. Commit subscriptions receive new writes only. Process notifications in order before the tick. One update can deliver unknown and inferred states with the same `sequence`. The load `generation` starts at one and changes even on a same-slot reload. Commits carry the load revision at the write. Several writes can share a revision.
+
+An identified slot is eight ASCII bytes such as `SARC0000` without a terminator. Compare it together with `scope`, a provider label valid only within this process. Never use the label as a persistent profile ID or select a mod save file from an inference. The verified `SLOT` capability stays unavailable and ticks retain zero slot fields. Keep callbacks brief and avoid disk access. Delivery is best effort. A busy producer can defer observations past a tick. The last 32 changes are retained and an overrun can drop commits without a callback. See the [ordering, recovery and validation rules](development/game-events.md#experimental-save-event-delivery).
 
 ## Runtime contract
 

@@ -1187,7 +1187,9 @@ pub fn plan(blake3_hex: &str, execute: bool) -> Option<Plan> {
     #[cfg(windows)]
     if execute && slot_trace::enabled() {
         let registered = clock::observe(slot_trace::core_clock);
-        tracing::info!(registered, "save-slot trace Core clock observer");
+        if slot_trace::trace_enabled() {
+            tracing::info!(registered, "save-slot trace Core clock observer");
+        }
     }
     if !execute || !env_enabled() {
         tracing::debug!("weather: not installed (LARP_WEATHER_FIX=1 installs the fixes)");

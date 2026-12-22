@@ -89,6 +89,13 @@ pub(crate) fn upload_heap_retain() -> bool {
     env_bool(&ON, "LARP_UPLOAD_HEAP_RETAIN", "bounded upload heap reserve")
 }
 
+/// Fast-path repeated heap table lookups in draw binding (`LARP_FAST_HEAP_TABLES`, default on).
+#[inline]
+pub(crate) fn fast_heap_tables() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_default_on("LARP_FAST_HEAP_TABLES", "fast heap table cache"))
+}
+
 /// Exercise the real cached switches in fresh processes. Remove inherited
 /// overrides, then disable one switch at a time to catch crossed wires.
 #[cfg(test)]

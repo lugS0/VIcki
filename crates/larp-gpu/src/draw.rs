@@ -886,10 +886,11 @@ pub(crate) struct State {
     /// The root arguments the host list has under those root signatures.
     sent: Sent,
     host_heaps: [usize; 2],
-    /// The host list ([`HostList::id`]) and the view heap's table (its GPU
-    /// address) that [`State::heap_buffers`] and [`State::view_shifts`] last
-    /// asked the list about: a bind of the same takes no lock of the list's.
-    heap_tables: [(u64, u64); 2],
+    /// The host list ([`HostList::id`]), the bound title heaps, and the view
+    /// heap's table (its GPU address) that [`State::heap_buffers`] and
+    /// [`State::view_shifts`] last asked the list about: a bind of the same
+    /// takes no lock of the list's or the heap registry's.
+    heap_tables: [(u64, [usize; 2], u64); 2],
     /// The dynamic slots the list holds: title heap, first, count; given
     /// back when the list has run, is reset or released.
     dynamic: Vec<(usize, u32, u32)>,
@@ -7259,7 +7260,7 @@ impl State {
         *host_pipeline = 0;
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
-        *heap_tables = [(0, 0); 2];
+        *heap_tables = [(0, [0; 2], 0); 2];
         dynamic.reuse();
         held.reuse();
         *held_raw_bufs = HeldRawBufs::default();
@@ -9859,6 +9860,13 @@ impl State {
     /// view shifts by host slot (`larp_shader::emit::SLOT_SHIFTS`), held
     /// by `list`.
     fn view_shifts(&mut self, list: &HostList) -> Option<u64> {
+        let list_id = list.id();
+        if crate::perf_flags::fast_heap_tables()
+            && self.heap_tables[1].0 == list_id
+            && self.heap_tables[1].1 == self.heaps
+        {
+            return Some(self.heap_tables[1].2);
+        }
         let heap = self
             .heaps
             .iter()
@@ -9867,7 +9875,7 @@ impl State {
             .find(|h| !h.samplers())?;
         let host = heap.host()?;
         let gpu = host.shifts_gpu()?;
-        let asked = (list.id(), gpu);
+        let asked = (list_id, self.heaps, gpu);
         if self.heap_tables[1] == asked {
             return Some(gpu);
         }
@@ -9894,6 +9902,13 @@ impl State {
     /// title writes recorded later in the same list are not seen.
     fn heap_buffers(&mut self, list: &HostList) -> Option<u64> {
         let _zone = larp_tracy::zone_fine!("draw: heap buffer views pass");
+        let list_id = list.id();
+        if crate::perf_flags::fast_heap_tables()
+            && self.heap_tables[0].0 == list_id
+            && self.heap_tables[0].1 == self.heaps
+        {
+            return Some(self.heap_tables[0].2);
+        }
         let heap = self
             .heaps
             .iter()
@@ -9902,7 +9917,7 @@ impl State {
             .find(|h| !h.samplers())?;
         let host = heap.host()?;
         let gpu = host.strides_gpu()?;
-        let asked = (list.id(), gpu);
+        let asked = (list_id, self.heaps, gpu);
         if self.heap_tables[0] == asked {
             return Some(gpu);
         }
@@ -20419,7 +20434,7 @@ mod tests {
         s.host_pipeline = 0x1234;
         s.host_roots = [0x11, 0x22];
         s.host_heaps = [0x33, 0x44];
-        s.heap_tables = [(5, 6), (7, 8)];
+        s.heap_tables = [(5, [0x33, 0x44], 6), (7, [0x33, 0x44], 8)];
         assert!(s.sent.update(false, 3, Arg::Table, 0xabc));
         s.dynamic.push((0x33, 100, 8));
         s.byte_views.insert((0x33, [1, 2, 3, 4], 0), 101);
@@ -20458,7 +20473,7 @@ mod tests {
         assert!(s.pending_replay && s.dirty_targets);
         // The host list's: untouched, so a bind sends only what differs.
         assert_eq!((s.host_pipeline, s.host_roots, s.host_heaps), (0x1234, [0x11, 0x22], [0x33, 0x44]));
-        assert_eq!((s.host_topology, s.heap_tables), (Some(4), [(5, 6), (7, 8)]));
+        assert_eq!((s.host_topology, s.heap_tables), (Some(4), [(5, [0x33, 0x44], 6), (7, [0x33, 0x44], 8)]));
         assert!(!s.sent.update(false, 3, Arg::Table, 0xabc), "the same root argument is not sent again");
         assert!(s.sent.update(false, 3, Arg::Table, 0xdef), "another is");
         // Held for the list's commands, and found again by the recording.

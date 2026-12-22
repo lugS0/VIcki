@@ -436,6 +436,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_WATER_DISTURBER_ORDER",
     "LARP_CHILD_GUARD",
     "LARP_RECSET_GUARD",
+    "LARP_FAST_HEAP_TABLES",
     // Custom-pack GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",

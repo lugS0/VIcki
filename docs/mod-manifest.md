@@ -140,6 +140,14 @@ The launcher writes `six-mods-install.json` to the runtime root. This local reco
 
 Updates and repairs cover all installed selections. `uninstall_mod_package` requires a fresh status and explicit generated-data choice. Keeping assets retains their record for a later reinstall. Neither operation downloads dependencies. After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
 
+## Test the vehicle downloads and cache
+
+On Windows or Linux x64, set `VODKA_TEST_MOD_ZIP` to the absolute path of the ZIP matching the [combined recipe](examples/six-mods/vodka-mod.json). Run this opt-in check with network access. It downloads the original Real Car Logos v1.7 ZIP and `VEHICLES.md` (about 319 MB total) to a temporary cache. It verifies both files, then repeats the combined Vehicles and Interiors request without download approval. The second pass must reuse both files. This check needs no game files and runs neither preparation tool.
+
+~~~sh
+cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml six_vehicles_download_and_offline_reuse -- --ignored --nocapture
+~~~
+
 ## Test catalog installation
 
 The standard tests use fixtures. On Windows or Linux x64, set `VODKA_TEST_MOD_ZIP` to the absolute path of the ZIP matching the [combined recipe](examples/six-mods/vodka-mod.json) and `VODKA_TEST_GAME_FOLDER` to the supported game folder. This optional offline test runs the bundled native generator in a temporary runtime, checks for 2,590 placements and reinstalls from the resulting catalog without running the generator again. Set `VODKA_TEST_CATALOG_REFERENCE` to an absolute JSON path to compare the whole installed catalog with a known reference.

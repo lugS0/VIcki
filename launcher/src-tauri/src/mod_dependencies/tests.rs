@@ -1,18 +1,22 @@
 use super::*;
 use std::fs;
 
-#[cfg(windows)]
 #[test]
-#[ignore = "Set VODKA_TEST_MOD_ZIP to the matching Six Mods package for a live dependency check"]
+#[ignore = "Set VODKA_TEST_MOD_ZIP to the reviewed combined ZIP for a live v1.7 download"]
 fn six_vehicles_download_and_offline_reuse() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let manifest = include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
+    let manifest = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
     let manifest_path = dir.path().join("vodka-mod.json");
     fs::write(&manifest_path, manifest)?;
     let package_path =
         PathBuf::from(std::env::var_os("VODKA_TEST_MOD_ZIP").context("Missing test package")?);
-    let selections = vec!["vehicles/real-car-logos/names".to_owned()];
-    let expected = mod_plan::plan(manifest, &selections)?.downloads;
+    let selections = vec![
+        "vehicles/real-car-logos/names".to_owned(),
+        "interiors".into(),
+    ];
+    let plan = mod_plan::plan(manifest, &selections)?;
+    assert!(plan.tools_supported() && plan.catalog_generator().is_some());
+    let expected = plan.downloads;
     assert_eq!(expected.len(), 2);
     let root = dir.path().join("cache");
     let request = |approved_downloads| cache::Request {

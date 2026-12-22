@@ -37,7 +37,7 @@ pub(crate) fn hooked() -> bool {
 /// first to avoid `ReadProcessMemory` kernel transitions on hot RT arena checks.
 #[inline]
 fn read<T: Copy + Default>(at: u64) -> Option<T> {
-    if at == 0 {
+    if at < 0x1_0000 {
         return None;
     }
     let mut v = T::default();
@@ -116,6 +116,9 @@ fn with_records_scratch<R>(len: usize, f: impl FnOnce(&mut [u8]) -> R) -> R {
 /// Reads the block records at `src` into `dst`: in place through the
 /// VEH-guarded copy first (as [`read`]), else through the kernel.
 fn read_records(src: *const u8, dst: &mut [u8]) -> bool {
+    if (src as usize) < 0x1_0000 {
+        return false;
+    }
     read_records_with(src, dst, crate::safecopy::copy_known, |src, dst| crate::host::read_into(src, dst))
 }
 

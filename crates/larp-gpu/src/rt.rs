@@ -3859,7 +3859,7 @@ static UNBUILT: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 /// `ReadProcessMemory` kernel transitions in hot RT build jobs).
 #[inline]
 fn read<T: Copy + Default>(at: u64) -> Option<T> {
-    if at == 0 {
+    if at < 0x1_0000 {
         return None;
     }
     let mut v = T::default();
@@ -4078,7 +4078,9 @@ fn post_asks(d: u64) -> Vec<u64> {
     let (Some(n), Some(at)) = (read::<u32>(d + 0x30), read::<u64>(d + 0x38)) else { return Vec::new() };
     let mut asks = Vec::new();
     for p in 0..u64::from(n.min(16)) {
-        let (Some(dest), Some(kind)) = (read::<u64>(at + p * 16), read::<u32>(at + p * 16 + 8)) else { continue };
+        let Some(words) = read::<[u32; 3]>(at + p * 16) else { continue };
+        let dest = u64::from(words[0]) | (u64::from(words[1]) << 32);
+        let kind = words[2];
         if dest == 0 {
             continue;
         }

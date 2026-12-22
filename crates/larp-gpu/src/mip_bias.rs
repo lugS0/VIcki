@@ -224,16 +224,51 @@ pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     adjust_beside(crate::sampler::console(words), || crate::sampler::takes_upscaler_bias(words))
 }
 
+const SANITIZE_SWITCH: &str = "LARP_MIP_BIAS_SANITIZE";
+
+fn sanitize_asked(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+fn sanitizing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| sanitize_asked(std::env::var(SANITIZE_SWITCH).ok().as_deref()))
+}
+
+/// Replaces NaN/±Inf with `0.0` and clamps finite values to D3D12's legal
+/// `[-16.0, 15.99]` range, preserving in-range floats (including `-0.0`) bit-for-bit.
+fn sanitize_bias(bias: f32) -> f32 {
+    if !bias.is_finite() {
+        0.0
+    } else if bias < D3D12_MIP_LOD_BIAS_MIN {
+        D3D12_MIP_LOD_BIAS_MIN
+    } else if bias > D3D12_MIP_LOD_BIAS_MAX {
+        D3D12_MIP_LOD_BIAS_MAX
+    } else {
+        bias
+    }
+}
+
+pub(crate) fn static_bias(bias: f32) -> f32 {
+    if sanitizing() { sanitize_bias(bias) } else { bias }
+}
+
 /// The sampler the title made, with the anisotropic filtering asked for
-/// (`crate::sampler::filtered`) and the switch's offset on its bias, if it is
-/// on (it is not by default).
+/// (`crate::sampler::filtered`), mip-bias sanitization, and the switch's
+/// offset on its bias, if it is on (it is not by default).
 pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
     adjust_beside(desc, || false)
 }
 
 /// [`adjust`], with whether `desc` already has the title's upscaler bias.
 fn adjust_beside(desc: D3D12_SAMPLER_DESC, biased: impl FnOnce() -> bool) -> D3D12_SAMPLER_DESC {
-    let desc = crate::sampler::filtered(desc);
+    let mut desc = crate::sampler::filtered(desc);
+    if sanitizing() {
+        desc.MipLODBias = sanitize_bias(desc.MipLODBias);
+    }
     let mode = mode();
     if mode == Mode::Off {
         return desc;
@@ -461,5 +496,21 @@ mod tests {
         assert_eq!(render_ratio(), Some(0.5));
         set_scale(None);
         assert_eq!(render_ratio(), None);
+    }
+
+    #[test]
+    fn sanitize_bias_clamps_and_preserves_in_range_bits() {
+        assert!(sanitize_asked(None));
+        assert!(sanitize_asked(Some("1")));
+        assert!(!sanitize_asked(Some("0")));
+        assert!(!sanitize_asked(Some("off")));
+        assert_eq!(sanitize_bias(f32::NAN).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_bias(f32::INFINITY).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_bias(f32::NEG_INFINITY).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_bias(-32.0), D3D12_MIP_LOD_BIAS_MIN);
+        assert_eq!(sanitize_bias(31.996), D3D12_MIP_LOD_BIAS_MAX);
+        assert_eq!(sanitize_bias(-0.0).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(sanitize_bias(-1.5).to_bits(), (-1.5f32).to_bits());
+        assert_eq!(sanitize_bias(1.25).to_bits(), 1.25f32.to_bits());
     }
 }

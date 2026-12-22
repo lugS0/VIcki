@@ -94,6 +94,7 @@ pub(crate) fn asked(samplers: &[StaticSampler]) -> Vec<StaticSampler> {
 fn raised(samplers: &[StaticSampler], aniso16: bool) -> Vec<StaticSampler> {
     let one = |s: &StaticSampler| StaticSampler {
         max_anisotropy: crate::sampler::ratio(s.filter, s.max_anisotropy, aniso16 && s.max_anisotropy > 1),
+        mip_lod_bias: crate::mip_bias::static_bias(s.mip_lod_bias),
         ..*s
     };
     samplers.iter().map(one).collect()

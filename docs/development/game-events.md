@@ -1,6 +1,6 @@
 # Game-thread events and save slots
 
-**Implementation status.** The [host API](../mod-host.md#game-updates) implements the tick portion of this design. The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. Save-slot events and migration of Six Core remain proposals.
+**Implementation status.** The [host API](../mod-host.md#game-updates) implements the tick portion of this design. The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with Six Core. Public save-slot events and the migration of Core ticks to the host dispatcher remain proposals.
 
 Use VODKA's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
 
@@ -71,11 +71,26 @@ Keep the load attempt ID separate from the public revision. Capture both scope a
 
 ### Shared hook ownership
 
-Comparing the [VODKA hook table](../../crates/larp-game/src/hooks.rs) with [Six's build definitions](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/title_v1021.rs) found identical targets **and** expected entry bytes for `update_overtime`, `weather_clock_save` and `weather_clock_load` on build 1.0.2.1.
+On build 1.0.2.1 the [VODKA hook table](../../crates/larp-game/src/hooks.rs) and [original Six Core definitions](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/title_v1021.rs) target the same bytes for `update_overtime`, `weather_clock_save` and `weather_clock_load`. Previously the [Core watcher](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/host.rs) could miss the mapped image once the save entry changed, or either installer could reject the other's hooks.
 
-The [optional weather fix](../../apps/larp/src/weather.rs) claims all three when installed. [Six Core](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/host.rs) groups save and load with the overtime fallback when its primary bridge is unavailable. Both installers expect original bytes. A mismatch can reject the whole clock group, including persistence, even if the primary tick still works. The two overtime wrappers also declare different arguments and return types. Do not chain those wrappers. This is a source-level conflict. In-game impact depends on installation order and enabled features.
+The [weather fix](../../apps/larp/src/weather.rs) remains opt-in. The [private clock protocol](../../apps/larp/src/weather/clock.rs) decides ownership once per process. It applies to the normal startup path with one resident `six_core.dll` loaded before the title. Restart after updating either binary. Loading or replacing Core during play is unsupported.
 
-Before transferring ownership, provide one validated owner per site and report actual installation results. Preserve the save-sidecar flush and pre-load script pause independently of slot selection. Never patch through an unknown owner. Test the weather fix both on and off. The separate [rain control](../../apps/larp/src/rain.rs) uses the dynamic update site and does not resolve this overlap.
+| Startup condition | Owner of the three shared sites |
+| --- | --- |
+| Weather fix off, unsupported build or loader without coordination | Core uses its existing validation and only adds the overtime hook if the primary bridge fails. Older loaders with their own weather fix can still conflict. |
+| Weather fix on without Core | VODKA installs its usual weather hooks after validation. |
+| Weather fix on with an older Core that wants hooks, or a refused reservation | VODKA skips the optional fix and logs the reason. |
+| Compatible Core accepts the installation | VODKA owns all three sites. Core handles the notifications once its watcher attaches. `SIX_CORE_NO_HOOKS=1` leaves Core notifications disabled. |
+
+Before [mapping the title](../../apps/larp/src/run.rs), VODKA calls the Core export `six_core_clock_v1(op: u32, base: usize) -> u32` using the system calling convention. A return of 1 means accepted. Only commit supplies a nonzero base.
+
+1. Reserve (1) excludes Core's installer while VODKA validates all eleven weather sites. The watcher retries outside the host lock.
+2. Commit (2) follows successful placement. Core checks the mapped module name, image size and base. Its ordinary discovery path still requires the original save bytes.
+3. Cancel (3) releases an unused reservation on startup failure or after a clean rollback. If restoration fails, startup stops with Core still excluded. No installer chains through a changed entry.
+4. After save (4) flushes the Core sidecar. Before load (5) pauses scripts. After load (6) refreshes Core's existing slot discovery. These callbacks preserve the original results and run outside the weather watchdog lock.
+5. After overtime (7) supplies the fallback clock sample only when Core lacks `CheatsUpdate`. Both paths preserve the original `u8` argument and result. ABI v7 consumers keep a single tick source.
+
+These notifications are private. They cannot establish which save the title accepted. The separate [rain control](../../apps/larp/src/rain.rs) continues to use the actual weather installation result.
 
 ### One dispatcher per consumer
 
@@ -105,5 +120,5 @@ cargo test --locked -p larp --bin vodka -- mods::host:: weather::
 cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::lifecycle::
 
 # Six Mods
-cargo test --locked -p six-core -p six-sdk --lib -- host::tests script_context::tests memory::tests state::tests
+cargo test --locked -p six-core -p six-sdk --lib
 ```

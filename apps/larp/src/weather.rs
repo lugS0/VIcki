@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use larp_game::hooks::{Function, Weather};
 
+mod clock;
+
 const MAX_WEATHER_TYPES: usize = 256;
 const MAX_SUBSEASONS: usize = 8;
 
@@ -30,6 +32,7 @@ const RECENT_WINDOW: Duration = Duration::from_secs(600);
 const CLOCK_RUNNING_WINDOW: Duration = Duration::from_secs(5);
 
 struct At {
+    clock: clock::Observer,
     w: Weather,
     base: usize,
 }
@@ -711,6 +714,10 @@ extern "system" fn hook_eval_offset_hours(hours_ahead: f32, out: *mut WeatherEva
 /// the shifted `(clock + day_offset + time_offset)` domain.
 extern "system" fn hook_update_overtime(allow_complete: u8) -> u8 {
     let t = at();
+    t.clock.overtime(|| update_overtime(t, allow_complete))
+}
+
+fn update_overtime(t: &At, allow_complete: u8) -> u8 {
     let orig: extern "system" fn(u8) -> u8 =
         unsafe { std::mem::transmute(ORIG_UPDATE_OVERTIME.load(Ordering::Acquire)) };
 
@@ -848,23 +855,27 @@ extern "system" fn hook_update_overtime(allow_complete: u8) -> u8 {
 extern "system" fn hook_weather_clock_save(save_buf: usize) -> i64 {
     let orig: extern "system" fn(usize) -> i64 =
         unsafe { std::mem::transmute(ORIG_WEATHER_CLOCK_SAVE.load(Ordering::Acquire)) };
-    let ret = orig(save_buf);
-    if let Ok(mut wd) = watchdog().lock() {
-        wd.last_save_at = Some(Instant::now());
-    }
-    ret
+    at().clock.save(|| {
+        let ret = orig(save_buf);
+        if let Ok(mut wd) = watchdog().lock() {
+            wd.last_save_at = Some(Instant::now());
+        }
+        ret
+    })
 }
 
 extern "system" fn hook_weather_clock_load(save_buf: usize) -> u64 {
     let orig: extern "system" fn(usize) -> u64 =
         unsafe { std::mem::transmute(ORIG_WEATHER_CLOCK_LOAD.load(Ordering::Acquire)) };
-    let ret = orig(save_buf);
-    PENDING_SEASON_SYNC.store(true, Ordering::Release);
-    if let Ok(mut wd) = watchdog().lock() {
-        wd.lock_accum_sec = 0.0;
-        wd.mission_ended_at = None;
-    }
-    ret
+    at().clock.load(|| {
+        let ret = orig(save_buf);
+        PENDING_SEASON_SYNC.store(true, Ordering::Release);
+        if let Ok(mut wd) = watchdog().lock() {
+            wd.lock_accum_sec = 0.0;
+            wd.mission_ended_at = None;
+        }
+        ret
+    })
 }
 
 unsafe fn release_weather_lock_on_game_thread(t: &At, reason: &str) {
@@ -1105,71 +1116,91 @@ fn env_enabled() -> bool {
     *ON.get_or_init(|| parse_enabled(std::env::var("LARP_WEATHER_FIX").ok().as_deref()))
 }
 
-/// Atomically places the 1 byte patch + 10 detours; if ANY site fails to patch
-/// or detour, rolls back every previously placed site and clears its original
-/// trampoline pointer so the title is never left half-patched (review fix on
-/// LarpCity PR #3715).
-fn install_all_atomic<FPatch, FDetour, FRestore>(
+/// Install the patch and all ten detours before committing ownership. A clean
+/// failure disables the fix. If any site cannot be restored, stop startup.
+fn install_all_atomic<FPatch, FDetour>(
     w: Weather,
     base: usize,
     detours: &[(&str, Function, usize, &AtomicUsize); 10],
-    mut apply_patch: FPatch,
-    mut apply_detour: FDetour,
-    mut restore_bytes: FRestore,
-) -> Result<usize, String>
+    mut patch: FPatch,
+    mut detour: FDetour,
+    mut reservation: clock::Reservation,
+) -> anyhow::Result<Option<clock::Observer>>
 where
     FPatch: FnMut(usize, &[u8], &[u8]) -> Result<(), String>,
-    FDetour: FnMut(usize, &[u8], &[usize], usize, &AtomicUsize) -> Result<(), String>,
-    FRestore: FnMut(usize, &[u8]),
+    FDetour: FnMut(usize, &[u8], &[usize], usize, &AtomicUsize) -> Result<Vec<u8>, String>,
 {
-    // Fix 1: 3-byte surgical patch (`mov r8b, 1` -> `mov r8b, bl`).
     let p = w.overtime_persist_patch;
-    apply_patch(base + p.rva, p.old, p.new)
-        .map_err(|e| format!("overtime persist patch at title+{:#x} failed: {e}", p.rva))?;
-
-    let mut placed_detours: Vec<(usize, &'static [u8], &AtomicUsize)> = Vec::with_capacity(detours.len());
-    for &(name, f, hook, original) in detours {
-        if let Err(e) = apply_detour(base + f.rva, f.entry, f.rip_relative, hook, original) {
-            // Roll back in reverse order so the mapped image is restored verbatim.
-            for (addr, orig_bytes, orig_tramp) in placed_detours.into_iter().rev() {
-                restore_bytes(addr, orig_bytes);
-                orig_tramp.store(0, Ordering::Release);
-            }
-            restore_bytes(base + p.rva, p.old);
-            return Err(format!("{name} at title+{:#x} not detoured: {e}; rolled back all weather hooks", f.rva));
-        }
-        placed_detours.push((base + f.rva, f.entry, original));
+    if let Err(e) = patch(base + p.rva, p.old, p.new) {
+        tracing::warn!("weather: overtime patch at title+{:#x} failed: {e}", p.rva);
+        return Ok(None);
     }
+    let mut placed = Vec::with_capacity(detours.len());
+    let result = (|| {
+        for &(name, f, hook, original) in detours {
+            let installed = detour(base + f.rva, f.entry, f.rip_relative, hook, original)
+                .map_err(|e| {
+                    // The loader can publish the trampoline before a protection failure.
+                    original.store(0, Ordering::Release);
+                    format!("{name} at title+{:#x} not detoured: {e}", f.rva)
+                })?;
+            placed.push((base + f.rva, f.entry, installed, original));
+        }
+        reservation.commit(base)
+    })();
+    let reason = match result {
+        Ok(clock) => return Ok(Some(clock)),
+        Err(reason) => reason,
+    };
 
-    Ok(1 + placed_detours.len())
+    // Restoring only our own bytes avoids overwriting an unexpected owner.
+    // Keep the watcher suspended until the last site is clean.
+    let mut failures = Vec::new();
+    for (addr, entry, installed, original) in placed.into_iter().rev() {
+        match patch(addr, &installed, entry) {
+            Ok(()) => original.store(0, Ordering::Release),
+            Err(e) => failures.push(format!("{addr:#x}: {e}")),
+        }
+    }
+    if let Err(e) = patch(base + p.rva, p.new, p.old) {
+        failures.push(format!("overtime patch: {e}"));
+    }
+    if !failures.is_empty() {
+        reservation.prevent_takeover();
+        anyhow::bail!("weather: {reason}, rollback failed at {}", failures.join(", "));
+    }
+    tracing::warn!("weather: {reason}, rolled back all weather hooks");
+    Ok(None)
 }
 
-/// Restores original instructions over a patched/detoured site during rollback.
-unsafe fn restore_code_bytes(target: usize, orig: &[u8]) {
-    let mut current = vec![0u8; orig.len()];
-    // SAFETY: mapped code verified readable at `target`; reading current bytes
-    // lets `larp_loader::patch` restore `orig` through `VirtualProtect` + `FlushInstructionCache`.
-    unsafe { core::ptr::copy_nonoverlapping(target as *const u8, current.as_mut_ptr(), orig.len()) };
-    if current != orig {
-        if let Err(e) = unsafe { larp_loader::patch(target, &current, orig) } {
-            tracing::error!("weather: rollback at {target:#x} failed: {e}");
-        }
-    }
+pub struct Plan {
+    w: Weather,
+    reservation: clock::Reservation,
 }
 
-/// Installs the dynamic weather and season fixes in the mapped image at `base`
-/// if this build has a weather hook table (`larp_game::hooks::Hooks::weather`).
-/// Call before the title runs.
-pub fn install(blake3_hex: &str, base: usize) {
-    if !env_enabled() {
+/// Called after mod loading and before mapping. A failed startup drops the reservation.
+pub fn plan(blake3_hex: &str, execute: bool) -> Option<Plan> {
+    if !execute || !env_enabled() {
         tracing::debug!("weather: not installed (LARP_WEATHER_FIX=1 installs the fixes)");
-        return;
+        return None;
     }
     let Some(w) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.weather) else {
         tracing::debug!("weather: no hook table for this build");
-        return;
+        return None;
     };
+    let disabled = std::env::var("SIX_CORE_NO_HOOKS").as_deref() == Ok("1");
+    match clock::Reservation::begin(clock::loaded(), disabled) {
+        Ok(reservation) => Some(Plan { w, reservation }),
+        Err(reason) => {
+            tracing::warn!("weather: {reason}, leaving the weather fix disabled");
+            None
+        }
+    }
+}
 
+/// Install only after validating every site and before starting the title.
+pub fn install(plan: Plan, base: usize) -> anyhow::Result<()> {
+    let Plan { w, reservation } = plan;
     // Nothing is placed unless every one of the eleven sites is this build's
     // shape. A partial install leaves the title half-patched, and the fixes
     // that arm state (the season sync, whose `PENDING_SEASON_SYNC` starts set,
@@ -1197,7 +1228,7 @@ pub fn install(blake3_hex: &str, base: usize) {
                 "weather: title+{rva:#x} ({name}) is not the shape this table has for this build; \
                  the weather fix is left out"
             );
-            return;
+            return Ok(());
         }
     }
 
@@ -1264,26 +1295,23 @@ pub fn install(blake3_hex: &str, base: usize) {
         ),
     ];
 
-    match install_all_atomic(
+    if let Some(clock) = install_all_atomic(
         w,
         base,
         &detours,
         // SAFETY: all 11 sites were verified above before any title thread runs.
         |addr, old, new| unsafe { larp_loader::patch(addr, old, new) }.map_err(|e| e.to_string()),
         |addr, entry, rip_rel, hook, orig| {
-            unsafe { larp_loader::detour(addr, entry, rip_rel, hook, orig) }.map_err(|e| e.to_string())
+            unsafe { larp_loader::detour(addr, entry, rip_rel, hook, orig) }.map_err(|e| e.to_string())?;
+            // SAFETY: same verified, readable site, immediately after placement.
+            Ok(unsafe { std::slice::from_raw_parts(addr as *const u8, entry.len()) }.to_vec())
         },
-        |addr, orig| unsafe { restore_code_bytes(addr, orig) },
-    ) {
-        Ok(placed) => {
-            // Publish `AT` ONLY after all 11 hooks succeed atomically.
-            let _ = AT.set(At { w, base });
-            tracing::info!("weather: dynamic weather & season fixes installed ({placed}/11 hooks)");
-        }
-        Err(why) => {
-            tracing::warn!("weather: {why}; weather fix left disabled");
-        }
+        reservation,
+    )? {
+        let _ = AT.set(At { w, base, clock });
+        tracing::info!("weather: dynamic weather and season fixes installed (11/11 hooks)");
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1338,19 +1366,17 @@ mod tests {
             },
             |addr, entry, _rip_rel, _hook, orig| {
                 detour_calls += 1;
+                orig.store(0xDEAD_0000 + detour_calls, Ordering::Release);
                 if detour_calls == 4 {
                     return Err("injected failure on detour #4".to_owned());
                 }
                 patched.borrow_mut().insert(addr, vec![0xE9; entry.len()]);
-                orig.store(0xDEAD_0000 + detour_calls, Ordering::Release);
-                Ok(())
+                Ok(vec![0xE9; entry.len()])
             },
-            |addr, orig_bytes| {
-                patched.borrow_mut().insert(addr, orig_bytes.to_vec());
-            },
+            super::clock::Reservation::begin(super::clock::Core::Absent, false).unwrap(),
         );
 
-        assert!(result.is_err(), "injected failure must fail installation");
+        assert!(result.unwrap().is_none(), "injected failure must disable the fix");
         assert!(AT.get().is_none(), "AT must stay unset on failed install");
         let patched = patched.borrow();
         // Byte patch and detours #1..#3 must all have been restored to original bytes.

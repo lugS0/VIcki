@@ -69,6 +69,8 @@ pub fn run(
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
+    // Six Core's watcher can see the title as soon as it is mapped.
+    let weather = crate::weather::plan(&hash, execute);
     let image = larp_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its
     // pipeline (`larp_gpu::pipeline`, "wait for every pipeline").
@@ -351,7 +353,9 @@ pub fn run(
     crate::hooks::rain_height_range(&hash, image.base());
     crate::hooks::install_instance_list_guard(&hash, image.base(), image.info().size_of_image as usize);
     crate::record_room::install(&hash, image.base());
-    crate::weather::install(&hash, image.base());
+    if let Some(plan) = weather {
+        crate::weather::install(plan, image.base())?;
+    }
     crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, crate::weather::installed());
     // The pad's stick response needs the title's screens, mouse or not.
     larp_hle::mouselook::install_for(&hash, image.base());

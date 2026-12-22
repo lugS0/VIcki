@@ -563,7 +563,7 @@ impl Update {
         }
         drop(turn);
         if let Some(slot) = slot_trace::slot(&self.name, &self.dir) {
-            slot.record("commit");
+            slot.committed();
         }
         S_OK
     }
@@ -1442,7 +1442,7 @@ extern "system" fn read_blobs(
     unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
     let hr = put(count, blobs.len() as u32);
     if hr == S_OK && !bytes.is_empty() && let Some(slot) = slot_trace::slot(&c.name, &c.dir) {
-        slot.record("sync_read");
+        slot.transfer(&blobs).record(false);
     }
     hr
 }
@@ -1456,18 +1456,19 @@ extern "system" fn read_async(
     count: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    let container = get(container);
-    let result = match container {
-        Some(c) => read(c, names(blob_names, count)).and_then(|blobs| layout(&blobs, 0)),
-        None => Err(E_INVALIDARG),
-    };
-    if let Some(c) = container
-        && result.as_ref().is_ok_and(|bytes| !bytes.is_empty())
-        && let Some(slot) = slot_trace::slot(&c.name, &c.dir)
-    {
-        return xasync::finished_with_copy(block, (&raw const READ).cast(), result, move || slot.copied());
+    let identity = (&raw const READ).cast();
+    let result = get(container).ok_or(E_INVALIDARG).and_then(|c| {
+        let blobs = read(c, names(blob_names, count))?;
+        let bytes = layout(&blobs, 0)?;
+        let trace = slot_trace::slot(&c.name, &c.dir).map(|slot| slot.transfer(&blobs));
+        Ok((bytes, trace))
+    });
+    match result {
+        Ok((bytes, Some(trace))) if !bytes.is_empty() => {
+            xasync::finished_with_copy(block, identity, Ok(bytes), move || trace.copied())
+        }
+        other => xasync::finished_with(block, identity, other.map(|(bytes, _)| bytes)),
     }
-    xasync::finished_with(block, (&raw const READ).cast(), result)
 }
 extern "system" fn read_result(
     _: This,
@@ -1506,7 +1507,7 @@ extern "system" fn read_result(
     }
     let hr = put(count, blobs as u32);
     if hr == S_OK && let Some(slot) = slot {
-        slot.record("async_read");
+        slot.record(true);
     }
     hr
 }

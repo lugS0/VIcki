@@ -91,7 +91,12 @@ Play one session and exit both the game and launcher. The runtime replaces the l
 | --- | --- |
 | `sync_read`, `async_read` | The runtime delivered a nonempty blob layout for an exact `SARC` plus four ASCII digits. The async label stays with the original result through retries and handle reuse. A size query, short buffer or failed count write produces no read event. |
 | `commit` | A container update committed. An autosave can target a different slot from the last manual load. |
-| `before_load`, `after_load`, `after_save` | VODKA entered or returned from the corresponding weather clock operation. These rows require the optional weather fix to be installed. They carry no inferred slot. |
+| `clock_installed`, `clock_unavailable` | Six Core reported success or failure installing its clock hooks. The startup line `Core clock observer registered=true` alone only confirms callback registration. |
+| `before_load`, `after_load`, `after_save` | The existing clock hook owner (`core` or `vodka`) observed the operation. A matching `entry` joins the load entry and return on the same thread. Neither event identifies a slot. |
+
+With tracing enabled, VODKA asks an already loaded Six Core for its optional private `six_core_clock_trace_v1` callback before mapping the game. Core can therefore report clock activity with the weather fix off. With VODKA's weather hooks active, VODKA reports directly. Tracing never installs extra hooks. Storage tracing still works if neither owner reports clock events.
+
+Read rows classify the blobs actually delivered as `header`, `data` or `other`. More than one flag can be true. The [diagnostic detector](../../crates/larp-hle/src/modules/xgamesave/slot_trace/detector.rs) marks the third consecutive async read for one scope and slot within one second as `triple=true`. At least one of those reads must include game data for `candidate=true`. A subsequent `before_load` can reference that third row once by `candidate_seq` within 15 seconds. A new burst, a traced synchronous read, a commit or a clock save/load boundary clears the previous match. These timing windows are experimental. Missing or repeated matches are useful evidence during testing.
 
 The trace stops at 4,096 observations per process. `sequence` orders observations across threads. Save operations release the storage lock before logging, so other work may intervene. A gap can also mean dropped log lines. Storage rows contain a logical slot name and a randomized scope label for comparing provider roots within this run only. Trace rows omit paths, account identifiers, blob names and contents.
 

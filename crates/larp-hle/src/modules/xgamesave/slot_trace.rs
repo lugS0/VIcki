@@ -1,11 +1,15 @@
 //! Opt-in observations only. Storage and weather activity cannot confirm an
 //! active slot. No paths, profile identifiers, payloads or blob names leave here.
 
+mod detector;
+use detector::{Detector, Parts};
 use std::cell::Cell;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::sync::LazyLock;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::Instant;
 
 const LIMIT: u32 = 4096;
 static ENABLED: LazyLock<bool> =
@@ -19,31 +23,84 @@ fn next() -> Option<u32> {
         .map(|n| n + 1)
 }
 
-/// Only the actual weather wrappers can report these boundaries.
+static DETECTOR: LazyLock<Mutex<Detector>> = LazyLock::new(Default::default);
+
+pub fn enabled() -> bool {
+    *ENABLED
+}
+
+#[derive(Clone, Copy)]
 pub enum Clock {
     BeforeLoad,
     AfterLoad,
     AfterSave,
+    Installed,
+    Unavailable,
 }
 
-/// Clock observations deliberately carry no inferred storage identity.
+pub extern "system" fn core_clock(code: u32) {
+    let event = match code {
+        4 => Clock::AfterSave,
+        5 => Clock::BeforeLoad,
+        6 => Clock::AfterLoad,
+        8 => Clock::Installed,
+        9 => Clock::Unavailable,
+        _ => return,
+    };
+    observe(event, "core");
+}
+
 pub fn clock(event: Clock) {
-    if *ENABLED && let Some(sequence) = next() {
-        let observation = match event {
-            Clock::BeforeLoad => "before_load",
-            Clock::AfterLoad => "after_load",
-            Clock::AfterSave => "after_save",
-        };
-        tracing::info!(sequence, observation, "save-slot trace");
+    observe(event, "vodka");
+}
+
+// Pair returns only with an entry on the same thread. A nested load drops
+// the outer association rather than assigning its return to another slot.
+thread_local! {
+    static ENTRY: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+fn observe(event: Clock, owner: &'static str) {
+    if !enabled() {
+        return;
     }
+    let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(sequence) = next() else { return };
+    let (observation, entry, candidate_seq) = match event {
+        Clock::BeforeLoad => {
+            ENTRY.set(Some(sequence));
+            (
+                "before_load",
+                Some(sequence),
+                detector.before_load(Instant::now()),
+            )
+        }
+        Clock::AfterLoad => ("after_load", ENTRY.take(), None),
+        Clock::AfterSave => ("after_save", None, None),
+        Clock::Installed => ("clock_installed", None, None),
+        Clock::Unavailable => ("clock_unavailable", None, None),
+    };
+    if matches!(event, Clock::AfterLoad | Clock::AfterSave) {
+        detector.reset();
+    }
+    drop(detector);
+    tracing::info!(
+        sequence,
+        observation,
+        owner,
+        entry,
+        candidate_seq,
+        "save-slot trace"
+    );
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Slot {
-    scope: u64,
-    name: [u8; 8],
+pub(super) struct Transfer {
+    slot: Slot,
+    parts: Parts,
 }
 
+pub(super) use detector::Slot;
 pub(super) fn slot(name: &str, dir: &Path) -> Option<Slot> {
     if !*ENABLED || COUNT.load(Relaxed) >= LIMIT {
         return None;
@@ -60,17 +117,61 @@ pub(super) fn slot(name: &str, dir: &Path) -> Option<Slot> {
 }
 
 impl Slot {
-    pub(super) fn record(self, observation: &'static str) {
-        if let Some(sequence) = next() {
-            let slot = std::str::from_utf8(&self.name).expect("validated ASCII slot");
-            tracing::info!(
-                sequence,
-                observation,
-                scope = self.scope,
-                slot,
-                "save-slot trace"
-            );
-        }
+    pub(super) fn transfer(self, blobs: &[(String, Vec<u8>)]) -> Transfer {
+        let parts = Parts::classify(blobs.iter().map(|(name, _)| name.as_str()));
+        Transfer { slot: self, parts }
+    }
+
+    pub(super) fn committed(self) {
+        let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(sequence) = next() else { return };
+        detector.reset();
+        drop(detector);
+        let slot = std::str::from_utf8(&self.name).expect("validated ASCII slot");
+        tracing::info!(
+            sequence,
+            observation = "commit",
+            scope = self.scope,
+            slot,
+            "save-slot trace"
+        );
+    }
+}
+
+impl Transfer {
+    pub(super) fn record(self, asynchronous: bool) {
+        let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(sequence) = next() else { return };
+        let (triple, candidate) = if asynchronous {
+            detector.delivered(sequence, Instant::now(), self.slot, self.parts)
+        } else {
+            detector.reset();
+            (false, false)
+        };
+        drop(detector);
+        let observation = if asynchronous {
+            "async_read"
+        } else {
+            "sync_read"
+        };
+        let slot = std::str::from_utf8(&self.slot.name).expect("validated ASCII slot");
+        let Parts {
+            header,
+            data,
+            other,
+        } = self.parts;
+        tracing::info!(
+            sequence,
+            observation,
+            scope = self.slot.scope,
+            slot,
+            header,
+            data,
+            other,
+            triple,
+            candidate,
+            "save-slot trace"
+        );
     }
 
     pub(super) fn copied(self) {
@@ -79,14 +180,14 @@ impl Slot {
 }
 
 thread_local! {
-    static COPIED: Cell<Option<Slot>> = const { Cell::new(None) };
+    static COPIED: Cell<Option<Transfer>> = const { Cell::new(None) };
 }
 
 /// The result provider copies synchronously on the consuming thread, which
 /// may differ from the requesting thread. Carry the label only across this
 /// call so failed pointer fixups or count writes produce no observation.
 /// A block address can already belong to a new request by the time we return.
-pub(super) fn capture<T>(take: impl FnOnce() -> T) -> (T, Option<Slot>) {
+pub(super) fn capture<T>(take: impl FnOnce() -> T) -> (T, Option<Transfer>) {
     if !*ENABLED {
         return (take(), None);
     }
@@ -220,6 +321,63 @@ mod tests {
                 assert!(line.contains(&format!("scope={scope}")));
             }
         }
+        drop(lines);
+        let update = Update {
+            dir: a.dir.clone(),
+            name: a.name.clone(),
+            display: None,
+            changes: vec![
+                ("Save Game Header".into(), Some(vec![1])),
+                ("Save Game Data".into(), Some(vec![2])),
+            ],
+        };
+        assert_eq!(update.submit(), S_OK);
+        let mut bytes = [0; 512];
+        for _ in 0..3 {
+            assert_eq!(read_async(null(), &a, null(), 0, &mut block), S_OK);
+            assert_eq!(xasync::XAsyncGetResultSize(&mut block, &mut size), S_OK);
+            assert!(size <= bytes.len());
+            assert_eq!(
+                read_result(null(), &mut block, size, bytes.as_mut_ptr(), &mut count),
+                S_OK
+            );
+        }
+        core_clock(5);
+        core_clock(6);
+        core_clock(5);
+        core_clock(6);
+        core_clock(4);
+        core_clock(8);
+        core_clock(9);
+        core_clock(88);
+        let lines = log.0.lock().unwrap();
+        assert_eq!(lines.len(), 19, "{lines:?}");
+        for field in [
+            "header=true",
+            "data=true",
+            "other=true",
+            "triple=true",
+            "candidate=true",
+        ] {
+            assert!(lines[11].contains(field), "{}", lines[11]);
+        }
+        assert!(
+            lines[12].contains("candidate_seq=12") && lines[12].contains("entry=13"),
+            "{}",
+            lines[12]
+        );
+        assert!(lines[13].contains("entry=13"));
+        assert!(!lines[14].contains("candidate_seq="));
+        assert!(lines[15].contains("entry=15"));
+        assert!(lines[16].contains("after_save"));
+        assert!(lines[17].contains("clock_installed"));
+        assert!(lines[18].contains("clock_unavailable"));
+        assert!(lines[12..].iter().all(|s| s.contains("core")));
+        assert!(
+            lines
+                .iter()
+                .all(|s| !s.contains("private") && !s.contains("Save Game"))
+        );
         COUNT.store(LIMIT - 1, Relaxed);
         assert_eq!(next(), Some(LIMIT));
         assert_eq!(next(), None);

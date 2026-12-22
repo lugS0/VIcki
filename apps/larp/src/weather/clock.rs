@@ -18,7 +18,7 @@ pub(super) enum Core {
 }
 
 #[cfg(windows)]
-pub(super) fn loaded() -> Core {
+fn symbol(name: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -29,15 +29,38 @@ pub(super) fn loaded() -> Core {
     // This also covers Core loaded as an import of an ASI.
     let module = unsafe { GetModuleHandleA(c"six_core.dll".as_ptr().cast()) };
     if module.is_null() {
-        return Core::Absent;
+        return None;
     }
-    let symbol = unsafe { GetProcAddress(module, c"six_core_clock_v1".as_ptr().cast()) };
+    Some(unsafe { GetProcAddress(module, name.as_ptr().cast()) })
+}
+
+#[cfg(windows)]
+pub(super) fn loaded() -> Core {
+    let Some(symbol) = symbol(c"six_core_clock_v1") else {
+        return Core::Absent;
+    };
     if symbol.is_null() {
         Core::Legacy
     } else {
         // SAFETY: the versioned export defines the exact system ABI above.
-        Core::Compatible(unsafe { std::mem::transmute::<*mut c_void, Call>(symbol) })
+        Core::Compatible(unsafe { std::mem::transmute::<*mut std::ffi::c_void, Call>(symbol) })
     }
+}
+
+// Register before mapping, independent of weather settings. Only the owner of
+// the clock sites emits observations, including after a clean fallback to Core.
+#[cfg(windows)]
+pub(super) fn observe(callback: extern "system" fn(u32)) -> bool {
+    type Register = extern "system" fn(Option<extern "system" fn(u32)>) -> u32;
+    let Some(address) = symbol(c"six_core_clock_trace_v1") else {
+        return false;
+    };
+    if address.is_null() {
+        return false;
+    }
+    // SAFETY: the v1 export retains this executable's process-lifetime function.
+    let register = unsafe { std::mem::transmute::<*mut std::ffi::c_void, Register>(address) };
+    register(Some(callback)) == 1
 }
 
 #[cfg(not(windows))]

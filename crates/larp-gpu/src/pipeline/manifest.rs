@@ -429,6 +429,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_IDLE_BACKOFF",
     "LARP_EMPTY_LIST_FAST",
     "LARP_RETIRE_HOLD",
+    "LARP_CARD_WAIT_RESUME_S",
+    "LARP_SWAPCHAIN_RETRY_MAX",
     // Custom-pack GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",

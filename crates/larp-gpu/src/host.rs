@@ -5280,6 +5280,79 @@ const LEASE_BEHIND: usize = 1;
 
 const GPU_EMPTY: u8 = 0;
 
+const SWAPCHAIN_GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn resize_retry_limit() -> u32 {
+    static LIMIT: OnceLock<u32> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("LARP_SWAPCHAIN_RETRY_MAX")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(120)
+    })
+}
+
+#[derive(Default)]
+struct ResizeStreak {
+    failures: u32,
+    since: Option<std::time::Instant>,
+}
+
+impl ResizeStreak {
+    fn reset(&mut self) {
+        self.failures = 0;
+        self.since = None;
+    }
+
+    fn record_failure(&mut self, now: std::time::Instant, limit: u32) -> Option<(u32, u64)> {
+        if limit == 0 {
+            return None;
+        }
+        let since = *self.since.get_or_insert(now);
+        self.failures = self.failures.saturating_add(1);
+        let elapsed = now.saturating_duration_since(since);
+        (self.failures >= limit && elapsed >= SWAPCHAIN_GIVE_UP_AFTER)
+            .then_some((self.failures, elapsed.as_secs()))
+    }
+}
+
+static RESIZE_FAILING: AtomicBool = AtomicBool::new(false);
+static RESIZE_STREAK: Mutex<ResizeStreak> = Mutex::new(ResizeStreak { failures: 0, since: None });
+
+fn resize_streak_ends() {
+    if RESIZE_FAILING.swap(false, Ordering::Relaxed) {
+        RESIZE_STREAK.lock().unwrap_or_else(|e| e.into_inner()).reset();
+    }
+}
+
+fn resize_failed(now: std::time::Instant, limit: u32) -> Option<(u32, u64)> {
+    if limit == 0 {
+        return None;
+    }
+    RESIZE_FAILING.store(true, Ordering::Relaxed);
+    RESIZE_STREAK.lock().unwrap_or_else(|e| e.into_inner()).record_failure(now, limit)
+}
+
+#[cfg(test)]
+mod resize_streak_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn resize_streak_requires_both_count_and_duration() {
+        let t0 = Instant::now();
+        let mut s = ResizeStreak::default();
+        assert_eq!(s.record_failure(t0, 0), None);
+        for i in 1..=119 {
+            assert_eq!(s.record_failure(t0, 120), None, "failure {i}");
+        }
+        assert_eq!(s.record_failure(t0 + Duration::from_secs(1), 120), None);
+        assert_eq!(s.record_failure(t0 + Duration::from_secs(10), 120), Some((121, 10)));
+        s.reset();
+        assert_eq!(s.record_failure(t0 + Duration::from_secs(30), 120), None);
+    }
+}
+
 fn empty_list_fast() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -22692,6 +22765,7 @@ impl Host {
             };
             match resized {
                 Ok(()) => {
+                    resize_streak_ends();
                     (p.width, p.height, p.format) = (width, height, format);
                     p.filter.resize();
                     let was = SWAPCHAIN_SIZE.swap(
@@ -22719,9 +22793,25 @@ impl Host {
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, width, height, "swap chain: not resized");
+                    if let Some((failures, secs)) = resize_failed(std::time::Instant::now(), resize_retry_limit()) {
+                        tracing::error!(
+                            failures,
+                            secs,
+                            "swap chain: ResizeBuffers failed persistently; triggering clean shutdown"
+                        );
+                        finish_window_loss(presenter, &WINDOW_LOST, || {
+                            tracing::error!(
+                                failures,
+                                secs,
+                                "swap chain stuck after persistent ResizeBuffers failures"
+                            );
+                        });
+                    }
                     return None;
                 }
             }
+        } else {
+            resize_streak_ends();
         }
         // Select one scene for generation, both warp paths, readbacks and direct
         // presentation. The title keeps its unmodified image and temporal history.

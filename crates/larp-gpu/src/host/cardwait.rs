@@ -33,12 +33,49 @@ fn bound() -> Option<Duration> {
     (seconds != 0).then(|| Duration::from_secs(seconds))
 }
 
+fn resume_gap() -> Option<Duration> {
+    static SECONDS: OnceLock<u64> = OnceLock::new();
+    let seconds = *SECONDS.get_or_init(|| {
+        std::env::var("LARP_CARD_WAIT_RESUME_S")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(5)
+    });
+    (seconds != 0).then(|| Duration::from_secs(seconds))
+}
+
+struct Stopwatch {
+    start: Instant,
+    last: Instant,
+    restarted: bool,
+}
+
+impl Stopwatch {
+    fn new(now: Instant) -> Self {
+        Self { start: now, last: now, restarted: false }
+    }
+
+    /// Returns `(elapsed, did_reset)`. Resets at most once per wait when an
+    /// inter-poll gap exceeds `resume` (e.g. OS sleep/hibernate).
+    fn look(&mut self, now: Instant, resume: Option<Duration>) -> (Duration, bool) {
+        let gap = now.saturating_duration_since(self.last);
+        self.last = now;
+        if !self.restarted && resume.is_some_and(|r| gap > r) {
+            self.start = now;
+            self.restarted = true;
+            return (Duration::ZERO, true);
+        }
+        (now.saturating_duration_since(self.start), false)
+    }
+}
+
 /// Waits in one-second slices so removal and a stuck GPU are recognized
 /// before the title's own watchdog times out.
 pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
     let mode = mode();
-    let start = Instant::now();
+    let mut watch = Stopwatch::new(Instant::now());
     let bound = bound();
+    let resume = resume_gap();
     let mut on_slow = Some(on_slow);
     loop {
         let slice = if mode == Mode::Watchdog {
@@ -49,7 +86,7 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
         // SAFETY: the caller owns this event for the duration of the wait.
         let result = unsafe { WaitForSingleObject(event, slice) };
         if result == WAIT_OBJECT_0 {
-            let elapsed = start.elapsed();
+            let (elapsed, _) = watch.look(Instant::now(), resume);
             if elapsed >= Duration::from_secs(1) {
                 tracing::warn!(what, ms = elapsed.as_millis() as u64, "card wait ended");
             }
@@ -69,7 +106,14 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
                 "host GPU device removed while waiting for {what}"
             ));
         }
-        let elapsed = start.elapsed();
+        let (elapsed, did_reset) = watch.look(Instant::now(), resume);
+        if did_reset {
+            tracing::warn!(
+                what,
+                "card wait saw a suspend/resume gap; reset watchdog timer once"
+            );
+            continue;
+        }
         if bound.is_some_and(|bound| elapsed >= bound) {
             let context = format!(
                 "card wait for {what} exceeded LARP_CARD_WAIT_BOUND_S after {} s, submissions started {}, finished {}",
@@ -85,5 +129,24 @@ pub(super) fn wait(event: HANDLE, what: &str, on_slow: impl FnOnce()) {
         {
             on_slow();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopwatch_resets_once_on_large_gap() {
+        let t0 = Instant::now();
+        let mut w = Stopwatch::new(t0);
+        let resume = Some(Duration::from_secs(5));
+        assert_eq!(w.look(t0 + Duration::from_secs(1), resume), (Duration::from_secs(1), false));
+        // Suspend/resume gap of 60s resets once.
+        let t1 = t0 + Duration::from_secs(61);
+        assert_eq!(w.look(t1, resume), (Duration::ZERO, true));
+        // Second large gap does not reset again.
+        let t2 = t1 + Duration::from_secs(40);
+        assert_eq!(w.look(t2, resume), (Duration::from_secs(40), false));
     }
 }

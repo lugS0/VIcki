@@ -2,10 +2,10 @@
 //! active slot. No paths, profile identifiers, payloads or blob names leave here.
 
 mod detector;
-use detector::{Detector, Parts};
+use detector::{Detector, Parts, Snapshot};
 use std::cell::Cell;
-use std::hash::{BuildHasher, RandomState};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -57,7 +57,7 @@ pub fn clock(event: Clock) {
 // Pair returns only with an entry on the same thread. A nested load drops
 // the outer association rather than assigning its return to another slot.
 thread_local! {
-    static ENTRY: Cell<Option<u32>> = const { Cell::new(None) };
+    static ENTRY: Cell<Option<(&'static str, u32)>> = const { Cell::new(None) };
 }
 
 fn observe(event: Clock, owner: &'static str) {
@@ -68,21 +68,29 @@ fn observe(event: Clock, owner: &'static str) {
     let Some(sequence) = next() else { return };
     let (observation, entry, candidate_seq) = match event {
         Clock::BeforeLoad => {
-            ENTRY.set(Some(sequence));
+            ENTRY.set(Some((owner, sequence)));
             (
                 "before_load",
                 Some(sequence),
-                detector.before_load(Instant::now()),
+                detector.before_load(sequence, Instant::now()),
             )
         }
-        Clock::AfterLoad => ("after_load", ENTRY.take(), None),
+        Clock::AfterLoad => {
+            let entry = ENTRY
+                .take()
+                .filter(|(source, _)| *source == owner)
+                .map(|(_, seq)| seq);
+            detector.after_load(entry, Instant::now());
+            ("after_load", entry, None)
+        }
         Clock::AfterSave => ("after_save", None, None),
         Clock::Installed => ("clock_installed", None, None),
         Clock::Unavailable => ("clock_unavailable", None, None),
     };
-    if matches!(event, Clock::AfterLoad | Clock::AfterSave) {
-        detector.reset();
+    if matches!(event, Clock::AfterSave) {
+        detector.after_save();
     }
+    let state = detector.snapshot();
     drop(detector);
     tracing::info!(
         sequence,
@@ -90,6 +98,12 @@ fn observe(event: Clock, owner: &'static str) {
         owner,
         entry,
         candidate_seq,
+        generation = state.generation,
+        loaded = state.loaded.as_ref().map(Slot::label),
+        loaded_scope = state.loaded.map(|s| s.scope),
+        destination = state.destination.as_ref().map(Slot::label),
+        destination_scope = state.destination.map(|s| s.scope),
+        commit_seq = state.commit_seq,
         "save-slot trace"
     );
 }
@@ -109,30 +123,73 @@ pub(super) fn slot(name: &str, dir: &Path) -> Option<Slot> {
     if !name.starts_with(b"SARC") || !name[4..].iter().all(u8::is_ascii_digit) {
         return None;
     }
-    // Correlate equal provider roots in this process without retaining paths.
-    // This random label is for diagnostics only, never for selecting a save.
-    static STATE: LazyLock<RandomState> = LazyLock::new(RandomState::new);
-    let scope = STATE.hash_one(dir.parent()?);
+    // Compare exact provider roots. Only a process-local numeric label
+    // leaves this table. Bound it even for requests that never complete.
+    static SCOPES: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
+    let root = dir.parent()?;
+    let mut scopes = SCOPES.lock().unwrap_or_else(|e| e.into_inner());
+    let scope = match scopes.get(root) {
+        Some(&id) => id,
+        None if scopes.len() < LIMIT as usize => {
+            let id = scopes.len() as u64 + 1;
+            scopes.insert(root.to_owned(), id);
+            id
+        }
+        None => return None,
+    };
     Some(Slot { scope, name })
 }
 
 impl Slot {
+    fn label(&self) -> &str {
+        std::str::from_utf8(&self.name).expect("validated ASCII slot")
+    }
+
     pub(super) fn transfer(self, blobs: &[(String, Vec<u8>)]) -> Transfer {
-        let parts = Parts::classify(blobs.iter().map(|(name, _)| name.as_str()));
+        let parts = Parts::classify(blobs);
         Transfer { slot: self, parts }
     }
 
-    pub(super) fn committed(self) {
+    // Serialize the observation while the update still owns the storage
+    // lock. The caller releases that lock before invoking the subscriber.
+    pub(super) fn committed(self, changes: &[(String, Option<Vec<u8>>)]) -> Option<Commit> {
+        let writes_data = changes
+            .iter()
+            .rev()
+            .find(|(name, _)| name == "Save Game Data")
+            .is_some_and(|(_, data)| data.as_ref().is_some_and(|bytes| !bytes.is_empty()));
         let mut detector = DETECTOR.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(sequence) = next() else { return };
-        detector.reset();
-        drop(detector);
-        let slot = std::str::from_utf8(&self.name).expect("validated ASCII slot");
-        tracing::info!(
+        let sequence = next()?;
+        detector.commit(sequence, self, writes_data);
+        Some(Commit {
             sequence,
+            slot: self,
+            writes_data,
+            state: detector.snapshot(),
+        })
+    }
+}
+
+pub(super) struct Commit {
+    sequence: u32,
+    slot: Slot,
+    writes_data: bool,
+    state: Snapshot,
+}
+
+impl Commit {
+    pub(super) fn record(self) {
+        let state = self.state;
+        tracing::info!(
+            sequence = self.sequence,
             observation = "commit",
-            scope = self.scope,
-            slot,
+            scope = self.slot.scope,
+            slot = self.slot.label(),
+            writes_data = self.writes_data,
+            generation = state.generation,
+            loaded = state.loaded.as_ref().map(Slot::label),
+            destination = state.destination.as_ref().map(Slot::label),
+            commit_seq = state.commit_seq,
             "save-slot trace"
         );
     }
@@ -145,16 +202,17 @@ impl Transfer {
         let (triple, candidate) = if asynchronous {
             detector.delivered(sequence, Instant::now(), self.slot, self.parts)
         } else {
-            detector.reset();
+            detector.sync_read(self.slot);
             (false, false)
         };
+        let generation = detector.snapshot().generation;
         drop(detector);
         let observation = if asynchronous {
             "async_read"
         } else {
             "sync_read"
         };
-        let slot = std::str::from_utf8(&self.slot.name).expect("validated ASCII slot");
+        let slot = self.slot.label();
         let Parts {
             header,
             data,
@@ -170,6 +228,7 @@ impl Transfer {
             other,
             triple,
             candidate,
+            generation,
             "save-slot trace"
         );
     }
@@ -333,8 +392,9 @@ mod tests {
         };
         assert_eq!(update.submit(), S_OK);
         let mut bytes = [0; 512];
-        for _ in 0..3 {
-            assert_eq!(read_async(null(), &a, null(), 0, &mut block), S_OK);
+        let names = [c"Save Game Header".as_ptr(), c"Save Game Data".as_ptr()];
+        for n in [1, 1, 2] {
+            assert_eq!(read_async(null(), &a, names.as_ptr(), n, &mut block), S_OK);
             assert_eq!(xasync::XAsyncGetResultSize(&mut block, &mut size), S_OK);
             assert!(size <= bytes.len());
             assert_eq!(
@@ -355,7 +415,7 @@ mod tests {
         for field in [
             "header=true",
             "data=true",
-            "other=true",
+            "other=false",
             "triple=true",
             "candidate=true",
         ] {
@@ -366,7 +426,15 @@ mod tests {
             "{}",
             lines[12]
         );
-        assert!(lines[13].contains("entry=13"));
+        assert!(lines[8].contains("writes_data=true") && lines[8].contains("commit_seq=9"));
+        assert!(lines[0].contains("writes_data=false") && !lines[0].contains("destination="));
+        assert!(
+            lines[13].contains("entry=13") && lines[13].contains("loaded=\"SARC0000\""),
+            "{}",
+            lines[13]
+        );
+        assert!(lines[13].contains(&format!("loaded_scope={first}")));
+        assert!(!lines[15].contains("loaded="));
         assert!(!lines[14].contains("candidate_seq="));
         assert!(lines[15].contains("entry=15"));
         assert!(lines[16].contains("after_save"));
@@ -378,6 +446,72 @@ mod tests {
                 .iter()
                 .all(|s| !s.contains("private") && !s.contains("Save Game"))
         );
+        drop(lines);
+
+        // Exercise real storage commits while keeping a correlated load in
+        // a different slot. Do not infer destinations from clock saves.
+        for n in [1, 1, 2] {
+            assert_eq!(read_async(null(), &a, names.as_ptr(), n, &mut block), S_OK);
+            assert_eq!(
+                read_result(
+                    null(),
+                    &mut block,
+                    bytes.len(),
+                    bytes.as_mut_ptr(),
+                    &mut count
+                ),
+                S_OK
+            );
+        }
+        clock(Clock::BeforeLoad);
+        clock(Clock::AfterLoad);
+        let target = Provider::open(&fixture.0, Some("private_a"))
+            .unwrap()
+            .container("SARC0002");
+        let mut save = Update {
+            dir: target.dir,
+            name: target.name,
+            display: None,
+            changes: vec![("Save Game Data".into(), Some(vec![42]))],
+        };
+        clock(Clock::AfterSave);
+        assert_eq!(save.submit(), S_OK);
+        clock(Clock::AfterSave);
+        let saved = DETECTOR.lock().unwrap().snapshot();
+        assert_eq!(saved.loaded.unwrap().name, *b"SARC0000");
+        assert_eq!(saved.destination.unwrap().name, *b"SARC0002");
+        let seq = saved.commit_seq.unwrap();
+        let committed = log.0.lock().unwrap()[(seq - 1) as usize].clone();
+        for field in [
+            "writes_data=true",
+            "loaded=\"SARC0000\"",
+            "destination=\"SARC0002\"",
+        ] {
+            assert!(committed.contains(field), "{committed}");
+        }
+        let wrong = Update {
+            dir: a.dir.clone(),
+            ..save.clone()
+        };
+        let before = COUNT.load(Relaxed);
+        assert_eq!(wrong.submit(), NO_ACCESS);
+        assert_eq!(COUNT.load(Relaxed), before);
+        for changes in [
+            vec![("Save Game Header".into(), Some(vec![1]))],
+            vec![("Save Game Data".into(), Some(vec![]))],
+            vec![
+                ("Save Game Data".into(), Some(vec![42])),
+                ("Save Game Data".into(), None),
+            ],
+        ] {
+            save.changes = changes;
+            assert_eq!(save.submit(), S_OK);
+            let state = DETECTOR.lock().unwrap().snapshot();
+            assert_eq!(state.commit_seq, Some(seq));
+            assert_eq!(state.loaded, saved.loaded);
+            assert_eq!(state.destination, saved.destination);
+        }
+
         COUNT.store(LIMIT - 1, Relaxed);
         assert_eq!(next(), Some(LIMIT));
         assert_eq!(next(), None);

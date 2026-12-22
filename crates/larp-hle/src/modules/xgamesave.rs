@@ -561,9 +561,11 @@ impl Update {
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
         }
+        let trace = slot_trace::slot(&self.name, &self.dir)
+            .and_then(|slot| slot.committed(&self.changes));
         drop(turn);
-        if let Some(slot) = slot_trace::slot(&self.name, &self.dir) {
-            slot.committed();
+        if let Some(trace) = trace {
+            trace.record();
         }
         S_OK
     }

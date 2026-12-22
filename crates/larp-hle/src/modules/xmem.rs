@@ -437,6 +437,10 @@ pub extern "system" fn XMemAllocDefault(size: usize, attributes: u64) -> *mut c_
 /// Allocates one non-32-bit block and records it through `register`
 /// (injected so a registration failure is testable without forcing a real
 /// one). When registration fails, the block is given back and null returned.
+static GUEST_SLABS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<usize, usize>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
 fn alloc_default(
     size: usize,
     attributes: u64,
@@ -445,6 +449,22 @@ fn alloc_default(
     let Some(layout) = layout(size, attributes) else {
         return std::ptr::null_mut();
     };
+    if size >= (2 << 20) && layout.align() <= (2 << 20) {
+        match larp_core::large_pages::try_guest_slab(size) {
+            Ok((ptr, allocated)) => {
+                let user = ptr.as_ptr() as usize;
+                GUEST_SLABS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(user, allocated);
+                larp_core::large_pages::record_guest_commit(0, allocated, None);
+                return ptr.as_ptr().cast();
+            }
+            Err(reason) => {
+                larp_core::large_pages::record_guest_commit(size, 0, Some(reason));
+            }
+        }
+    }
     // shortcut: the host heap's addresses lie above 2^40, unlike the
     // console's; nothing seen builds ray-tracing structures in this memory
     // (the title uses its GPU heap). Sub-allocate from a
@@ -489,6 +509,16 @@ pub extern "system" fn XMemFreeDefault(address: *mut c_void, attributes: u64) {
     // A plausible but altered header could select the wrong base. Only
     // the exact pointer registered at allocation can claim the layout.
     let user = address as usize;
+    if let Some(_allocated) = GUEST_SLABS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&user)
+        && let Some(ptr) = std::ptr::NonNull::new(address.cast::<u8>())
+    {
+        // SAFETY: `address` was returned by `larp_core::large_pages::try_guest_slab`.
+        unsafe { larp_core::large_pages::free_virtual_alloc_large(ptr) };
+        return;
+    }
     let layout = registry_for(user).lock().unwrap_or_else(|e| e.into_inner()).remove(&user);
     let Some(layout) = layout else {
         tracing::warn!("xmem: ignoring free of unknown block {address:p}");

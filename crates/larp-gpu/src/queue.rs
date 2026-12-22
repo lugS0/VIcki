@@ -1510,6 +1510,10 @@ extern "system" fn present(
                 .collect();
             let reflex = crate::reflex::present_prepare();
             let shown = host.present(&texture, &over, frame);
+            {
+                static LOGGED: std::sync::Once = std::sync::Once::new();
+                LOGGED.call_once(larp_core::large_pages::log_guest_startup);
+            }
             crate::reflex::present_finish(reflex);
             #[cfg(feature = "diagnostics")]
             blinks(frame, resource, shown, total_draws);

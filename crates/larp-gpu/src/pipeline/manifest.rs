@@ -442,6 +442,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_CARD_HEAP_AHEAD",
     "LARP_TEX_KEEP_HOT",
     "LARP_KEPT_GHOSTS",
+    "LARP_LARGE_PAGES",
+    "LARP_GUEST_LARGE_PAGES",
     // Custom-pack GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",

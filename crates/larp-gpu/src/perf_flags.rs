@@ -96,6 +96,14 @@ pub(crate) fn fast_heap_tables() -> bool {
     *ON.get_or_init(|| env_default_on("LARP_FAST_HEAP_TABLES", "fast heap table cache"))
 }
 
+/// Reserve 256 slots in the main view heap for depth-twin plane passes so they
+/// skip `SetDescriptorHeaps` (`LARP_PLANE_MAIN_HEAP`, default on).
+#[inline]
+pub(crate) fn plane_main_heap() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_default_on("LARP_PLANE_MAIN_HEAP", "main-heap plane pass views"))
+}
+
 /// Exercise the real cached switches in fresh processes. Remove inherited
 /// overrides, then disable one switch at a time to catch crossed wires.
 #[cfg(test)]

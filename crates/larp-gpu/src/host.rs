@@ -5104,11 +5104,11 @@ pub(crate) struct HostList {
     held_lately: HeldLately,
     /// Repeated reads of the same texture and state skip named.
     used_lately: [UsedSet; USED_LATELY_SETS],
-    /// The pass that draws a depth plane's twin into the plane was
-    /// recorded and left the list with its own heap, graphics root
-    /// signature, pipeline, target, viewport, scissor and topology
-    /// ([`HostList::pass_state_left`]).
-    pass_state: std::sync::atomic::AtomicBool,
+    /// Whether the pass that draws a depth plane's twin into the plane left
+    /// the list with its own state ([`PassLeft`], [`HostList::pass_state_left`]).
+    pass_state: std::sync::atomic::AtomicU8,
+    /// The main view heap's plane-pass ring currently bound on this list, if any.
+    views_bound: Mutex<Option<std::sync::Arc<PlaneRing>>>,
     /// How often the last use of a texture the list names changed
     /// ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -6083,7 +6083,124 @@ float plane(float4 p : SV_Position) : SV_Depth {
 /// shortcut: a view must last until its list has run; with a pass for
 /// each command that writes a twin of a depth plane (a handful a frame)
 /// the ring is far from coming round.
-const PLANE_VIEWS: u32 = 256;
+pub(crate) const PLANE_VIEWS: u32 = 256;
+
+/// What a depth-twin plane pass left on a command list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum PassLeft {
+    /// No plane pass ran since the last bind.
+    Nothing = 0,
+    /// The pass switched descriptor heaps to its own ring/overflow heap.
+    OwnHeap = 1,
+    /// The pass reused the bound main view heap's plane ring, keeping
+    /// descriptor heaps and compute root signature intact.
+    HeapsKept = 2,
+}
+
+impl PassLeft {
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::OwnHeap,
+            2 => Self::HeapsKept,
+            _ => Self::Nothing,
+        }
+    }
+}
+
+pub(crate) struct PlaneRing {
+    _heap: ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    slots: Mutex<PlaneSlots>,
+}
+
+// SAFETY: D3D12 descriptor heaps and CPU/GPU handles are free-threaded; slot
+// allocation state is guarded by `slots`.
+unsafe impl Send for PlaneRing {}
+unsafe impl Sync for PlaneRing {}
+
+impl PlaneRing {
+    pub(crate) fn new(heap: ID3D12DescriptorHeap, cpu: usize, gpu: u64) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            _heap: heap,
+            cpu,
+            gpu,
+            slots: Mutex::new(PlaneSlots::default()),
+        })
+    }
+
+    fn take(&self, needed: usize, finished: u64) -> Option<Vec<u16>> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).take(needed, finished)
+    }
+
+    fn let_go(&self, taken: &[u16], until: u64) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).let_go(taken, until);
+    }
+}
+
+const SLOT_FREE: u64 = 0;
+const SLOT_HELD: u64 = u64::MAX;
+
+fn slot_free(until: u64, finished: u64) -> bool {
+    until == SLOT_FREE || (until != SLOT_HELD && until <= finished)
+}
+
+struct PlaneSlots {
+    until: [u64; PLANE_VIEWS as usize],
+    next: usize,
+}
+
+impl Default for PlaneSlots {
+    fn default() -> Self {
+        Self {
+            until: [SLOT_FREE; PLANE_VIEWS as usize],
+            next: 0,
+        }
+    }
+}
+
+impl PlaneSlots {
+    fn take(&mut self, needed: usize, finished: u64) -> Option<Vec<u16>> {
+        let ring = self.until.len();
+        if needed == 0 || needed > ring {
+            return None;
+        }
+        let free: Vec<u16> = (0..ring)
+            .map(|k| (self.next + k) % ring)
+            .filter(|&at| slot_free(self.until[at], finished))
+            .take(needed)
+            .map(|at| at as u16)
+            .collect();
+        if free.len() < needed {
+            return None;
+        }
+        for &at in &free {
+            self.until[usize::from(at)] = SLOT_HELD;
+        }
+        self.next = (usize::from(free[needed - 1]) + 1) % ring;
+        Some(free)
+    }
+
+    fn let_go(&mut self, taken: &[u16], until: u64) {
+        for &at in taken {
+            self.until[usize::from(at)] = until;
+        }
+    }
+}
+
+struct PlaneViews {
+    ring: std::sync::Arc<PlaneRing>,
+    taken: Vec<u16>,
+}
+
+impl Drop for PlaneViews {
+    fn drop(&mut self) {
+        if !self.taken.is_empty() {
+            self.ring.let_go(&self.taken, SLOT_FREE);
+        }
+    }
+}
 
 /// What the pass draws with: the heap of its views of twins, and per kind
 /// of twin (16-bit steps or floats) and depth format the root signature
@@ -6282,9 +6399,10 @@ fn record_plane_pass(
     list: &ID3D12GraphicsCommandList,
     depth: &ID3D12Resource,
     plane: &ID3D12Resource,
-) {
+    bound: Option<std::sync::Arc<PlaneRing>>,
+) -> (PassLeft, Option<PlaneViews>) {
     let (Some(host), Some(pass)) = (host(), plane_pass()) else {
-        return;
+        return (PassLeft::Nothing, None);
     };
     // SAFETY: live resources.
     let (of, twin) = unsafe { (depth.GetDesc(), plane.GetDesc()) };
@@ -6298,17 +6416,29 @@ fn record_plane_pass(
         typed => typed,
     });
     let Some((root, pipeline)) = pass.pipeline(steps, format) else {
-        return;
+        return (PassLeft::Nothing, None);
     };
     let slice_count = u32::from(of.DepthOrArraySize);
     let mip_count = u32::from(of.MipLevels);
     if slice_count == 0 || mip_count == 0 {
-        return;
+        return (PassLeft::Nothing, None);
     }
-    // Hoist invariant heap/root/pipeline/topology setup outside the slice*mip loop.
+    let needed = (range[3].saturating_mul(range[1])) as usize;
+    let finished = FINISHED.load(Ordering::Acquire);
+    let main_lease = bound.and_then(|ring| {
+        let taken = ring.take(needed, finished)?;
+        Some(PlaneViews { ring, taken })
+    });
+    let (left, base_cpu, base_gpu, step) = if let Some(ref lease) = main_lease {
+        (PassLeft::HeapsKept, lease.ring.cpu, lease.ring.gpu, pass.step)
+    } else {
+        // SAFETY: an open list and live pass objects (alive for the process).
+        unsafe { list.SetDescriptorHeaps(&[Some(pass.views.clone())]) };
+        (PassLeft::OwnHeap, pass.cpu, pass.gpu, pass.step)
+    };
+    // Hoist invariant root/pipeline/topology setup outside the slice*mip loop.
     // SAFETY: an open list and live pass objects (alive for the process).
     unsafe {
-        list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         list.SetGraphicsRootSignature(&root);
         list.SetPipelineState(&pipeline);
         list.IASetPrimitiveTopology(
@@ -6316,9 +6446,15 @@ fn record_plane_pass(
         );
     }
     let mut last_dims: (u32, u32) = (0, 0);
+    let mut idx = 0usize;
     for slice in range[2]..range[2] + range[3] {
         for mip in range[0]..range[0] + range[1] {
-            let slot = pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+            let slot = if let Some(ref lease) = main_lease {
+                u32::from(lease.taken[idx])
+            } else {
+                pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS
+            };
+            idx += 1;
             let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT(if steps { 57 } else { 41 }),
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
@@ -6348,10 +6484,10 @@ fn record_plane_pass(
             let target = host.dsv(depth, Some(&target));
             let (width, height) = ((of.Width >> mip).max(1) as u32, (of.Height >> mip).max(1));
             let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
-                ptr: pass.cpu + (slot * pass.step) as usize,
+                ptr: base_cpu + (slot * step) as usize,
             };
             let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
-                ptr: pass.gpu + u64::from(slot * pass.step),
+                ptr: base_gpu + u64::from(slot * step),
             };
             // SAFETY: an open list; a slot of our heap; live resources and
             // objects (the pass's own live as long as the process).
@@ -6383,6 +6519,7 @@ fn record_plane_pass(
             crate::resource::PLANES[0].fetch_add(1, Ordering::Relaxed);
         }
     }
+    (left, main_lease)
 }
 
 /// Records into `list` the copy of the subresources `sub` (a barrier's
@@ -13525,7 +13662,8 @@ impl Host {
                 flags: cached.then(RecordFlags::load),
                 held_lately: std::array::from_fn(|_| HeldSet::default()),
                 used_lately: std::array::from_fn(|_| UsedSet::default()),
-                pass_state: std::sync::atomic::AtomicBool::new(false),
+                pass_state: std::sync::atomic::AtomicU8::new(PassLeft::Nothing as u8),
+                views_bound: Mutex::new(None),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 behind: OnceLock::new(),
@@ -18762,7 +18900,8 @@ impl HostList {
         if dirty & (DIRTY_NAMED | DIRTY_ENTRIES | DIRTY_AWAY | DIRTY_TWINS | DIRTY_PIPELINES | DIRTY_CARD_READS) != 0 {
             clear_recorded_textures(&self.record, dirty, &self.used_lately);
         }
-        self.pass_state.store(false, Ordering::Relaxed);
+        self.pass_state.store(PassLeft::Nothing as u8, Ordering::Relaxed);
+        self.views_unbound();
         self.rt_read.store(false, Ordering::Relaxed);
         self.rt_write.store(false, Ordering::Relaxed);
         self.repeat.store(0, Ordering::Relaxed);
@@ -19376,6 +19515,9 @@ impl HostList {
             });
             return;
         }
+        let bound = self.bound_ring();
+        let mut left = PassLeft::Nothing;
+        let mut lease = None;
         crate::query::outside(self, || {
             let [mut write, mut back] = crate::barriers::depth_written(depth);
             if sub != crate::barriers::WHOLE {
@@ -19384,19 +19526,39 @@ impl HostList {
             }
             crate::barriers::record_textures(&self.list, &[write]);
             self.own_use(plane, PIXEL_SHADER_RESOURCE);
-            record_plane_pass(range, &self.list, &depth.texture, &plane.texture);
+            (left, lease) = record_plane_pass(range, &self.list, &depth.texture, &plane.texture, bound);
             self.own_use(plane, UNORDERED_ACCESS);
             crate::barriers::record_textures(&self.list, &[back]);
         });
-        self.pass_state.store(true, Ordering::Relaxed);
+        if let Some(lease) = lease {
+            self.hold(Box::new(lease));
+        }
+        if left != PassLeft::Nothing {
+            self.pass_state.store(left as u8, Ordering::Relaxed);
+        }
     }
 
-    /// Before a draw or dispatch sets anything on the list: whether the
-    /// list holds the state of the pass that draws a depth plane's twin
-    /// into the plane ([`HostList::twin_out`]), which the caller replaces
-    /// with the title's.
-    pub(crate) fn pass_state_left(&self) -> bool {
-        self.pass_state.load(Ordering::Relaxed) && self.pass_state.swap(false, Ordering::Relaxed)
+    pub(crate) fn note_views_bound(&self, ring: Option<std::sync::Arc<PlaneRing>>) {
+        *self.views_bound.lock().unwrap_or_else(|e| e.into_inner()) = ring;
+    }
+
+    pub(crate) fn views_unbound(&self) {
+        *self.views_bound.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn bound_ring(&self) -> Option<std::sync::Arc<PlaneRing>> {
+        self.views_bound.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Before a draw or dispatch sets anything on the list: what the pass
+    /// that draws a depth plane's twin into the plane ([`HostList::twin_out`])
+    /// left on the list.
+    pub(crate) fn pass_state_left(&self) -> PassLeft {
+        let cur = self.pass_state.load(Ordering::Relaxed);
+        if cur == PassLeft::Nothing as u8 {
+            return PassLeft::Nothing;
+        }
+        PassLeft::from_u8(self.pass_state.swap(PassLeft::Nothing as u8, Ordering::Relaxed))
     }
 
     /// Drain once. Repeated submissions keep the captured bytes in the
@@ -27445,7 +27607,7 @@ mod removal_report_tests {
         let buffer = device.read_back_buffer(crate::hostmem::Pool::Diagnostics, 256).unwrap();
         list.note_rt_read();
         list.note_rt_write();
-        list.pass_state.store(true, Ordering::Relaxed);
+        list.pass_state.store(PassLeft::OwnHeap as u8, Ordering::Relaxed);
         list.close();
         list.mark(Repeat { syncs: true, again: true, worked: true });
         list.mark_dirty(DIRTY_CARD_DECLARED | DIRTY_CARD_CLOSED | DIRTY_CARD_FILLS);
@@ -27458,7 +27620,7 @@ mod removal_report_tests {
         assert!(list.card_closed.lock().unwrap().is_empty());
         assert!(list.card_fills.lock().unwrap().is_empty());
         assert_eq!(list.repeat.load(Ordering::Relaxed), 0);
-        assert!(!list.pass_state_left());
+        assert_eq!(list.pass_state_left(), PassLeft::Nothing);
         assert!(!list.rt_read.load(Ordering::Relaxed));
         assert!(!list.rt_write.load(Ordering::Relaxed));
         list.close();
@@ -27754,5 +27916,19 @@ mod fault_address_tests {
         assert!(fault_in(raw, source).ends_with("below its source)"));
         let va = sign_extended_fault(raw).unwrap_or(raw);
         assert_eq!(fault_in(va, source), " (fault at source +0x40000)");
+    }
+
+    #[test]
+    fn plane_slots_hold_and_release() {
+        let mut slots = PlaneSlots::default();
+        let first = slots.take(200, 0).expect("first 200 slots");
+        assert_eq!(first.len(), 200);
+        assert!(slots.take(100, 0).is_none(), "SLOT_HELD blocks reuse");
+        let rest = slots.take(56, 0).expect("remaining 56 slots");
+        assert_eq!(rest.len(), 56);
+        assert!(slots.take(1, 0).is_none(), "ring full");
+        slots.let_go(&first[..100], SLOT_FREE);
+        let wrapped = slots.take(100, 0).expect("freed slots wrap and reuse");
+        assert_eq!(wrapped.len(), 100);
     }
 }

@@ -7366,8 +7366,10 @@ impl State {
         // A pass of the layer's recorded behind the last draw of the
         // recording before left the list with a state of its own, and no
         // draw has seen it yet.
-        if list.pass_state_left() {
-            self.mark_replay_needed(true);
+        match list.pass_state_left() {
+            crate::host::PassLeft::Nothing => {}
+            crate::host::PassLeft::OwnHeap => self.mark_replay_needed(true),
+            crate::host::PassLeft::HeapsKept => self.mark_replay_needed_heaps_kept(true),
         }
         self.begin_segment_state(pipeline);
     }
@@ -8218,18 +8220,33 @@ impl State {
     /// the next draw or dispatch sets the heaps, root signatures and
     /// pipeline, and graphics fixed-function state is replayed before the next
     /// graphics draw.
-    pub(crate) fn after_foreign(&mut self, _list: &HostList) {
+    pub(crate) fn after_foreign(&mut self, list: &HostList) {
+        list.views_unbound();
         self.mark_replay_needed(true);
     }
 
     /// Marks host pipeline/roots/heaps/inputs invalid and defers graphics
     /// fixed-function replay until [`Self::flush_replay`] before a graphics draw.
     fn mark_replay_needed(&mut self, dirty_targets: bool) {
+        self.mark_replay_needed_inner(dirty_targets, false);
+    }
+
+    /// Same as [`Self::mark_replay_needed`], except descriptor heaps and the
+    /// compute root signature remained bound (main-heap plane pass).
+    fn mark_replay_needed_heaps_kept(&mut self, dirty_targets: bool) {
+        self.mark_replay_needed_inner(dirty_targets, true);
+    }
+
+    fn mark_replay_needed_inner(&mut self, dirty_targets: bool, heaps_kept: bool) {
         self.rect_indirect_cache = None;
         self.clamp_run = None;
         self.host_pipeline = 0;
-        self.host_roots = [0; 2];
-        self.host_heaps = [0; 2];
+        if heaps_kept {
+            self.host_roots[0] = 0;
+        } else {
+            self.host_roots = [0; 2];
+            self.host_heaps = [0; 2];
+        }
         self.input_vertex = None;
         self.input_index = None;
         self.host_topology = None;
@@ -8761,8 +8778,10 @@ impl State {
         self.clamp_run = None;
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
-        if list.pass_state_left() {
-            self.mark_replay_needed(true);
+        match list.pass_state_left() {
+            crate::host::PassLeft::Nothing => {}
+            crate::host::PassLeft::OwnHeap => self.mark_replay_needed(true),
+            crate::host::PassLeft::HeapsKept => self.mark_replay_needed_heaps_kept(true),
         }
         if !compute {
             self.flush_replay(list);
@@ -8795,12 +8814,20 @@ impl State {
         self.watch_picks(p, compute);
         // Heaps first: a root signature with directly indexed heaps must be
         // set after them.
+        let bound_heaps = self.heaps;
         if !self.bind_heaps(
             |h| Some(crate::descriptor::heap(h as This).host()?.heap.clone()),
             |heaps| {
                 for heap in heaps.iter().flatten() {
                     list.keep(heap);
                 }
+                let ring = bound_heaps
+                    .iter()
+                    .filter(|&&h| h != 0)
+                    .map(|&h| crate::descriptor::heap(h as This))
+                    .find(|h| !h.samplers())
+                    .and_then(|h| h.host()?.plane_ring());
+                list.note_views_bound(ring);
                 // SAFETY: an open list and all the requested shader-visible heaps.
                 unsafe { l.SetDescriptorHeaps(heaps) };
             },

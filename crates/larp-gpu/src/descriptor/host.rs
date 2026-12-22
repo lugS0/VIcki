@@ -80,12 +80,15 @@ pub(crate) struct HostHeap {
     step: u32,
     /// Slots mirroring the title's.
     count: u32,
-    /// Dynamic slots from `dynamic_base` on: [`SINGLES`] in view heaps,
-    /// none in sampler heaps.
+    /// Dynamic slots from `dynamic_base` on: [`SINGLES`] in view heaps (minus
+    /// [`crate::host::PLANE_VIEWS`] when `planes` is enabled), none in sampler heaps.
     dynamic: u32,
     /// The first dynamic slot: the slot after the null slot that ends the
     /// title's ([`HostHeap::title_null`]).
     dynamic_base: u32,
+    /// Optional 256-slot ring carved from the tail of [`SINGLES`] for
+    /// depth-twin plane passes (`LARP_PLANE_MAIN_HEAP`).
+    plane_ring: Option<std::sync::Arc<crate::host::PlaneRing>>,
     sampler: bool,
     /// Fixed at adapter selection, just like the shader translation policy.
     pub(super) radeon_descriptor_holds: bool,
@@ -725,6 +728,15 @@ const STAGED: u32 = LIST_SLOTS - SINGLES;
 
 const _: () = assert!(SINGLES == 131_072 && STAGED == 262_144);
 
+fn split_singles(planes: bool) -> (u32, Option<u32>) {
+    if planes {
+        let handed_out = SINGLES - crate::host::PLANE_VIEWS;
+        (handed_out, Some(handed_out))
+    } else {
+        (SINGLES, None)
+    }
+}
+
 /// The most single slots any view heap had taken at once since the start
 /// (fixed slots included), for headroom reports.
 static SINGLES_PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -911,12 +923,20 @@ impl HostHeap {
             .map(|(buffer, gpu, data)| (gpu, std::sync::Arc::new(Shifts::new(buffer, data as *mut u32))));
         // A view heap: [0, count) the title's, `title_null` null, the single
         // slots, the staged views, null to the end.
-        let (dynamic, dynamic_base) = if sampler {
-            (0, count)
+        let (dynamic, dynamic_base, planes) = if sampler {
+            (0, count, 0)
         } else {
             let end = if null == 0 { count } else { title_end(size) };
-            (SINGLES, end + 1)
+            let (dynamic, ring) = split_singles(crate::perf_flags::plane_main_heap());
+            (dynamic, end + 1, ring.map_or(0, |at| end + 1 + at))
         };
+        let plane_ring = (planes != 0).then(|| {
+            crate::host::PlaneRing::new(
+                heap.clone(),
+                cpu + planes as usize * step as usize,
+                gpu + u64::from(planes) * u64::from(step),
+            )
+        });
         #[cfg(feature = "diagnostics")]
         let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
         // `kept` covers title slots, `title_null`, and dynamic `SINGLES`; the
@@ -934,6 +954,7 @@ impl HostHeap {
             count,
             dynamic,
             dynamic_base,
+            plane_ring,
             sampler,
             radeon_descriptor_holds: crate::vendor::policy().radeon_descriptor_holds,
             cbv_stride_word: crate::vendor::policy().cbv_stride_word,
@@ -1863,6 +1884,11 @@ impl HostHeap {
     /// heaps).
     pub(crate) fn strides_gpu(&self) -> Option<u64> {
         self.strides.as_ref().map(|s| s.1)
+    }
+
+    /// The 256-slot plane-pass ring carved from `SINGLES`, if enabled.
+    pub(crate) fn plane_ring(&self) -> Option<std::sync::Arc<crate::host::PlaneRing>> {
+        self.plane_ring.clone()
     }
 
     /// The GPU address of the table of raw view shifts by host slot (view

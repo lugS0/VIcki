@@ -97,6 +97,106 @@ extern "system" fn timed_Sleep(_ms: u32) {
     core::arch::naked_asm!("mov rdx, [rsp]", "jmp {from}", from = sym sleep_from::<true>)
 }
 
+const HIRES_MOST_MS: u32 = 2;
+const HIRES_SLEEP_VAR: &str = "LARP_HIRES_SLEEP";
+
+fn hires_sleep_on(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+fn hires_sleep_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = hires_sleep_on(std::env::var(HIRES_SLEEP_VAR).ok().as_deref());
+        tracing::info!(
+            enabled = on,
+            "waits: high-resolution waitable timer for Sleep(1..={HIRES_MOST_MS}) ({HIRES_SLEEP_VAR})"
+        );
+        on
+    })
+}
+
+std::thread_local! {
+    static AUDIO_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static HIRES_TIMER: std::cell::RefCell<Option<HiresTimer>> = const { std::cell::RefCell::new(None) };
+}
+
+static AUDIO_PLACES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn note_audio_thread() {
+    AUDIO_THREAD.with(|c| c.set(true));
+}
+
+struct HiresTimer(windows_sys::Win32::Foundation::HANDLE);
+
+impl HiresTimer {
+    fn new() -> Option<Self> {
+        use windows_sys::Win32::System::Threading::{
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, TIMER_ALL_ACCESS,
+        };
+        // SAFETY: creates a private anonymous high-resolution waitable timer.
+        let handle = unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        (!handle.is_null()).then_some(Self(handle))
+    }
+
+    fn sleep_ms(&self, ms: u32) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{INFINITE, SetWaitableTimer, WaitForSingleObject};
+        let due = -i64::from(ms) * 10_000;
+        // SAFETY: `self.0` is a valid waitable timer handle owned by this thread.
+        unsafe {
+            SetWaitableTimer(self.0, &due, 0, None, std::ptr::null(), 0) != 0
+                && WaitForSingleObject(self.0, INFINITE) == WAIT_OBJECT_0
+        }
+    }
+}
+
+impl Drop for HiresTimer {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is owned exclusively by `HiresTimer`.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+fn is_audio_place(place: usize) -> bool {
+    if place == 0 {
+        return false;
+    }
+    if AUDIO_THREAD.with(|c| c.get()) {
+        let mut places = AUDIO_PLACES.lock().unwrap_or_else(|e| e.into_inner());
+        if places.len() < 64 && !places.contains(&place) {
+            places.push(place);
+        }
+        return true;
+    }
+    AUDIO_PLACES.lock().unwrap_or_else(|e| e.into_inner()).contains(&place)
+}
+
+fn try_hires_sleep(ms: u32, place: usize) -> bool {
+    if ms == 0 || ms > HIRES_MOST_MS || !hires_sleep_enabled() || is_audio_place(place) {
+        return false;
+    }
+    HIRES_TIMER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = HiresTimer::new();
+        }
+        slot.as_ref().is_some_and(|t| t.sleep_ms(ms))
+    })
+}
+
 /// `Sleep(ms)` called from `caller`.
 extern "system" fn sleep_from<const TIMED: bool>(ms: u32, caller: usize) {
     // An offset past the image's end is a caller above the title, and
@@ -107,8 +207,12 @@ extern "system" fn sleep_from<const TIMED: bool>(ms: u32, caller: usize) {
     if skip_task_yield(ms, place) {
         return;
     }
-    // SAFETY: plain wait.
-    let sleep = || unsafe { windows_sys::Win32::System::Threading::Sleep(ms) };
+    let sleep = || {
+        if !try_hires_sleep(ms, place) {
+            // SAFETY: plain wait.
+            unsafe { windows_sys::Win32::System::Threading::Sleep(ms) };
+        }
+    };
     larp_gpu::framewaits::title_sleep(place, ms, || {
         if TIMED {
             workers::timed_sleep(place, ms, sleep);
@@ -119,6 +223,7 @@ extern "system" fn sleep_from<const TIMED: bool>(ms: u32, caller: usize) {
 }
 
 pub(crate) fn module() -> HleModule {
+    let _ = hires_sleep_enabled();
     let mut export = hle_export!(Sleep);
     if workers::timing_enabled() {
         export.address = timed_Sleep as *const () as usize;

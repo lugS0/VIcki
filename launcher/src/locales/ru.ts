@@ -1,5 +1,12 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Release notes": "Примечания к выпуску",
+  "Available v{0}": "Доступна версия v{0}",
+  "Update available": "Доступно обновление",
+  "New build of the same version": "Новая сборка той же версии",
+  "ZIP changed": "ZIP изменён",
+  "ZIP unchanged": "ZIP без изменений",
+  "ZIP comparison unavailable": "Сравнение ZIP недоступно",
   "Browse Six Mods on GitHub or choose local files.": "Просмотрите Six Mods на GitHub или выберите локальные файлы.",
   "A newer version of Six Mods is already installed.": "Уже установлена более новая версия Six Mods.",
   "Browse Six Mods": "Обзор Six Mods",

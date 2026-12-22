@@ -258,6 +258,14 @@ pub(crate) fn review(
 }
 
 impl Review {
+    pub(crate) fn package_pins(&self) -> BTreeMap<String, String> {
+        self.index
+            .iter()
+            .flat_map(|index| index.packages())
+            .map(|p| (p.id.clone(), p.sha256.clone()))
+            .collect()
+    }
+
     // Opening the catalog never requires the combined ZIP or unselected ZIPs.
     // Resolve the approved recipe first so feature selectors imply their plugin.
     pub(crate) fn verify_selection(&mut self, path: &Path, plan: &mod_plan::Plan) -> Result<()> {

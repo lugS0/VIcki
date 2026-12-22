@@ -3,6 +3,7 @@
 mod github;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 use super::{
     Batch, Progress, Review, review,
@@ -30,6 +31,7 @@ const INVALID: &str = "Invalid Six Mods release metadata.";
 
 struct Metadata {
     version: String,
+    notes: String,
     index: Vec<u8>,
     index_sig: Vec<u8>,
     manifest: Vec<u8>,
@@ -42,6 +44,8 @@ pub(crate) struct Release {
     manifest_path: PathBuf,
     package_path: PathBuf,
     review: Review,
+    notes: String,
+    update: Option<updates::Update>,
 }
 
 #[derive(Serialize)]
@@ -88,6 +92,8 @@ fn open(dir: &Path, hash: &str) -> Result<Release> {
         manifest_path,
         package_path,
         review,
+        notes: String::new(),
+        update: None,
     })
 }
 
@@ -285,9 +291,13 @@ pub(crate) async fn discover_six_mods(
                 return Ok(None);
             };
             let installed =
-                crate::mod_install::managed::commands::installed_version(&launcher, &cancel)?;
-            check_version(&meta.version, installed.as_deref())?;
-            Ok(Some(cache_metadata(&root, meta, &cancel)?))
+                crate::mod_install::managed::commands::installed_release(&launcher, &cancel)?;
+            Ok(Some(updates::prepare(
+                &root,
+                meta,
+                installed.as_ref(),
+                &cancel,
+            )?))
         })())
     })
     .await

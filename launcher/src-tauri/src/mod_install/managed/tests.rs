@@ -64,6 +64,7 @@ fn package(version: &str, choice: &str) -> Result<Package> {
         trust: review.trust,
         version: review.catalog.version().into(),
         digest: review.catalog.package_digest().into(),
+        package_pins: BTreeMap::new(),
         split: false,
         plan,
         payload,
@@ -72,10 +73,18 @@ fn package(version: &str, choice: &str) -> Result<Package> {
 }
 
 fn split_package(choice: &str) -> Result<Package> {
-    let mut package = package("0.1.0", choice)?;
+    split_release("0.1.0", choice)
+}
+
+fn split_release(version: &str, choice: &str) -> Result<Package> {
+    let mut package = package(version, choice)?;
     package.trust = super::super::Trust::Signed;
     package.split = true;
-    package.digest = hash(b"same verified release index");
+    package.digest = hash(version.as_bytes());
+    package.package_pins = mod_plan::index::PACKAGES
+        .into_iter()
+        .map(|id| (id.to_owned(), hash(format!("{version}/{id}").as_bytes())))
+        .collect();
     Ok(package)
 }
 
@@ -118,6 +127,85 @@ fn uninstall(root: &Path, data: bool) -> Result<Removed> {
     let preview = current.status(root, None)?.unwrap();
     let dir = tempfile::tempdir_in(root)?;
     current.remove(&preview, data, dir.path(), &CancellationToken::new())
+}
+
+#[test]
+fn legacy_and_malformed_package_inventories() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    apply(root, &package("0.1.0", "core")?, None)?;
+    let path = root.join(receipt::FILE);
+    assert!(!fs::read_to_string(&path)?.contains("packagePins"));
+    assert!(state(root)?.record.unwrap().package_pins.is_empty());
+
+    let first = split_package("gps")?;
+    apply(root, &first, None)?;
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let original = doc.as_object_mut().unwrap().remove("packagePins").unwrap();
+    let core = &first.package_pins["core"];
+    let gps = &first.package_pins["gps"];
+    assert_eq!(original, serde_json::json!({"core": core, "gps": gps}));
+
+    // Old split receipts still support adding another plugin from the same index.
+    fs::write(&path, serde_json::to_vec(&doc)?)?;
+    assert!(state(root)?.record.unwrap().package_pins.is_empty());
+    apply(root, &split_package("story")?, None)?;
+    let restored = state(root)?.record.unwrap().package_pins;
+    assert_eq!(restored.len(), 3);
+    assert_eq!(&restored["gps"], gps);
+
+    for pins in [
+        serde_json::json!({}),
+        serde_json::json!({"core": core}),
+        serde_json::json!({"core": core, "gps": "A".repeat(64)}),
+        serde_json::json!({"core": core, "gps": "bad"}),
+        serde_json::json!({"core": core, "gps": gps, "story": gps}),
+        serde_json::json!({"core": core, "gps": gps, "other": gps}),
+        serde_json::json!({"core": core, "gps": gps, "interiors/catalog": gps}),
+    ] {
+        doc["packagePins"] = pins;
+        fs::write(&path, serde_json::to_vec(&doc)?)?;
+        assert!(state(root).is_err());
+    }
+    let duplicate = format!(r#"{{"core":"{core}","gps":"{gps}","gps":"{gps}"}}"#);
+    assert!(
+        serde_json::from_str::<Receipt>(
+            &doc.to_string()
+                .replace(&doc["packagePins"].to_string(), &duplicate)
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn split_update_refreshes_pins_and_keeps_catalog_and_unowned_core() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("mods"))?;
+    fs::write(root.join(CORE), b"unchanged")?;
+    let original = split_package("interiors")?;
+    assert_eq!(state(root)?.receipt_digest(), None);
+    apply(root, &original, Some(b"generated"))?;
+    let before = state(root)?.receipt_digest().unwrap();
+    let next = split_release("0.2.0", "interiors")?;
+    let summary = apply(root, &next, None)?;
+    assert_eq!((summary.installed, summary.reused), (1, 11));
+    let updated = state(root)?;
+    assert_ne!(updated.receipt_digest().unwrap(), before);
+    let record = updated.record.unwrap();
+    assert_eq!(record.version, "0.2.0");
+    assert!(!record.files[CORE].owned);
+    assert_eq!(record.package_pins.len(), 2);
+    for id in ["core", "interiors"] {
+        assert_eq!(record.package_pins[id], next.package_pins[id]);
+    }
+    assert_eq!(fs::read(root.join(CATALOG))?, b"generated");
+    uninstall(root, false)?;
+    assert!(state(root)?.record.unwrap().package_pins.is_empty());
+    assert!(!fs::read_to_string(root.join(receipt::FILE))?.contains("packagePins"));
+    assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
+    Ok(())
 }
 
 #[test]

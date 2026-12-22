@@ -22,6 +22,10 @@ The launcher commands `inspect_mod_index` and `plan_mod_downloads` each verify t
 
 `discover_six_mods` checks the first 100 public releases of `lugS0/six-mods` on request. It compares versions numerically, excludes drafts, betas and combined-only releases, and allows RCs on prerelease launchers. A malformed newest candidate stops discovery. The launcher verifies both signed documents, the selected tag and the inventory before showing the catalog.
 
+For an active managed installation, discovery compares the installed version and package digest with the signed index and its combined ZIP digest. A matching version with a different build is labeled separately. The installation preview must still match the receipt digest and version used for review. GitHub release notes are unsigned and shown as plain text only.
+
+Split receipts record the SHA-256 of each installed ZIP in `packagePins`. Older receipts remain readable. When available, the launcher can recover missing pins from the previous signed index. Otherwise the comparison is unknown. These pins only inform the display. To reuse a ZIP, the launcher verifies a separate copy from the prior cache against the **new** signed length and SHA-256. Missing or corrupt sources remain on the download plan.
+
 `plan_six_packages` accepts the signed index digest and selectors. It resolves prerequisites and verifies the length and SHA-256 of cached ZIPs. `download_six_packages` repeats this check and requires the exact missing digests approved by the player. The launcher constructs the URLs using the repository, release version and canonical filenames. The webview cannot choose a download URL or destination. Only the existing GitHub release CDN redirect is permitted.
 
 Each verified archive is published to `six-mod-packages-v1/<index-sha256>/` in the application cache. A canceled transfer can leave previously verified ZIPs available. Retry recalculates the selection and asks for approval again before any further download. To reclaim disk space, close the launcher and remove this cache folder. Installed plugins, generated data and the separate external input cache are unaffected. See [the player workflow](modding.md#browse-six-mods-on-github).
@@ -31,6 +35,12 @@ The first optional check below contacts GitHub and verifies any available releas
 ```sh
 cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml public_six_mods_discovery -- --ignored --nocapture
 cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml offline_release_downloads -- --ignored --nocapture
+```
+
+To rehearse an upgrade, set `VODKA_TEST_SPLIT_RELEASE` to a complete signed release and `VODKA_TEST_SPLIT_UPDATE` to a newer signed release with a mix of changed and unchanged ZIPs and compatible catalog data. Run the following check in an isolated test environment.
+
+```sh
+cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml --bin larp-launcher -- --ignored offline_release_update local_split_release --nocapture
 ```
 
 ## Try Six Vehicles

@@ -22,9 +22,45 @@ pub(super) struct Receipt {
     pub schema: u8,
     pub version: String,
     pub package_sha256: String,
+    // Advisory update comparison only. Installation always checks signed
+    // release metadata and the actual files independently.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "pins"
+    )]
+    pub package_pins: BTreeMap<String, String>,
     pub selections: Vec<String>,
     pub assets: BTreeMap<String, AssetKey>,
     pub files: BTreeMap<String, Entry>,
+}
+
+// A missing field denotes a legacy receipt. A present map must identify
+// each component exactly once, including in the original JSON.
+fn pins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+    struct Pins;
+    impl<'de> Visitor<'de> for Pins {
+        type Value = BTreeMap<String, String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a nonempty map of Six Mods package hashes")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut pins = BTreeMap::new();
+            while let Some((id, hash)) = map.next_entry()? {
+                if pins.insert(id, hash).is_some() {
+                    return Err(A::Error::custom("Duplicate Six Mods package pin."));
+                }
+            }
+            if pins.is_empty() {
+                return Err(A::Error::custom("Empty Six Mods package inventory."));
+            }
+            Ok(pins)
+        }
+    }
+    d.deserialize_map(Pins)
 }
 
 fn sha(value: &str) -> bool {
@@ -36,13 +72,27 @@ fn sha(value: &str) -> bool {
 
 impl Receipt {
     pub fn new(package: &Package) -> Self {
-        Self {
+        let mut record = Self {
             schema: 1,
             version: package.version().into(),
             package_sha256: package.digest().into(),
+            package_pins: BTreeMap::new(),
             selections: package.plan.selections(),
             assets: package.plan.asset_keys(),
             files: BTreeMap::new(),
+        };
+        record.record_pins(package);
+        record
+    }
+
+    pub fn record_pins(&mut self, package: &Package) {
+        if package.is_split() {
+            self.package_pins = package
+                .package_pins
+                .iter()
+                .filter(|(id, _)| self.selections.contains(id))
+                .map(|(id, hash)| (id.clone(), hash.clone()))
+                .collect();
         }
     }
 
@@ -76,6 +126,17 @@ impl Receipt {
             previous.contains("interiors") == previous.contains(INTERIORS),
             "Incomplete interior selection."
         );
+        if !self.package_pins.is_empty() {
+            let components = previous.iter().filter(|id| !id.contains('/'));
+            ensure!(
+                self.package_pins
+                    .keys()
+                    .map(String::as_str)
+                    .eq(components.copied())
+                    && self.package_pins.values().all(|pin| sha(pin)),
+                "Invalid Six Mods package inventory."
+            );
+        }
         // Only compiled-in recipes can extend this set. Never derive permission
         // to overwrite a settings file from an arbitrary path in the receipt.
         if previous.contains("core") {

@@ -38,6 +38,7 @@ pub(crate) struct Preview {
     inputs: Vec<String>,
     paths: Vec<String>,
     previous_version: Option<String>,
+    receipt_sha256: Option<String>,
     reused_assets: Vec<String>,
     repaired: Vec<String>,
     replaced: Vec<String>,
@@ -65,6 +66,7 @@ struct Package {
     digest: String,
     trust: Trust,
     split: bool,
+    package_pins: std::collections::BTreeMap<String, String>,
     plan: Plan,
     payload: std::collections::BTreeMap<String, String>,
     catalog_path: Option<PathBuf>,
@@ -94,6 +96,7 @@ impl Package {
             "Only an approved Six Mods package can be installed. Review the publisher and signature."
         );
         let plan = mod_plan::plan_for_reuse(manifest, selections)?;
+        let package_pins = review.package_pins();
         review.verify_selection(package_path, &plan)?;
         let payload = managed::payload(&review.archive, &plan)?;
         Ok(Self {
@@ -102,6 +105,7 @@ impl Package {
             trust: review.trust,
             version: review.catalog.version().into(),
             split: review.index_sha256.is_some(),
+            package_pins,
             digest: review
                 .index_sha256
                 .unwrap_or_else(|| review.catalog.package_digest().into()),
@@ -188,6 +192,7 @@ impl Package {
         Ok((
             Preview {
                 previous_version: review.previous_version,
+                receipt_sha256: snapshot.receipt_digest(),
                 reused_assets: review.reused_assets,
                 replaced: review.replaced,
                 repaired: review.repaired,

@@ -5,6 +5,7 @@ use std::{fs, thread, time::Duration};
 pub(super) fn preview() -> Preview {
     Preview {
         previous_version: None,
+        receipt_sha256: None,
         reused_assets: vec![],
         repaired: vec![],
         replaced: vec![],
@@ -41,6 +42,10 @@ fn approval_covers_native_code_tool_inputs_targets_and_package() {
     approval.tool = Some("3".repeat(64));
     assert!(approval.check(&expected).is_ok());
     for change in [
+        Preview {
+            receipt_sha256: Some("a".repeat(64)),
+            ..preview()
+        },
         Preview {
             trust: Trust::Signed,
             ..preview()

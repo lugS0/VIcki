@@ -51,7 +51,6 @@ fn check(dir: &Path) -> Result<()> {
     let launcher = Launcher::new(dir.to_owned());
     let execute = |pkg: Package, report: &dyn Fn(&'static str)| -> Result<Summary> {
         let preview = pkg.preview(&config)?;
-        assert_eq!(preview.package_sha256, digest);
         assert!(preview.tool.is_none() && preview.game_dir.is_none());
         install(
             &launcher,
@@ -71,6 +70,7 @@ fn check(dir: &Path) -> Result<()> {
     let gps = runtime.join("mods/six_gps.asi");
     let parked = runtime.join("mods/six_gps.asi.off");
     let first = || open(&["gps", "story"], None);
+    assert_eq!(first()?.preview(&config)?.package_sha256, digest);
     // Break the final staged plugin after all approvals. Earlier changes,
     // including the shared Core and GPS, must be rolled back together.
     let failure = execute(first()?, &|stage| {
@@ -114,10 +114,44 @@ fn check(dir: &Path) -> Result<()> {
     assert_eq!(reuse.preview(&config)?.reused_assets, [managed::INTERIORS]);
     assert_eq!(execute(reuse, &quiet)?.installed, 0);
     assert!(parked.exists() && !gps.exists());
-    assert_eq!(fs::read(settings)?, b"preserve");
+    assert_eq!(fs::read(&settings)?, b"preserve");
     assert!(!runtime.join("tools").exists() && !dir.join("cache").exists());
-    let record: serde_json::Value = serde_json::from_slice(&fs::read(receipt)?)?;
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(&receipt)?)?;
     assert_eq!(record["files"].as_object().unwrap().len(), 20);
     assert_eq!(record["selections"].as_array().unwrap().len(), 11);
+    assert_eq!(record["packagePins"].as_object().unwrap().len(), 10);
+    if let Some(next) = std::env::var_os("VODKA_TEST_SPLIT_UPDATE") {
+        use sha2::{Digest, Sha256};
+        let source = PathBuf::from(next);
+        let manifest = source.join("vodka-mod.json");
+        let index = source.join("six-mods-index.json");
+        let review = mod_dependencies::review(&manifest, &index, None)?;
+        let catalog = runtime.join(managed::CATALOG);
+        let before = fs::read(&catalog)?;
+        let old =
+            managed::commands::installed_release(&launcher, &CancellationToken::new())?.unwrap();
+        let choices = mod_plan::index::PACKAGES.map(str::to_owned);
+        let pkg = Package::open(&manifest, &index, &review.manifest, &choices, None)?;
+        let gps_hash = pkg.payload["mods/six_gps.asi"].clone();
+        let preview = pkg.preview(&config)?;
+        assert_eq!(preview.receipt_sha256, Some(old.receipt_sha256));
+        assert_eq!(preview.previous_version, Some(old.version));
+        assert_eq!(preview.reused_assets, [managed::INTERIORS]);
+        assert!(preview.catalog.is_none());
+        execute(pkg, &quiet)?;
+        let updated =
+            managed::commands::installed_release(&launcher, &CancellationToken::new())?.unwrap();
+        assert_eq!(updated.version, review.catalog.version());
+        assert_eq!(updated.package_pins, review.package_pins());
+        assert_eq!(Some(updated.package_sha256), review.index_sha256);
+        assert!(parked.exists() && !gps.exists());
+        assert_eq!(format!("{:x}", Sha256::digest(fs::read(parked)?)), gps_hash);
+        assert_eq!(fs::read(settings)?, b"preserve");
+        assert_eq!(fs::read(catalog)?, before);
+        eprintln!(
+            "Upgraded all plugins to {} with existing settings, disabled GPS and compatible catalog",
+            updated.version
+        );
+    }
     Ok(())
 }

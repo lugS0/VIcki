@@ -99,6 +99,10 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn receipt_digest(&self) -> Option<String> {
+        self.digest.clone()
+    }
+
     pub(super) fn load(runtime: &Path, cancel: &CancellationToken) -> Result<Self> {
         let Some((digest, record)) = receipt::read(runtime, cancel)? else {
             return Ok(Self::default());
@@ -415,7 +419,12 @@ impl Snapshot {
         let mut changes = Vec::new();
         if let Some(record) = &self.record {
             let kept = self.carried(package)?;
-            next.selections.extend(kept.selections);
+            // Rebuild the inventory from this verified index, including
+            // carried plugins originally installed before pins were recorded.
+            if !kept.selections.is_empty() {
+                next.selections.extend(kept.selections);
+                next.record_pins(package);
+            }
             // A no-op change rechecks the existing file during publication.
             // A receipt alone can never stage, create or replace a plugin.
             for path in kept.paths {
@@ -574,6 +583,7 @@ impl Snapshot {
         }
         let removed = changes.len();
         record.selections.clear();
+        record.package_pins.clear();
         record.assets.retain(|id, _| retained.contains(id.as_str()));
         record
             .files

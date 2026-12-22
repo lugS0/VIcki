@@ -16,20 +16,38 @@ fn runtime(config: &Config) -> Result<&Path> {
     Ok(root)
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct InstalledRelease {
+    pub version: String,
+    pub receipt_sha256: String,
+    pub package_sha256: String,
+    pub selections: Vec<String>,
+    pub package_pins: BTreeMap<String, String>,
+}
+
 // Discovery only needs the local receipt. Avoid rehashing large generated
 // inventories until the user selects plugins for an installation.
-pub(crate) fn installed_version(
+pub(crate) fn installed_release(
     launcher: &Launcher,
     cancel: &CancellationToken,
-) -> Result<Option<String>> {
+) -> Result<Option<InstalledRelease>> {
     let Ok(config) = saved(launcher) else {
         return Ok(None);
     };
     let Ok(root) = runtime(&config) else {
         return Ok(None);
     };
-    Ok(receipt::read(root, cancel)?
-        .and_then(|(_, record)| (!record.selections.is_empty()).then_some(record.version)))
+    Ok(
+        receipt::read(root, cancel)?.and_then(|(receipt_sha256, record)| {
+            (!record.selections.is_empty()).then_some(InstalledRelease {
+                version: record.version,
+                receipt_sha256,
+                package_sha256: record.package_sha256,
+                selections: record.selections,
+                package_pins: record.package_pins,
+            })
+        }),
+    )
 }
 
 #[tauri::command]

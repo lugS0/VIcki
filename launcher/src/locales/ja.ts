@@ -1,6 +1,13 @@
 // Full Japanese (ja) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Release notes": "リリースノート",
+  "Available v{0}": "利用可能なバージョン v{0}",
+  "Update available": "アップデートがあります",
+  "New build of the same version": "同じバージョンの新しいビルド",
+  "ZIP changed": "ZIP に変更あり",
+  "ZIP unchanged": "ZIP に変更なし",
+  "ZIP comparison unavailable": "ZIP を比較できません",
   "Browse Six Mods on GitHub or choose local files.": "GitHub で Six Mods を確認するか、ローカルファイルを選択してください。",
   "A newer version of Six Mods is already installed.": "新しいバージョンの Six Mods がすでにインストールされています。",
   "Browse Six Mods": "Six Mods を見る",

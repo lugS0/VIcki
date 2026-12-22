@@ -60,6 +60,8 @@ Six VODKA loads native plugins and exposes the game's resources to them. [Six Mo
 2. In launchers with **Mods → Install mod → Browse Six Mods**, choose the plugins you want, download the selected ZIPs and [review the installation](docs/modding.md#browse-six-mods-on-github). This requires a signed Six Mods release. For older launchers or manual setup, follow the [Six Mods instructions](https://github.com/lugS0/six-mods#readme).
 3. In the launcher, open **Mods**, enable **Native mods** and check the core and the plugins you want. Start the game again.
 
+To update a managed installation, choose **Mods → Install mod → Check for updates**. Review the release notes, changed plugin ZIPs and download size before proceeding. The launcher keeps compatible generated data and leaves disabled plugins turned off.
+
 Only install native code you trust. If a problem appears, turn off **Native mods** and restart to compare. See [how the projects work together](docs/modding.md) for the folder layout, optional plugins and logs.
 
 ## Update manually

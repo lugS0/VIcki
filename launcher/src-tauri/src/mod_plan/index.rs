@@ -186,6 +186,10 @@ fn authenticate(
 }
 
 impl VerifiedIndex {
+    pub fn packages(&self) -> &[Package] {
+        &self.0.packages
+    }
+
     /// The installer separately authenticates the manifest and checks it
     /// against its built-in recipe before using this expanded catalog.
     pub fn catalog(&self, raw: &str) -> Result<super::Manifest> {

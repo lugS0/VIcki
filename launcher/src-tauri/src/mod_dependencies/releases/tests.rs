@@ -57,6 +57,7 @@ fn cache_paths_and_download_authorizations_are_exact() -> Result<()> {
 fn unauthenticated_metadata_never_enters_the_cache() -> Result<()> {
     let root = tempfile::tempdir()?;
     let meta = Metadata {
+        notes: String::new(),
         version: "0.1.0".into(),
         index: b"{}".to_vec(),
         index_sig: vec![],
@@ -82,32 +83,34 @@ fn public_six_mods_discovery() -> Result<()> {
     Ok(())
 }
 
+pub(super) fn metadata(source: &Path) -> Result<Metadata> {
+    let manifest = fs::read(source.join(MANIFEST))?;
+    let version = mod_plan::inspect(std::str::from_utf8(&manifest)?)?
+        .version()
+        .to_owned();
+    Ok(Metadata {
+        notes: String::new(),
+        version,
+        manifest,
+        manifest_sig: fs::read(source.join("vodka-mod.json.sig"))?,
+        index: fs::read(source.join(INDEX))?,
+        index_sig: fs::read(source.join("six-mods-index.json.sig"))?,
+    })
+}
+
 #[test]
 #[ignore = "Set VODKA_TEST_SPLIT_RELEASE to a signed release folder for offline transfers"]
 fn offline_release_downloads() -> Result<()> {
     let source = PathBuf::from(
         std::env::var_os("VODKA_TEST_SPLIT_RELEASE").context("Missing release folder")?,
     );
-    let metadata = || -> Result<Metadata> {
-        let manifest = fs::read(source.join(MANIFEST))?;
-        let version = mod_plan::inspect(std::str::from_utf8(&manifest)?)?
-            .version()
-            .to_owned();
-        Ok(Metadata {
-            version,
-            manifest,
-            manifest_sig: fs::read(source.join("vodka-mod.json.sig"))?,
-            index: fs::read(source.join(INDEX))?,
-            index_sig: fs::read(source.join("six-mods-index.json.sig"))?,
-        })
-    };
     let root = tempfile::tempdir()?;
     let cancel = CancellationToken::new();
-    let mut wrong = metadata()?;
+    let mut wrong = metadata(&source)?;
     wrong.version = "0.0.0-wrong".into();
     assert!(cache_metadata(root.path(), wrong, &cancel).is_err());
     assert_eq!(fs::read_dir(root.path())?.count(), 0);
-    let release = cache_metadata(root.path(), metadata()?, &cancel)?;
+    let release = cache_metadata(root.path(), metadata(&source)?, &cancel)?;
     let hash = release.review.index_sha256.as_deref().unwrap();
     let dir = directory(root.path(), hash)?;
     assert_eq!(release.package_path, dir.join(INDEX));
@@ -161,7 +164,7 @@ fn offline_release_downloads() -> Result<()> {
     assert_eq!(fs::read_dir(&dir)?.count(), 7);
     fs::write(dir.join(INDEX), b"tampered")?;
     assert!(check().is_err());
-    cache_metadata(root.path(), metadata()?, &cancel)?;
+    cache_metadata(root.path(), metadata(&source)?, &cancel)?;
     assert_eq!(check()?.download_bytes, 0);
     fs::write(dir.join("six-gps-win64.zip"), b"wrong")?;
     assert_eq!(check()?.download_bytes, plan.packages[1].bytes);

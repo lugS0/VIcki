@@ -20,6 +20,7 @@ const FAILED: &str = "Could not check Six Mods releases on GitHub.";
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    body: Option<String>,
     draft: bool,
     prerelease: bool,
     #[serde(default)]
@@ -69,6 +70,7 @@ fn candidate(release: &Release, include_rc: bool) -> Option<Version> {
 struct Selected {
     version: Version,
     sizes: BTreeMap<String, usize>,
+    notes: String,
 }
 
 fn select(raw: &[u8], include_rc: bool) -> Result<Option<Selected>> {
@@ -119,7 +121,20 @@ fn select(raw: &[u8], include_rc: bool) -> Result<Option<Selected>> {
                 .all(|id| sizes.contains_key(&format!("six-{id}-win64.zip"))),
         INVALID
     );
-    Ok(Some(Selected { version, sizes }))
+    // GitHub release prose is outside the signed catalog. Keep it display-only.
+    let notes = release
+        .body
+        .as_deref()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .take(16_384)
+        .collect();
+    Ok(Some(Selected {
+        version,
+        sizes,
+        notes,
+    }))
 }
 
 impl Selected {
@@ -198,6 +213,7 @@ async fn lookup() -> Result<Option<Metadata>> {
     let index = release.fetch(INDEX).await?;
     release.check_sizes(&index)?;
     Ok(Some(Metadata {
+        notes: release.notes.clone(),
         version: release.version.to_string(),
         index,
         index_sig: release.fetch(INDEX_SIG).await?,

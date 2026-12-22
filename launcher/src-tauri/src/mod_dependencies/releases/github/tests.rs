@@ -30,6 +30,20 @@ fn choose(releases: &[Value], rc: bool) -> Result<Option<Selected>> {
 }
 
 #[test]
+fn notes_are_bounded_and_belong_to_the_selected_release() -> Result<()> {
+    let mut stable = release("v1.0.0");
+    stable["body"] = Value::Null;
+    let mut rc = release("v1.1.0-rc.1");
+    rc["body"] = format!("Notes\r\n\0{}", "é".repeat(20_000)).into();
+    let list = [rc, stable];
+    assert!(choose(&list, false)?.unwrap().notes.is_empty());
+    let notes = choose(&list, true)?.unwrap().notes;
+    assert!(notes.starts_with("Notes\né"));
+    assert_eq!(notes.chars().count(), 16_384);
+    Ok(())
+}
+
+#[test]
 fn stable_and_rc_channels_use_numeric_precedence() -> Result<()> {
     let mut draft = release("v2.0.0");
     draft["draft"] = true.into();

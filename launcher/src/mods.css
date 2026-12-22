@@ -132,6 +132,18 @@
 .mod-managed p { margin-block: 8px; font-size: 14px; }
 .mod-changes { margin-block: 8px; }
 .mod-changes summary { cursor: pointer; }
+.mod-release-notes {
+  margin-block: 8px;
+  padding: 12px;
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  user-select: text;
+  background: var(--surface);
+  border-radius: var(--r);
+  font: 14px/1.5 var(--font-sans);
+}
 .mod-maintenance {
   justify-content: flex-start;
   gap: 8px;

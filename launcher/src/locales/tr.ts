@@ -1,4 +1,11 @@
 export default {
+  "Release notes": "Sürüm notları",
+  "Available v{0}": "Mevcut sürüm v{0}",
+  "Update available": "Güncelleme var",
+  "New build of the same version": "Aynı sürümün yeni derlemesi",
+  "ZIP changed": "ZIP değişti",
+  "ZIP unchanged": "ZIP değişmedi",
+  "ZIP comparison unavailable": "ZIP karşılaştırması yapılamıyor",
   "Browse Six Mods on GitHub or choose local files.": "GitHub’da Six Mods’a göz atın veya yerel dosyaları seçin.",
   "A newer version of Six Mods is already installed.": "Six Mods’un daha yeni bir sürümü zaten yüklü.",
   "Browse Six Mods": "Six Mods’a göz at",

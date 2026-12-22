@@ -18,6 +18,12 @@ type Catalog = {
 }
 type InstallTrust = 'pinned' | 'signed'
 export type ModReview = { manifest: string; catalog: Catalog; trust: InstallTrust | 'unverified'; indexSha256?: string }
+export type SixUpdate = {
+  installedVersion: string
+  receiptSha256: string
+  state: 'current' | 'update' | 'rebuild'
+  packages: Record<string, 'changed' | 'unchanged' | 'unknown'>
+}
 export type SixPackages = {
   packages: { id: string; file: string; bytes: number; sha256: string; cached: boolean }[]
   downloadBytes: number
@@ -43,6 +49,7 @@ type CatalogPreview = { path: string; sha256: string } & (
 )
 export type InstallPreview = {
   trust: InstallTrust; runtime: string; gameDir: string | null; paths: string[]
+  receiptSha256: string | null
   packageSha256: string; inputs: string[]; tool: { path: string; sha256: string } | null
   catalog?: CatalogPreview | null
   stateSha256: string; reusedAssets: string[]; previousVersion: string | null
@@ -77,6 +84,8 @@ export class ModPackage {
   previousIndex?: string
   discovering = false
   remoteIndex?: string
+  update: SixUpdate | null = null
+  notes = ''
   packages?: SixPackages
   selections = new Set<string>()
   plan?: ModPlan
@@ -204,6 +213,22 @@ function catalogPicker(session: ModPackage, busy: boolean) {
   </div>`
 }
 
+function releaseInfo(session: ModPackage) {
+  if (!session.remoteIndex || !session.review) return ''
+  const { update, notes, review } = session
+  const status = update?.state === 'update' ? tx('Update available')
+    : update?.state === 'rebuild' ? tx('New build of the same version') : tx('Current')
+  // GitHub notes are neither signed instructions nor markup. Strip direction
+  // overrides and keep the text isolated from the actual review controls.
+  const plain = notes.replace(/\p{Bidi_Control}/gu, '').trim()
+  return `${update ? `<section class="mod-managed">
+    <strong>${status}</strong>
+    <p>${tx('Installed v{0}', update.installedVersion)} · ${tx('Available v{0}', review.catalog.version)}</p>
+  </section>` : ''}
+  ${plain ? `<details class="mod-changes"><summary>${tx('Release notes')}</summary>
+    <div class="mod-release-notes" dir="auto" tabindex="0">${esc(plain)}</div></details>` : ''}`
+}
+
 function components(session: ModPackage, busy: boolean) {
   const active = session.plan?.manifest.components ?? session.review!.catalog.components.filter(c =>
     session.remoteIndex && session.selections.has(c.id))
@@ -238,9 +263,12 @@ function components(session: ModPackage, busy: boolean) {
         ${enabled && inputs ? `<div class="mod-options">${inputs}</div>` : ''}</div>`
     }).join('')
     const installed = session.sameIndex && session.managed?.selections.includes(c.id)
+    const change = session.update?.packages[c.id]
     const zip = session.packages?.packages.find(item => item.id === c.id)
     const note = [
       parent ? t('Required by {0}', parent.name) : installed ? t('Installed v{0}', session.managed!.version) : '',
+      change === 'changed' ? t('ZIP changed') : change === 'unchanged' ? t('ZIP unchanged')
+        : change === 'unknown' ? t('ZIP comparison unavailable') : '',
       zip?.file, zip && formatBytes(zip.bytes), zip?.cached && t('Cached'),
     ].filter(Boolean).join(' · ')
     return `<section class="mod-component">${choice(c.id, c.name, note, !!parent)}${features}</section>`
@@ -426,13 +454,15 @@ function installation(session: ModPackage, busy: boolean) {
     if (stage !== 'installing') action += button('cancel', t('Cancel'), session.canceling)
   } else {
     if (busy) action += `<p role="status">${tx('Stop the current operation before changing mods.')}</p>`
-    const label = preview.replaced?.length ? t('Update') : preview.repaired?.length ? t('Repair') : t('Install')
+    const label = session.update?.state === 'rebuild' ? t('Install')
+      : preview.replaced?.length ? t('Update') : preview.repaired?.length ? t('Repair') : t('Install')
     action += button('install', label, busy || !session.approved, 'primary')
   }
   return `<div class="page-main mod-install">
     <h2>${tx('Destinations')} · ${preview.paths.length}</h2>
     <code dir="ltr">${text(preview.runtime)}</code>
-    ${preview.previousVersion ? `<p>${tx('Installed v{0}', preview.previousVersion)}</p>` : ''}
+    ${!outcome && preview.previousVersion ? `<p>${tx('Installed v{0}', preview.previousVersion)}</p>` : ''}
+    ${!outcome && session.update?.state === 'rebuild' ? `<p>${tx('New build of the same version')}</p>` : ''}
     ${fileList(tx('Files to replace'), preview.replaced)}
     ${fileList(tx('Files to restore'), preview.repaired)}
     ${fileList(tx('Installed but turned off'), preview.disabled)}
@@ -470,9 +500,10 @@ export function renderPackage(session: ModPackage, busy: boolean) {
   const { review, plan, sources, confirmation } = session
   const catalog = review?.catalog
   const initial = !session.packagePath && !session.manifestPath
+  const browse = session.managed?.selections.length ? t('Check for updates') : t('Browse Six Mods')
   const localHint = tx('Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.')
   const title = session.removal ? (session.managed!.selections.length ? tx('Uninstall Six Mods?') : tx('Remove generated files'))
-    : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : session.remoteIndex ? tx('Browse Six Mods') : tx('Install mod')
+    : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : session.remoteIndex ? esc(browse) : tx('Install mod')
   const hint = confirmation ? (confirmation.outcome ? tx('Installed') : tx('Review installation'))
     : initial ? tx('Browse Six Mods on GitHub or choose local files.')
     : !review ? (session.remoteIndex ? '' : localHint)
@@ -490,8 +521,9 @@ export function renderPackage(session: ModPackage, busy: boolean) {
     </div>
     <div class="page-cols">${session.removal ? removal(session, busy) : confirmation ? installation(session, busy) : `<div class="page-main">
       ${initial ? management(session, disabled) + `<div class="mod-buttons mod-maintenance">
-        ${button('browse', t('Browse Six Mods'), disabled, 'primary', icons.download)}
+        ${button('browse', browse, disabled, 'primary', icons.refresh)}
       </div><p class="mod-note">${localHint}</p>` : ''}
+      ${releaseInfo(session)}
       ${filesView}
       ${review ? `<h2>${tx('Components')}</h2>${components(session, busy)}` : ''}
       ${plan?.downloads.length && sources ? `<h2>${tx('Dependencies')}</h2>

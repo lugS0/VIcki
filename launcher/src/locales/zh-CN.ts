@@ -1,5 +1,12 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Release notes": "发行说明",
+  "Available v{0}": "可用版本 v{0}",
+  "Update available": "有可用更新",
+  "New build of the same version": "同一版本的新构建",
+  "ZIP changed": "ZIP 已更改",
+  "ZIP unchanged": "ZIP 未更改",
+  "ZIP comparison unavailable": "无法比较 ZIP",
   "Browse Six Mods on GitHub or choose local files.": "在 GitHub 上浏览 Six Mods，或选择本地文件。",
   "A newer version of Six Mods is already installed.": "已安装更新版本的 Six Mods。",
   "Browse Six Mods": "浏览 Six Mods",

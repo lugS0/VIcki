@@ -1,6 +1,13 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Release notes": "Notes de version",
+  "Available v{0}": "Version disponible v{0}",
+  "Update available": "Mise à jour disponible",
+  "New build of the same version": "Nouvelle compilation de la même version",
+  "ZIP changed": "ZIP modifié",
+  "ZIP unchanged": "ZIP inchangé",
+  "ZIP comparison unavailable": "Comparaison des ZIP indisponible",
   "Browse Six Mods on GitHub or choose local files.": "Parcourez Six Mods sur GitHub ou sélectionnez des fichiers locaux.",
   "A newer version of Six Mods is already installed.": "Une version plus récente de Six Mods est déjà installée.",
   "Browse Six Mods": "Parcourir Six Mods",

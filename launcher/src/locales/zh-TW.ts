@@ -1,6 +1,13 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Release notes": "版本資訊",
+  "Available v{0}": "可用版本 v{0}",
+  "Update available": "有可用的更新",
+  "New build of the same version": "相同版本的新組建",
+  "ZIP changed": "ZIP 已變更",
+  "ZIP unchanged": "ZIP 未變更",
+  "ZIP comparison unavailable": "無法比較 ZIP",
   "Browse Six Mods on GitHub or choose local files.": "在 GitHub 上瀏覽 Six Mods，或選擇本機檔案。",
   "A newer version of Six Mods is already installed.": "已安裝較新版本的 Six Mods。",
   "Browse Six Mods": "瀏覽 Six Mods",

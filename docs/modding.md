@@ -58,12 +58,16 @@ Open **Mods → Install mod** to browse Six Mods or review a local package. You 
 
 ### Browse Six Mods on GitHub
 
-1. Stop the game and save the runtime folder in Settings. Choose **Browse Six Mods** to check [lugS0/six-mods releases](https://github.com/lugS0/six-mods/releases). The launcher checks GitHub only when you ask. This step retrieves release details, two JSON files and their signatures.
+1. Stop the game and save the runtime folder in Settings. In **Mods → Install mod**, choose **Browse Six Mods** for a new installation or **Check for updates** for an active managed installation. The launcher checks [lugS0/six-mods releases](https://github.com/lugS0/six-mods/releases) only when you ask. This step retrieves release details, two JSON files and their signatures.
 2. Check the displayed version and publisher. Select the plugins you want. Each selected plugin shows its ZIP name and size. Core is included once. **New downloads** counts only the ZIPs missing from the verified cache.
 3. Choose **Download and verify**. You can cancel and retry. Completed ZIPs stay cached. The launcher skips this step if every selected ZIP is already verified.
 4. Review external inputs separately. For example, Real Car Logos requires its own download approval or a local file. Choose **Review installation** to check destinations and approve native code and any required preparation tools.
 
 Stable launchers consider stable releases. Prerelease launchers also consider release candidates. If there is no compatible published release, you can still use local files. The browser declines older versions than the installed managed set. Use the local workflow if you intentionally need to roll back.
+
+Six Mods uses one version for the whole set. The launcher shows the installed and available versions, flags a different build of the same version and displays GitHub release notes when available. A new release keeps your installed selections together. You can add plugins during the update. Settings and disabled plugins stay as they are. Compatible, intact catalogs and vehicle imports can be reused.
+
+**ZIP unchanged** means the archive checksum matches the installed release. **Cached** means a verified copy is available locally. A missing or damaged ZIP can still require a download. Older installations may lack the information needed to compare ZIPs. Check **New downloads** for the actual transfer size. If the installation changes during review, run **Check for updates** again.
 
 ### Install individual Six Mods plugins
 

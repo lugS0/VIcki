@@ -6,7 +6,7 @@ import {
   ModPackage, indexFile, progressContent, renderPackage,
   type InstallPreview, type InstallProgress, type InstallResult,
   type ManagedStatus, type RemovalResult,
-  type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary, type SixPackages,
+  type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary, type SixPackages, type SixUpdate,
 } from '../mod-package'
 import { el, formatDuration } from '../render'
 import { state } from '../state'
@@ -57,7 +57,29 @@ export function renderModPackage(busy: boolean) {
   if (current) return renderPackage(current, busy)
 }
 
-type Release = { manifestPath: string; packagePath: string; review: ModReview }
+type Release = { manifestPath: string; packagePath: string; review: ModReview; notes: string; update: SixUpdate | null }
+
+// Discard the old selections and approvals. Refresh local state only, leaving
+// the next GitHub check to an explicit click.
+function installationChanged() {
+  current = new ModPackage()
+  current.error = t('The Six Mods download plan changed. Review the packages again.')
+  return loadManaged(current)
+}
+
+// Compare the active installation shown before discovery with the receipt
+// the backend used. A generated-data-only receipt is not an active install.
+function matchesInstallation(managed: ManagedStatus | undefined, update: SixUpdate | null, review: ModReview) {
+  if (!managed?.selections.length) return update === null
+  if (!update || update.receiptSha256 !== managed.receiptSha256 || update.installedVersion !== managed.version) return false
+  const ids = managed.selections.filter(key => !key.includes('/'))
+  if (!update.packages || Object.keys(update.packages).length !== ids.length ||
+    !ids.every(id => ['changed', 'unchanged', 'unknown'].includes(update.packages[id]) &&
+      review.catalog.components.some(c => c.id === id))) return false
+  if (managed.version !== review.catalog.version) return update.state === 'update'
+  const sameBuild = managed.packageSha256 === review.indexSha256 || managed.packageSha256 === review.catalog.package.sha256
+  return update.state === (sameBuild ? 'current' : 'rebuild')
+}
 
 // Only this button initiates release discovery. Selection, retry and review
 // use the already authenticated metadata for this exact release.
@@ -81,9 +103,14 @@ async function browse(session: ModPackage) {
       next.catalog.id !== 'six-mods' || next.trust !== 'signed' || !next.indexSha256 || !/^[a-f0-9]{64}$/.test(next.indexSha256)) {
       throw new Error(t('Only approved Six Mods packages can be installed.'))
     }
+    if (!matchesInstallation(session.managed, release.update, next) || typeof release.notes !== 'string') {
+      return installationChanged()
+    }
     session.packagePath = packagePath
     session.manifestPath = manifestPath
     session.remoteIndex = next.indexSha256
+    session.notes = release.notes
+    session.update = release.update
     session.discovering = false
     statusRequest = undefined
     await review(session, next)
@@ -127,7 +154,8 @@ async function review(session: ModPackage, discovered?: ModReview) {
       const next = discovered ?? await invoke<ModReview>('review_mod_package', { manifestPath, packagePath })
       if (!valid()) return
       if (session.remoteIndex && (next.indexSha256 !== session.remoteIndex || next.trust !== 'signed' ||
-        next.catalog.id !== 'six-mods' || (session.previousManifest && session.previousManifest !== next.manifest))) {
+        next.catalog.id !== 'six-mods' || !matchesInstallation(session.managed, session.update, next) ||
+        (session.previousManifest && session.previousManifest !== next.manifest))) {
         throw new Error(t('The required tools or files changed. Review your selection again.'))
       }
       if (session.previousManifest !== next.manifest || session.previousIndex !== next.indexSha256) {
@@ -326,8 +354,9 @@ async function previewInstall(session: ModPackage) {
     const preview = await invoke<InstallPreview>('preview_mod_install', installArgs(session))
     if (session !== current || id !== revision) return
     const index = session.review!.indexSha256
-    if (session.remoteIndex && preview.previousVersion !== (session.managed?.selections.length ? session.managed.version : null)) {
-      throw new Error(t('The Six Mods download plan changed. Review the packages again.'))
+    if (session.remoteIndex && (preview.previousVersion !== (session.update?.installedVersion ?? null) ||
+      preview.receiptSha256 !== (session.managed?.receiptSha256 ?? null))) {
+      return installationChanged()
     }
     if (index ? preview.trust !== 'signed' || preview.packageSha256 !== index
       : preview.trust !== 'pinned' && preview.trust !== 'signed') {

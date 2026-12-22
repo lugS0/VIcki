@@ -665,7 +665,14 @@ const split = { ...combined, components: [...combined.components, gps] }
 const splitReview = { manifest: JSON.stringify(split), catalog: split, trust: 'signed', indexSha256 }
 const sameRelease = { ...managed, missing: [], packageSha256: indexSha256, version: split.version }
 
-const remoteRelease = { manifestPath: 'cache/vodka-mod.json', packagePath: 'cache/six-mods-index.json', review: splitReview }
+const remoteRelease = {
+  manifestPath: 'cache/vodka-mod.json', packagePath: 'cache/six-mods-index.json', review: splitReview,
+  notes: '', update: null,
+}
+const currentUpdate = {
+  installedVersion: sameRelease.version, receiptSha256: sameRelease.receiptSha256, state: 'current',
+  packages: { core: 'unchanged', interiors: 'unchanged', vehicles: 'unchanged' },
+}
 const coreZip = { id: 'core', file: 'six-core-win64.zip', bytes: 2048, cached: true, sha256: 'b'.repeat(64) }
 const gpsZip = { id: 'gps', file: 'six-gps-win64.zip', bytes: 1024, cached: false, sha256: 'c'.repeat(64) }
 const gpsMiss = { packages: [coreZip, gpsZip], downloadBytes: gpsZip.bytes }
@@ -692,6 +699,7 @@ test('release discovery requires a click and rejects unsigned, mismatched and la
   for (next of [
     { ...remoteRelease, review: { ...splitReview, trust: 'pinned' } },
     { ...remoteRelease, manifestPath: 'different/vodka-mod.json' },
+    { ...remoteRelease, update: currentUpdate },
   ]) {
     await click('browse')
     assert.match(html, /role="alert"/)
@@ -715,12 +723,13 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   const calls = []
   const { click, select, grant } = mountInstaller(view => { html = view }, async () => {})
   const preview = { ...managedPreview, trust: 'signed', packageSha256: indexSha256, previousVersion: sameRelease.version,
-    paths: ['mods/six_core.dll', 'mods/six_gps.asi'], repaired: [], replaced: [], reusedAssets: [] }
+    receiptSha256: sameRelease.receiptSha256, paths: ['mods/six_core.dll', 'mods/six_gps.asi'], repaired: [], replaced: [], reusedAssets: [] }
+  let receiptSha256 = sameRelease.receiptSha256
   globalThis.backend = (name, args) => {
     calls.push(name)
     switch (name) {
-      case 'managed_mod_status': return sameRelease
-      case 'discover_six_mods': return remoteRelease
+      case 'managed_mod_status': return { ...sameRelease, receiptSha256 }
+      case 'discover_six_mods': return { ...remoteRelease, update: { ...currentUpdate, receiptSha256 } }
       case 'plan_six_packages':
         assert.deepEqual(args, { indexSha256, selections: ['gps'] })
         return cached ? gpsHit : gpsMiss
@@ -734,8 +743,12 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
     }
   }
   await openModPackage()
+  assert.match(html, /Check for updates/)
+  assert.deepEqual(calls, ['managed_mod_status'])
   await click('browse')
   assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods'])
+  assert.match(html, /<strong>Current<\/strong>/)
+  assert.match(html, /ZIP unchanged/)
   assert.match(html, /Signed by lugS0/)
   assert.doesNotMatch(html, /cache\/|mod-pkg-zip|mod-pkg-packages/)
   await select('gps')
@@ -758,7 +771,16 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   assert.match(html, /download plan changed/)
   assert.doesNotMatch(html, /mod-consent-native|mod-pkg-install/)
   preview.previousVersion = sameRelease.version
-  await click('retry')
+  assert.equal(calls.at(-1), 'managed_mod_status')
+  await click('browse')
+  await select('gps')
+  receiptSha256 = preview.receiptSha256 = '0'.repeat(64)
+  await click('preview')
+  assert.match(html, /download plan changed/)
+  assert.doesNotMatch(html, /mod-consent-native|mod-pkg-install|mod-pkg-retry/)
+  assert.equal(calls.at(-1), 'managed_mod_status')
+  await click('browse')
+  await select('gps')
   assert.equal(calls.filter(c => c === 'download_six_packages').length, 1)
   await click('preview')
   await click('install')
@@ -769,7 +791,7 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   assert.equal(installed.packagePath, remoteRelease.packagePath)
   await click('back')
   assert.match(html, /mod-pkg-zip/)
-  assert.equal(calls.filter(c => c === 'discover_six_mods').length, 1)
+  assert.equal(calls.filter(c => c === 'discover_six_mods').length, 3)
   await click('back')
 })
 
@@ -783,7 +805,9 @@ test('upgrades keep installed features and request separate approval for externa
     calls.push(name)
     switch (name) {
       case 'managed_mod_status': return { ...managed, selections: choices, packageSha256: '7'.repeat(64) }
-      case 'discover_six_mods': return remoteRelease
+      case 'discover_six_mods': return { ...remoteRelease, update: {
+        ...currentUpdate, installedVersion: managed.version, state: 'update', packages: { core: 'unknown', vehicles: 'changed' },
+      } }
       case 'plan_six_packages':
         assert.deepEqual(args.selections, choices)
         return { packages: [coreZip, { ...vehicleZip, cached: hit }], downloadBytes: hit ? 0 : vehicleZip.bytes }
@@ -798,6 +822,10 @@ test('upgrades keep installed features and request separate approval for externa
   await openModPackage()
   await click('browse')
   assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods', 'plan_six_packages'])
+  assert.match(html, /Update available/)
+  assert.ok(html.includes('Installed v' + managed.version + ' · Available v' + split.version))
+  assert.match(html, /ZIP changed/)
+  assert.match(html, /ZIP comparison unavailable/)
   assert.match(html, /data-package-choice="vehicles\/real-car-logos\/names"[^>]*checked disabled/)
   assert.doesNotMatch(html, /mod-pkg-fetch|mod-pkg-preview/)
   await click('packages')
@@ -809,6 +837,81 @@ test('upgrades keep installed features and request separate approval for externa
   assert.deepEqual(external.approvedDownloads, [names.sha256])
   assert.equal(external.packagePath, remoteRelease.packagePath)
   assert.match(html, /mod-pkg-preview/)
+  await click('back')
+  await click('back')
+})
+
+test('a rebuild shows plain release notes and rejects mismatched receipts before planning any ZIPs', async () => {
+  let html, update
+  const plans = []
+  const { click } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const installed = { ...sameRelease, packageSha256: 'f'.repeat(64), selections: ['core', 'gps'] }
+  const rebuild = { ...currentUpdate, state: 'rebuild', packages: { core: 'unchanged', gps: 'changed' } }
+  const notes = 'Fixes & additions\n</div><img src="x"><a href="https://example.org">Link</a>\u061c\u200e\u202e\u2066'
+  globalThis.backend = (name, args) => {
+    switch (name) {
+      case 'managed_mod_status': return installed
+      case 'discover_six_mods': return { ...remoteRelease, notes, update }
+      case 'plan_six_packages': plans.push(args); return gpsMiss
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  for (update of [
+    null, { ...rebuild, receiptSha256: '9'.repeat(64) }, { ...rebuild, installedVersion: '1.2.3' },
+    { ...rebuild, packages: { core: 'unknown' } }, { ...rebuild, state: 'update' }, { ...rebuild, state: 'current' },
+  ]) {
+    await click('browse')
+    assert.match(html, /download plan changed/)
+    assert.doesNotMatch(html, /Release notes|mod-choice-gps/)
+  }
+  assert.equal(plans.length, 0)
+  update = rebuild
+  await click('browse')
+  assert.deepEqual(plans, [{ indexSha256, selections: ['core', 'gps'] }])
+  assert.match(html, /New build of the same version/)
+  assert.doesNotMatch(html, /Update available|<img|<a href|\p{Bidi_Control}/u)
+  assert.match(html, /<details class="mod-changes"><summary>Release notes<\/summary>/)
+  assert.match(html, /Fixes &amp; additions\n&lt;\/div&gt;&lt;img/)
+  assert.match(html, /data-package-choice="gps"[^>]*checked disabled/)
+  await click('back')
+  await click('back')
+})
+
+test('a retained data receipt still requires an exact match before approving a new install', async () => {
+  let html, receiptSha256 = null
+  const { click, select } = mountInstaller(view => { html = view }, async () => assert.fail())
+  const retained = { ...sameRelease, selections: [] }
+  globalThis.backend = name => {
+    switch (name) {
+      case 'managed_mod_status': return retained
+      case 'discover_six_mods': return remoteRelease
+      case 'review_mod_package': return splitReview
+      case 'plan_six_packages': return gpsHit
+      case 'plan_managed_mod_install': return {
+        ...managedPlan, manifest: { ...split, components: [split.components[0], gps] }, reusedAssets: [],
+      }
+      case 'preview_mod_install': return {
+        ...managedPreview, trust: 'signed', previousVersion: null, receiptSha256, packageSha256: indexSha256, reusedAssets: [],
+      }
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  assert.match(html, /Browse Six Mods/)
+  assert.doesNotMatch(html, /Check for updates/)
+  await click('browse')
+  assert.doesNotMatch(html, /Installed v|Update available|Release notes/)
+  await select('gps')
+  await click('preview')
+  assert.match(html, /download plan changed/)
+  assert.doesNotMatch(html, /mod-consent-native/)
+  receiptSha256 = retained.receiptSha256
+  await click('browse')
+  await select('gps')
+  await click('preview')
+  assert.match(html, /mod-consent-native/)
+  await click('back')
   await click('back')
   await click('back')
 })

@@ -1,4 +1,11 @@
 export default {
+  "Release notes": "ملاحظات الإصدار",
+  "Available v{0}": "الإصدار المتاح v{0}",
+  "Update available": "يتوفر تحديث",
+  "New build of the same version": "بنية جديدة للإصدار نفسه",
+  "ZIP changed": "تغيّر ملف ZIP",
+  "ZIP unchanged": "لم يتغيّر ملف ZIP",
+  "ZIP comparison unavailable": "مقارنة ملفات ZIP غير متاحة",
   "Browse Six Mods on GitHub or choose local files.": "تصفح Six Mods على GitHub أو اختر ملفات محلية.",
   "A newer version of Six Mods is already installed.": "هناك إصدار أحدث من Six Mods مثبت بالفعل.",
   "Browse Six Mods": "تصفح Six Mods",

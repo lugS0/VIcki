@@ -449,6 +449,8 @@ pub fn run(
     unsafe {
         larp_hle::joinwake::install(&hash, image.base(), image.info().size_of_image as usize, None);
         larp_hle::water_order::install(&hash, image.base(), image.info().size_of_image as usize);
+        larp_hle::crashguard::install(&hash, image.base());
+        larp_hle::recguard::install(image.base(), image.info().size_of_image as usize, larp_game::identify(&hash).is_some());
     }
     crate::mods::host::ready(tick_installed);
     // SAFETY: imports are bound; from here on we run title code.

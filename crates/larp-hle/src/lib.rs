@@ -12,6 +12,7 @@
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
 pub mod contextprobe;
+pub mod crashguard;
 pub mod exitgame;
 pub mod firstperson;
 mod host;
@@ -37,6 +38,7 @@ pub mod prompticons;
 pub mod promptroute;
 mod registry;
 pub mod rainrange;
+pub mod recguard;
 pub mod runtime;
 pub mod settings;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the

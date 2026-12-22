@@ -10,7 +10,6 @@
 //! zeros. Nothing reads title memory at a use. Diagnostics count a use of
 //! such a texture that neither has reached ([`used`]).
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 

@@ -37,7 +37,6 @@
 //! bytes are compared on the CPU afterwards, as for any unordered access
 //! view): a dirty-page mask written by the shader would bound both.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use larp_shader::emit::{MEMORY_FAULTS, MEMORY_PAGES};

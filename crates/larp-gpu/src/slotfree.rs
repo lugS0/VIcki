@@ -46,7 +46,7 @@
 //! compare-and-exchange loop on the pool's globals and may run on any
 //! thread.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 

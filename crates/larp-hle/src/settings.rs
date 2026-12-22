@@ -162,6 +162,9 @@ impl Opt {
             ));
             return Some(title.filter(|&v| v > 0.0).unwrap_or(1.0));
         }
+        if self.def.key == "tree_tessellation_enabled" && value.is_none() {
+            return Some(0.0);
+        }
         value
     }
 
@@ -204,6 +207,7 @@ impl Opt {
                 let scale = larp_gpu::dlss::default_scale(crate::console::current());
                 format!("default ({})", self.number(f64::from(scale)))
             }
+            None if self.def.key == "tree_tessellation_enabled" => "default (off)".to_owned(),
             None if let Some(ours) = layer_default(self.def) => format!("default ({ours})"),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),

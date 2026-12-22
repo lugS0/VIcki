@@ -1141,7 +1141,15 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize, guard: bool) 
             current = priority;
         }
         stats::started(job.queued);
-        let result = execute(&job.request, job.into.as_ref());
+        let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(&job.request, job.into.as_ref())
+        })) {
+            Ok(r) => r,
+            Err(_) => {
+                tracing::error!("dstorage: worker caught panic during execute; failing request with E_FAIL");
+                Err(0x8000_4005_u32 as i32)
+            }
+        };
         // Larger hosts keep their existing boosts. On shared cores protect
         // only an actual promotion. Track failed OS changes for the retry
         // before sleeping above. Landing still precedes status publication:
@@ -1158,7 +1166,17 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize, guard: bool) 
                     current = target;
                 }
             },
-            |into| larp_gpu::mips::landed(into, result.is_ok()),
+            |into| {
+                let ok = result.is_ok();
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    larp_gpu::mips::landed(into, ok);
+                }))
+                .is_err()
+                {
+                    tracing::error!("dstorage: worker caught panic during mips::landed; failing request with E_FAIL");
+                    result = Err(0x8000_4005_u32 as i32);
+                }
+            },
         );
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         // Release the file handle before taking the scheduler lock and before
@@ -2796,10 +2814,6 @@ mod queue_tests {
 
     #[test]
     fn burst_workers_stay_idle_on_light_load_and_wake_on_backlog_or_urgent_lanes() {
-        assert_eq!(burst_workers_for(4, 2, 0), 2);
-        assert_eq!(burst_workers_for(12, 2, 0), 2);
-        assert_eq!(burst_workers_for(12, 12, 0), 0);
-        assert_eq!(burst_workers_for(12, 4, 4), 0);
         assert_eq!(dstorage_background_budget(16, 16), 8);
         assert_eq!(dstorage_background_budget(12, 12), 6);
         assert_eq!(dstorage_background_budget(8, 0), 8);

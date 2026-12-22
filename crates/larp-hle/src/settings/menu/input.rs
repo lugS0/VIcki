@@ -243,6 +243,13 @@ fn capture(s: &mut State, escape: bool, confirming: bool, raw_vks: &[u8]) -> boo
         s.menu.report(Ok(()), "Rebind cancelled.");
         return true;
     }
+    if let Some(vk) = key && vk != 0x2e && crate::modules::gameinput::is_perf_key(vk) {
+        s.menu.report(
+            Err(format!("{} is used by the performance overlay.", gimouse::vk_name(vk))),
+            "",
+        );
+        return true;
+    }
     let result = match target {
         RebindTarget::Legacy(index) => controls::bind(index, key.filter(|&vk| vk != 0x2e)),
         RebindTarget::Native(index) => match (native_param, key) {

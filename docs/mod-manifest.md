@@ -22,17 +22,17 @@ Omit selectors to print the validated catalog. Supply one or more selectors to g
 | `vehicles/real-car-logos` | Core, Vehicles | 318,848,170 | Import original v1.7 ZIP and preserve credits |
 | `vehicles/real-car-logos/names` | Core, Vehicles | 318,855,680 | Also pass the model list and require `vehicle-assets/models.json` |
 
-The two imports require a Windows x64 preparation tool. On Linux you can inspect the full catalog and plan the plugin without that feature. A selection requiring a Windows helper fails on a Linux host. The `platform` field describes where a preparation tool runs. A valid plan cannot establish in-game compatibility.
+This older example and the [previous combined recipe](examples/six-mods/vodka-mod-windows-logos.json) have only a Windows importer. Linux can install the plugin alone or reuse a complete, compatible managed import. Use the current combined recipe below to prepare or repair assets on Linux. The `platform` field describes where a preparation tool runs. A valid plan cannot establish in-game compatibility.
 
 ## Try Six Interiors
 
-The [combined Six Mods manifest](examples/six-mods/vodka-mod.json) adds the required Interiors catalog. The following commands preview a scan, reuse of a user-selected file, and a combined installation. They never open the game or the catalog.
+The [combined Six Mods manifest](examples/six-mods/vodka-mod.json) includes both native vehicle importers and the required Interiors catalog. The following commands preview a scan, reuse of a user-selected file, and a combined installation. They never open the game or the catalog.
 
 ~~~powershell
 $manifest = 'docs/examples/six-mods/vodka-mod.json'
 cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors
 cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors/catalog/existing
-cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors vehicles
+cargo run --locked --manifest-path launcher/src-tauri/Cargo.toml --example mod_plan -- $manifest interiors vehicles/real-car-logos/names
 ~~~
 
 Generation uses a native Rust tool bundled in the Six Mods ZIP. The launcher checks both executables against the approved manifest, stages the one for the current platform, then rechecks its digest before starting it with `generate --game-dir <folder> --jobs 4 --out <temporary-file>`. Four threads run in one process so cancellation stops the full scan. Interiors requires no external downloads.
@@ -85,7 +85,7 @@ An input can add `requiredOutputs` to its feature's checks. For example, the opt
 
 | Step | Fields and behavior |
 | --- | --- |
-| `package-tool` | Optional first step. `path` identifies a tool inside `tools/` in the package. Pin its `sha256`. Use `platform` of `windows-x86_64` with an `.exe` or `linux-x86_64` with an extensionless binary. Supply up to 64 typed `args`. |
+| `package-tool` | Optional first step. `path` identifies a tool inside `tools/` in the package. Pin its `sha256`. Use `platform` of `windows-x86_64` with an `.exe` or `linux-x86_64` with an extensionless binary. A Windows tool can also supply `linuxPath` and `linuxSha256` together for an extensionless Linux executable. Both builds share up to 64 typed `args`. |
 | `copy-zip-member` | Name a required `input`, a single relative ZIP `member` and a unique `to` file listed in the feature's outputs. Without a tool, copies must account for all outputs and cannot generate directories. |
 | `interior-catalog` | Sole step of the required catalog feature. Pin `tools/six-catalog.exe` with `path` and `sha256` and `tools/six-catalog` with `linuxPath` and `linuxSha256`. The feature has no input downloads. Its only installed output is `mods/six_mods/catalog/generated/interiors_catalog.json`. |
 
@@ -110,9 +110,9 @@ The launcher checks the manifest and package when both files are selected and re
 
 The Tauri commands receive the original manifest as a string to preserve duplicate field detection. `inspect_mod_manifest({manifest})` returns the validated catalog. `plan_mod_install({manifest, selections})` accepts 1–512 unique selectors. Specify `component`, `component/feature` or `component/feature/input`. Selecting a child includes its parents. Unknown selectors fail.
 
-The plan contains a filtered `manifest`, the host `platform`, unique `downloads` in first-use order, `downloadBytes`, `estimatedOutputBytes` and `requiresToolApproval`. Requests with the same checksum count once. The total assumes an empty download cache. The plan omits unselected arguments and merges selected input checks into `install.required`. Planning grants no permission to run code.
+The plan contains a filtered `manifest`, the host `platform`, unique `downloads` in first-use order, `downloadBytes`, `estimatedOutputBytes` and `requiresToolApproval`. Requests with the same checksum count once. The total assumes an empty download cache. For a dual-platform `package-tool`, the plan exposes only the host's `platform`, `path` and `sha256`. The plan omits unselected arguments and merges selected input checks into `install.required`. Planning grants no permission to run code.
 
-`review_mod_package` reads the selected JSON and ZIP. The launcher and optional command-line ZIP check verify the archive digest, presence of declared regular files and contents of declared tools. They limit the ZIP and aggregate decompressed tools to 256 MiB each.
+`review_mod_package` reads the selected JSON and ZIP. The launcher and optional command-line ZIP check verify the archive digest, presence of declared regular files and contents of all declared tools, including the executable for the other platform. They limit the ZIP and aggregate decompressed tools to 256 MiB each.
 
 `mod_dependency_status` returns cached and manual-only digests for a selection. `cancel_mod_review` stops an obsolete cache check. `prepare_mod_dependencies` takes the two package paths, reviewed manifest, selectors, local files keyed by digest, approved download digests, batch ID and progress channel. `cancel_mod_dependencies` targets only the matching batch. A successful batch reports verified, imported, downloaded and reused counts.
 
@@ -130,7 +130,7 @@ The [Six Mods build instructions](https://github.com/lugS0/six-mods/blob/main/do
 
 `preview_mod_install` reopens the selected files, resolves the plan and checks the configured destination. `install_mod_package` checks that same preview against the newly verified package, selected input digests, saved folders, destinations and tools. It requires native-code approval and separate matching digests for each selected tool (`approvedGenerator` and `approvedTool`). These calls never download dependencies.
 
-The installer stages only selected files in a temporary directory on the runtime volume. For an import it rechecks local input bytes while copying, runs the approved Windows helper directly with `--offline`, the local ZIP, game folder, new output folder and optional names list, and copies the original credits. The helper runs under the current user account without a sandbox. The launcher verifies all generated files against the expected SHA-256 inventory, including the optional names file when selected.
+The installer stages only selected files in a temporary directory on the runtime volume. For an import it rechecks local input bytes while copying, runs the approved native importer directly with `--offline`, the local ZIP, game folder, new output folder and optional names list, and copies the original credits. The helper runs under the current user account without a sandbox. The launcher verifies all generated files against the expected SHA-256 inventory, including the optional names file when selected.
 
 ### Managed installations
 
@@ -150,7 +150,7 @@ cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml live_six_inter
 
 ## Test vehicle repair and removal
 
-On Windows x64, keep the ZIP and game folder variables above. Set `VODKA_TEST_MOD_MANIFEST` to the matching JSON file and `VODKA_TEST_LOGOS` to the original v1.7 ZIP. Optionally set `VODKA_TEST_VEHICLE_NAMES` to the matching names list. Allow space for two copies of the generated data during repair. The command enables optimized SHA-256 in this test build because each verification reads the entire import.
+On Windows or Linux x64, keep the ZIP and game folder variables above. Set `VODKA_TEST_MOD_MANIFEST` to the matching JSON file and `VODKA_TEST_LOGOS` to the original v1.7 ZIP. Optionally set `VODKA_TEST_VEHICLE_NAMES` to the matching names list. Allow space for two copies of the generated data during repair. The command enables optimized SHA-256 in this test build because each verification reads the entire import.
 
 ~~~sh
 cargo test --config profile.test.package.sha2.opt-level=3 --locked --manifest-path launcher/src-tauri/Cargo.toml offline_six_vehicles_install -- --ignored --nocapture

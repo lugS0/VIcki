@@ -178,7 +178,38 @@ fn outputs(f: &Feature, destinations: &mut Claims) -> Result<()> {
     Ok(())
 }
 
-fn steps(f: &Feature, tools: &mut BTreeMap<String, String>) -> Result<()> {
+#[derive(Default)]
+struct Tools {
+    paths: Claims,
+    pins: BTreeMap<String, String>,
+}
+
+impl Tools {
+    fn add(&mut self, platform: &str, path: &str, pin: &str) -> Result<()> {
+        file(path)?;
+        digest(pin)?;
+        ensure!(
+            path.starts_with("tools/")
+                && match platform {
+                    "windows-x86_64" => path.ends_with(".exe"),
+                    "linux-x86_64" => !path.rsplit('/').next().unwrap().contains('.'),
+                    _ => false,
+                },
+            "Expected a package tool for a supported platform"
+        );
+        // Multiple features can share an identical tool. Reject case aliases
+        // and file/directory conflicts between any two package members.
+        if let Some(prior) = self.pins.get(path) {
+            ensure!(prior == pin, "Conflicting tool checksums");
+        } else {
+            self.paths.add(path)?;
+            self.pins.insert(path.to_owned(), pin.to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn steps(f: &Feature, tools: &mut Tools) -> Result<()> {
     let mut used = BTreeSet::new();
     let mut copies = BTreeSet::new();
     ensure!(!f.prepare.is_empty(), "Missing preparation steps");
@@ -201,34 +232,28 @@ fn steps(f: &Feature, tools: &mut BTreeMap<String, String>) -> Result<()> {
                         && f.inputs.is_empty(),
                     "Invalid interior catalog recipe"
                 );
-                for (file, pin) in [(path, sha256), (linux_path, linux_sha256)] {
-                    digest(pin)?;
-                    let prior = tools.entry(file.clone()).or_insert_with(|| pin.clone());
-                    ensure!(prior == pin, "Conflicting catalog checksums");
-                }
+                tools.add("windows-x86_64", path, sha256)?;
+                tools.add("linux-x86_64", linux_path, linux_sha256)?;
             }
             Step::PackageTool {
                 platform,
                 path,
                 sha256,
+                linux_path,
+                linux_sha256,
                 args,
             } => {
-                file(path)?;
-                digest(sha256)?;
-                ensure!(
-                    i == 0
-                        && path.starts_with("tools/")
-                        && match platform.as_str() {
-                            "windows-x86_64" => path.ends_with(".exe"),
-                            "linux-x86_64" => !path.rsplit('/').next().unwrap().contains('.'),
-                            _ => false,
-                        },
-                    "Expected a package tool for a supported platform as the first step"
-                );
-                let prior = tools
-                    .entry(path.to_ascii_lowercase())
-                    .or_insert_with(|| sha256.clone());
-                ensure!(prior == sha256, "Conflicting tool checksums");
+                ensure!(i == 0, "Package tool must be the first step");
+                tools.add(platform, path, sha256)?;
+                match (linux_path, linux_sha256) {
+                    (None, None) => {}
+                    (Some(path), Some(pin)) if platform == "windows-x86_64" => {
+                        tools.add("linux-x86_64", path, pin)?;
+                    }
+                    _ => anyhow::bail!(
+                        "Expected linuxPath and linuxSha256 together on a Windows tool"
+                    ),
+                }
                 let mut output_count = 0;
                 ensure!(args.len() <= 64, "Too many tool arguments");
                 for arg in args {
@@ -314,7 +339,7 @@ pub(super) fn manifest(m: &mut Manifest) -> Result<()> {
     );
 
     let mut destinations = Claims::default();
-    let mut tools = BTreeMap::new();
+    let mut tools = Tools::default();
     let mut urls = BTreeMap::new();
     let mut sizes = BTreeMap::new();
     let mut ids = BTreeSet::new();

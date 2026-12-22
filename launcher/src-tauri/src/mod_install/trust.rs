@@ -7,6 +7,8 @@ use std::path::Path;
 pub(super) const REFERENCE: &str =
     include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
 pub(super) const SIX_MODS: &str = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
+pub(super) const SIX_MODS_WINDOWS_LOGOS: &str =
+    include_str!("../../../../docs/examples/six-mods/vodka-mod-windows-logos.json");
 const PUBLISHER: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIc3t24dnu7kJFLfics3WJ7yzlMvMOn0xxIjqcqAyLJQ";
 const NAMESPACE: &str = "six-vodka-mod-v1";
@@ -37,7 +39,7 @@ fn classify(path: &Path, raw: &str, manifest: &Manifest, publisher: &str) -> any
             return Ok(Trust::Unverified);
         }
     }
-    for recipe in [SIX_MODS, REFERENCE] {
+    for recipe in [SIX_MODS, SIX_MODS_WINDOWS_LOGOS, REFERENCE] {
         if manifest.matches_recipe(mod_plan::inspect(recipe)?, signed)? {
             return Ok(if signed { Trust::Signed } else { Trust::Pinned });
         }
@@ -58,11 +60,22 @@ mod tests {
         let check = |raw: &str| trust(&path, raw, &mod_plan::inspect(raw).unwrap());
         assert_eq!(check(REFERENCE), Trust::Pinned);
         assert_eq!(check(SIX_MODS), Trust::Pinned);
-        for pin in ["sha256", "linuxSha256"] {
-            let mut doc: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
-            doc["components"][2]["features"][0]["prepare"][0][pin] = "a".repeat(64).into();
-            assert_eq!(check(&doc.to_string()), Trust::Unverified);
+        assert_eq!(check(SIX_MODS_WINDOWS_LOGOS), Trust::Pinned);
+        for component in [1, 2] {
+            for pin in ["sha256", "linuxSha256"] {
+                let mut doc: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+                doc["components"][component]["features"][0]["prepare"][0][pin] =
+                    "a".repeat(64).into();
+                assert_eq!(check(&doc.to_string()), Trust::Unverified);
+            }
         }
+        let mut stripped: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+        let tool = stripped["components"][1]["features"][0]["prepare"][0]
+            .as_object_mut()
+            .unwrap();
+        tool.remove("linuxPath");
+        tool.remove("linuxSha256");
+        assert_eq!(check(&stripped.to_string()), Trust::Unverified);
         assert_eq!(check(&REFERENCE.replace("\n", "\r\n")), Trust::Pinned);
         for raw in [
             REFERENCE.replace("0.1.0\"", "0.1.1\""),
@@ -116,12 +129,17 @@ mod tests {
         let mut rebuilt: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
         rebuilt["package"]["sha256"] = "1".repeat(64).into();
         rebuilt["components"][1]["features"][0]["prepare"][0]["sha256"] = "2".repeat(64).into();
+        rebuilt["components"][1]["features"][0]["prepare"][0]["linuxSha256"] =
+            "5".repeat(64).into();
         let tool = &mut rebuilt["components"][2]["features"][0]["prepare"][0];
         tool["sha256"] = "3".repeat(64).into();
         tool["linuxSha256"] = "4".repeat(64).into();
         let raw = rebuilt.to_string();
         sign(NAMESPACE, &raw);
         assert_eq!(check(&raw), Trust::Signed);
+        let redirected = raw.replace("tools/six-logos\"", "tools/other\"");
+        sign(NAMESPACE, &redirected);
+        assert_eq!(check(&redirected), Trust::Unverified);
         let changed = raw.replace("optional/six_interiors.asi", "optional/other.asi");
         sign(NAMESPACE, &changed);
         assert_eq!(check(&changed), Trust::Unverified);

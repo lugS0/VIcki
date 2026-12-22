@@ -27,8 +27,22 @@ impl Manifest {
                 .flat_map(|f| &mut f.prepare);
             for (actual, known) in tools.zip(expected) {
                 match (actual, known) {
-                    (Step::PackageTool { sha256, .. }, Step::PackageTool { sha256: pin, .. }) => {
+                    (
+                        Step::PackageTool {
+                            sha256,
+                            linux_sha256,
+                            ..
+                        },
+                        Step::PackageTool {
+                            sha256: pin,
+                            linux_sha256: linux_pin,
+                            ..
+                        },
+                    ) => {
                         pin.clone_from(sha256);
+                        if let (Some(hash), Some(known)) = (linux_sha256, linux_pin) {
+                            known.clone_from(hash);
+                        }
                     }
                     (
                         Step::InteriorCatalog {
@@ -99,6 +113,20 @@ impl Plan {
             );
         }
         paths
+    }
+
+    /// A legacy plan for reuse may still contain a Windows-only tool on Linux.
+    /// It must be pruned through verified inventory reuse before installation.
+    pub fn tools_supported(&self) -> bool {
+        self.manifest
+            .components
+            .iter()
+            .flat_map(|c| &c.features)
+            .flat_map(|f| &f.prepare)
+            .all(|step| match step {
+                Step::PackageTool { platform, .. } => platform == &self.platform,
+                _ => true,
+            })
     }
 
     pub fn tools(&self) -> impl Iterator<Item = (&str, &str)> {

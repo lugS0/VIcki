@@ -1,10 +1,7 @@
 pub(super) mod validate;
 
 use super::{active, run_tool, stage};
-use crate::{
-    mod_dependencies::{read_selected, regular_file},
-    mods,
-};
+use crate::mod_dependencies::{read_selected, regular_file};
 use anyhow::{Context, Result, ensure};
 use larp_launcher::mod_plan::Plan;
 use serde::{Deserialize, Serialize};
@@ -47,30 +44,13 @@ impl Catalog {
     }
 }
 
-pub(super) fn game_folder(config: &crate::Config) -> Result<PathBuf> {
-    #[cfg(target_os = "linux")]
-    let target = crate::platform::Environment::capture().selected_game(config)?;
-    #[cfg(windows)]
-    let target = config.paths.game_dir.clone();
-    let (folder, _) =
-        crate::first_run::resolve_game_path(target.clone()).map_err(anyhow::Error::msg)?;
-    ensure!(
-        mods::check_dir(&folder)?,
-        "Choose the game folder in Settings."
-    );
+pub(super) fn check_game(folder: &Path) -> Result<()> {
     for name in ["levels.rpf", "common.rpf"] {
         let input =
             regular_file(&folder.join(name)).with_context(|| format!("Check game file {name}."))?;
         ensure!(input.metadata()?.len() > 0, "Empty game archive {name}.");
     }
-    ensure!(
-        crate::first_run::inspect(&target)
-            .map_err(anyhow::Error::msg)?
-            .as_deref()
-            == Some(env!("SIX_GAME_VERSION")),
-        "Cannot confirm the supported game version for Six Interiors."
-    );
-    Ok(folder)
+    Ok(())
 }
 
 pub(super) fn preview(plan: &Plan, local: Option<&Path>) -> Result<Option<Catalog>> {
@@ -134,31 +114,4 @@ pub(super) fn generate(
     let data = read_selected(&output, "json", validate::MAX_BYTES)?;
     validate::validate(&data)?;
     Ok(data)
-}
-
-#[test]
-fn checks_archives_and_the_selected_game_build() -> Result<()> {
-    use std::fs;
-    let dir = tempfile::tempdir()?;
-    let mut config = crate::Config::default();
-    config.paths.game_dir = dir.path().to_owned();
-    #[cfg(target_os = "linux")]
-    {
-        config.linux.game_file = dir.path().join("Custom.EXE");
-        fs::write(&config.linux.game_file, b"fixture")?;
-    }
-    #[cfg(windows)]
-    fs::write(dir.path().join(crate::config::GAME_EXE), b"fixture")?;
-    let identity = dir.path().join("MicrosoftGame.Config");
-    fs::write(
-        &identity,
-        format!(r#"<Identity Version="{}"/>"#, env!("SIX_GAME_VERSION")),
-    )?;
-    fs::write(dir.path().join("common.rpf"), b"fixture")?;
-    assert!(game_folder(&config).is_err());
-    fs::write(dir.path().join("levels.rpf"), b"fixture")?;
-    assert_eq!(game_folder(&config)?, dir.path());
-    fs::write(identity, r#"<Identity Version="0.0.0.0"/>"#)?;
-    assert!(game_folder(&config).is_err());
-    Ok(())
 }

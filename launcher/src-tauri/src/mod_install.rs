@@ -120,8 +120,8 @@ impl Package {
             });
         ensure!(tools.next().is_none(), "Multiple tools are unsupported.");
         let scan = !reuse_catalog && self.plan.catalog_generator().is_some();
-        let game = if scan {
-            interiors::game_folder(config)?
+        let game = if scan || tool.is_some() {
+            game_folder(config, scan, tool.is_some())?
         } else {
             config.paths.game_dir.clone()
         };
@@ -133,9 +133,6 @@ impl Package {
                 !root.starts_with(&folder) && !folder.starts_with(root.join("mods")),
                 "Choose separate game and runtime folders."
             );
-        }
-        if tool.is_some() {
-            vehicles::check_game(&game)?;
         }
         let game_dir = (tool.is_some() || scan).then_some(game);
 
@@ -228,6 +225,33 @@ impl Approval {
 fn active(cancel: &CancellationToken) -> Result<()> {
     ensure!(!cancel.is_cancelled(), "Mod installation canceled.");
     Ok(())
+}
+
+fn game_folder(config: &Config, scan: bool, import: bool) -> Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    let target = crate::platform::Environment::capture().selected_game(config)?;
+    #[cfg(windows)]
+    let target = config.paths.game_dir.clone();
+    let (folder, _) =
+        crate::first_run::resolve_game_path(target.clone()).map_err(anyhow::Error::msg)?;
+    ensure!(
+        mods::check_dir(&folder)?,
+        "Choose the game folder in Settings."
+    );
+    ensure!(
+        crate::first_run::inspect(&target)
+            .map_err(anyhow::Error::msg)?
+            .as_deref()
+            == Some(env!("SIX_GAME_VERSION")),
+        "Cannot confirm the supported game version for Six Mods."
+    );
+    if scan {
+        interiors::check_game(&folder)?;
+    }
+    if import {
+        vehicles::check_game(&folder)?;
+    }
+    Ok(folder)
 }
 
 // Only used by the two authenticated recipes. Both run in a single process

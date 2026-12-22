@@ -5,7 +5,7 @@
   "gameBuild": "1.0.2.1",
   "package": {
     "file": "six-mods-win64.zip",
-    "sha256": "e0af6122371de754e9cec99f358bd5ce763ba328a1985ccfd7e5683e90ffb412"
+    "sha256": "c43336768c0a8f5f774318287f98288c70027295d85290d6e8904975e1c47d07"
   },
   "components": [
     {
@@ -99,7 +99,9 @@
               "type": "package-tool",
               "platform": "windows-x86_64",
               "path": "tools/six-logos.exe",
-              "sha256": "661bd3cd4e5c0800b9775af442b0fdf933a46df2b8b4990732edbd0e0ebc7d7e",
+              "sha256": "62e33eadcc53b4418186453a1b66b8510af42168237be5a552e86992faeadfa8",
+              "linuxPath": "tools/six-logos",
+              "linuxSha256": "7580fc555a1a1671c1633104ec1103b1eb2d09c9950606589dbbb15304fa79d4",
               "args": [
                 {
                   "literal": "--offline"
@@ -172,9 +174,9 @@
             {
               "type": "interior-catalog",
               "path": "tools/six-catalog.exe",
-              "sha256": "53e06f29079aed51ee33c352432614fba4a6622e6d77008b4948024791da5419",
+              "sha256": "6bd8fe11d911978fb0e916bc5f2563ebabde5a5f1585866502f28c55b405e6e9",
               "linuxPath": "tools/six-catalog",
-              "linuxSha256": "f0afc67b880e7c127009d25c8877a1629d565a611daa320c749f9afa9586ee75"
+              "linuxSha256": "04e30b64e3847aa9db804ecc085f6239d143eae21b363bfcd37cfd65deef8720"
             }
           ],
           "install": {

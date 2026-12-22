@@ -15,10 +15,6 @@ use zip::ZipArchive;
 const CREDITS: &str = "Vrais-Logos-Voitures-1.7/CREDITS.txt";
 
 pub(super) fn check_game(game: &Path) -> Result<()> {
-    ensure!(
-        mods::check_dir(game)?,
-        "Choose the game folder in Settings."
-    );
     for name in [
         "levels.rpf",
         "data.rpf",
@@ -29,11 +25,6 @@ pub(super) fn check_game(game: &Path) -> Result<()> {
     ] {
         regular_file(&game.join(name)).with_context(|| format!("Check game file {name}."))?;
     }
-    let version = crate::first_run::inspect(game).map_err(anyhow::Error::msg)?;
-    ensure!(
-        version.as_deref() == Some(env!("SIX_GAME_VERSION")),
-        "Cannot confirm the supported game version for Six Vehicles."
-    );
     Ok(())
 }
 
@@ -107,7 +98,6 @@ pub(super) fn verify_inventory(inventory: &BTreeMap<String, String>, names: bool
     Ok(())
 }
 
-#[cfg(windows)]
 fn run(
     exe: &Path,
     pin: &str,
@@ -128,7 +118,7 @@ fn run(
     super::run_tool(
         command,
         cwd,
-        "six-logos.exe",
+        "six-logos",
         std::time::Duration::from_secs(30 * 60),
         cancel,
     )
@@ -157,7 +147,6 @@ pub(super) fn generate(
         snapshot(cache, list, &names, cancel)?;
     }
     report("preparing");
-    #[cfg(windows)]
     run(
         exe,
         pin,
@@ -167,11 +156,6 @@ pub(super) fn generate(
         (inputs.len() == 2).then_some(names.as_path()),
         cancel,
     )?;
-    #[cfg(not(windows))]
-    {
-        let _ = (exe, pin, game);
-        ensure!(false, "The vehicle importer requires Windows x64.");
-    }
     active(cancel)?;
     report("validating");
     ensure!(mods::check_dir(output)?, "Missing importer output.");

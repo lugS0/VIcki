@@ -290,10 +290,10 @@ fn managed_plan_counts_only_files_that_need_preparation() -> Result<()> {
     assert!(current.reuse(&plugin_only).is_err());
     let reused = current.reuse(&plan)?;
     assert_eq!(reused, [LOGOS]);
+    let legacy = mod_plan::plan_for_reuse(trust::SIX_MODS_WINDOWS_LOGOS, &choices)?;
+    assert_eq!(current.reuse(&legacy)?, [LOGOS]);
     current.files.get_mut(&path).unwrap().sha256 = None;
-    #[cfg(target_os = "linux")]
-    assert!(current.reuse(&plan).is_err());
-    #[cfg(windows)]
+    assert_eq!(current.reuse(&legacy).is_ok(), cfg!(windows));
     assert!(current.reuse(&plan)?.is_empty());
     plan.show_reuse(&reused);
     assert!(plan.downloads.is_empty() && plan.tools().next().is_none());

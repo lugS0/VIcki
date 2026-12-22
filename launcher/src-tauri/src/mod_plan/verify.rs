@@ -30,8 +30,17 @@ impl Manifest {
             }
             for step in c.features.iter().flat_map(|f| &f.prepare) {
                 match step {
-                    Step::PackageTool { path, sha256, .. } => {
+                    Step::PackageTool {
+                        path,
+                        sha256,
+                        linux_path,
+                        linux_sha256,
+                        ..
+                    } => {
                         wanted.insert(path.as_str(), Some(sha256));
+                        if let (Some(path), Some(pin)) = (linux_path, linux_sha256) {
+                            wanted.insert(path.as_str(), Some(pin));
+                        }
                     }
                     Step::InteriorCatalog {
                         path,

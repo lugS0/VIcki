@@ -76,13 +76,13 @@ Choose how to provide the required catalog.
 
 Choose **Review installation**. Confirm the destinations and native plugins. Check the generator name and SHA-256 before granting it permission to run under your user account. The scan uses four worker threads. The launcher shows elapsed time and stops the scanner after 90 minutes. You can cancel before installation. Only the validated catalog goes into `mods/six_mods/catalog/generated/`. Keep it private.
 
-You can select Six Vehicles in the same installation. On Windows, its optional asset importer has a separate permission. If either preparation fails, neither plugin is added. Existing files that differ are left in place. Use a fresh installation to keep a separate set of generated data.
+You can select Six Vehicles in the same installation. Its optional asset importer has a separate permission. If either preparation fails, neither plugin is added. Existing files that differ are left in place. Use a fresh installation to keep a separate set of generated data.
 
 ## Install Six Vehicles from the launcher
 
 1. Stop the game. Save the correct runtime and game folders in launcher settings. For a signed package, leave the matching `vodka-mod.json.sig` next to `vodka-mod.json`. Select the ZIP and JSON as described above. If you only need the plugin, leave **Real Car Logos** unchecked.
 2. Once any selected inputs are verified, choose **Review installation**. Check the publisher or reviewed build, runtime path, and destination list. The launcher uses the runtime's default `mods/` folder. A directory ending in `/` counts as one destination.
-3. Approve the native files only if you trust them. The optional Windows x64 import also needs separate permission to run `six-logos.exe`. It uses the original game files and verified local inputs to prepare about 3.1 GiB of assets. Like other native programs, the tool runs with your user permissions. The Linux launcher supports the plugin alone or with a previously verified import.
+3. Approve the native files only if you trust them. For an import, check the selected executable and its SHA-256 before granting separate permission. The launcher uses `tools/six-logos.exe` on Windows x64 and `tools/six-logos` on Linux x64. It uses the original game files and verified local inputs to prepare about 3.1 GiB of assets. Like other native programs, the tool runs with your user permissions.
 4. Choose **Install**. You can cancel during preparation or validation. On success, check the refreshed **Mods** list. The launcher leaves **Native mods** and your existing settings unchanged. New plugins can load the next time you play if native loading is enabled.
 
 On first install, the launcher can reuse identical files but leaves ownership with you. It stops on conflicting files, disabled copies outside its record, a plugin in an extra folder that would override the selection, or an unmanaged vehicle import. Back up manual installations and use a fresh runtime if needed.
@@ -98,7 +98,7 @@ Stop the game and open **Mods → Install mod**. The launcher reads `six-mods-in
 | Reuse generated data | Look for **Reuse verified files**. Intact compatible assets skip the tool, game scan and downloads. A changed data version, format, game build or input hash requires a fresh import. |
 | Uninstall | Review the installed package and confirm removal. The ZIP is unnecessary. Leave **Remove generated files** unchecked to keep those files. You can remove them separately later. |
 
-The launcher keeps player settings, saves, logs, streaming caches, verified downloads, pre-existing files and local edits. It leaves shared Core files in place if another Six plugin still needs them. A reinstall with retained vehicle data requires the matching **Real Car Logos** options. On Linux you can reuse verified assets from a managed Windows installation. Preparing or repairing the vehicle data requires Windows. Both platforms can regenerate the Interiors catalog.
+The launcher keeps player settings, saves, logs, streaming caches, verified downloads, pre-existing files and local edits. It leaves shared Core files in place if another Six plugin still needs them. A reinstall with retained vehicle data requires the matching **Real Car Logos** options. On Linux you can reuse verified assets from a managed Windows installation. For fresh imports and repairs on Linux, use a package and manifest with both importers. Older Windows-only packages can still install the plugin alone or reuse verified assets on Linux. Both platforms can regenerate the Interiors catalog.
 
 ## Write a native provider
 

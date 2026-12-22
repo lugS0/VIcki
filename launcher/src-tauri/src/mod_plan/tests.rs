@@ -5,6 +5,7 @@ use std::io::{Cursor, Write};
 
 const VEHICLES: &str = include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
 const WINDOWS: &str = "windows-x86_64";
+const LINUX: &str = "linux-x86_64";
 const GAME: &str = "1.0.2.1";
 const LOGOS: &str = "vehicles/real-car-logos";
 const NAMES: &str = "vehicles/real-car-logos/names";
@@ -65,7 +66,10 @@ fn catalog_generation_and_reuse_need_no_external_inputs_on_either_host() -> Resu
     assert!(reuse.catalog_generator().is_none());
     assert_eq!(reuse.downloads.len(), 1);
     assert!(reuse.requires_tool_approval);
-    assert!(resolve_for("linux-x86_64", &[EXISTING, LOGOS]).is_err());
+    let linux = resolve_for(LINUX, &[EXISTING, LOGOS])?;
+    assert!(linux.catalog_generator().is_none() && linux.tools_supported());
+    assert_eq!(linux.download_bytes, reuse.download_bytes);
+    assert_eq!(linux.tools().next().unwrap().0, "tools/six-logos");
     Ok(())
 }
 
@@ -129,6 +133,121 @@ fn catalog_requires_fixed_output_and_checks_both_packaged_files() -> Result<()> 
 
 fn fixture() -> Value {
     serde_json::from_str(VEHICLES).unwrap()
+}
+
+const IMPORTER: &str = "/components/1/features/0/prepare/0";
+
+fn dual_fixture() -> Value {
+    let mut doc = fixture();
+    let tool = doc.pointer_mut(IMPORTER).unwrap();
+    tool["linuxPath"] = json!("tools/six-logos");
+    tool["linuxSha256"] = json!("a".repeat(64));
+    doc
+}
+
+#[test]
+fn package_tool_plan_selects_only_the_host_binary() -> Result<()> {
+    let doc = dual_fixture();
+    let source = doc.pointer(IMPORTER).unwrap();
+    for (host, path, pin) in [
+        (WINDOWS, "path", "sha256"),
+        (LINUX, "linuxPath", "linuxSha256"),
+    ] {
+        let plan = resolve(inspect(&doc.to_string())?, &[NAMES.into()], host, GAME)?;
+        assert!(plan.requires_tool_approval && plan.tools_supported());
+        assert_eq!(plan.downloads.len(), 2);
+        assert_eq!(
+            plan.tools().collect::<Vec<_>>(),
+            [(
+                source[path].as_str().unwrap(),
+                source[pin].as_str().unwrap()
+            )]
+        );
+        let preview = serde_json::to_value(plan)?;
+        let tool = preview["manifest"].pointer(IMPORTER).unwrap();
+        assert_eq!(tool["platform"], host);
+        assert_eq!(tool["path"], source[path]);
+        assert_eq!(tool["sha256"], source[pin]);
+        assert!(tool.get("linuxPath").is_none() && tool.get("linuxSha256").is_none());
+    }
+    assert!(
+        resolve(
+            inspect(&doc.to_string())?,
+            &[LOGOS.into()],
+            "linux-aarch64",
+            GAME
+        )
+        .is_err()
+    );
+
+    let reuse = resolve_inner(inspect(VEHICLES)?, &[LOGOS.into()], LINUX, GAME, true)?;
+    assert!(!reuse.tools_supported());
+    assert!(resolve(inspect(VEHICLES)?, &["vehicles".into()], LINUX, GAME)?.tools_supported());
+    let mut native = fixture();
+    let tool = native.pointer_mut(IMPORTER).unwrap();
+    tool["platform"] = json!(LINUX);
+    tool["path"] = json!("tools/six-logos");
+    assert!(
+        resolve(inspect(&native.to_string())?, &[LOGOS.into()], LINUX, GAME)?.tools_supported()
+    );
+    assert!(preview(&native.to_string(), &[LOGOS]).is_err());
+    Ok(())
+}
+
+#[test]
+fn both_platforms_are_validated_even_for_unselected_features() {
+    for field in ["linuxPath", "linuxSha256"] {
+        let mut doc = dual_fixture();
+        doc.pointer_mut(IMPORTER)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(inspect(&doc.to_string()).is_err());
+    }
+    for (field, value) in [
+        ("linuxPath", json!("tools/../outside")),
+        ("linuxPath", json!("tools/six-logos.exe")),
+        ("linuxPath", json!("tools/SIX-LOGOS.exe/bin")),
+        ("linuxPath", json!("other/bin")),
+        ("linuxSha256", json!("A".repeat(64))),
+        ("linuxSha256", json!("bad")),
+    ] {
+        let mut doc = dual_fixture();
+        doc.pointer_mut(IMPORTER).unwrap()[field] = value;
+        assert!(preview(&doc.to_string(), &["core"]).is_err(), "{field}");
+    }
+    let mut doc = dual_fixture();
+    let tool = doc.pointer_mut(IMPORTER).unwrap();
+    tool["linuxPath"] = Value::Null;
+    tool["linuxSha256"] = Value::Null;
+    assert!(inspect(&doc.to_string()).is_err());
+    let mut doc = dual_fixture();
+    let tool = doc.pointer_mut(IMPORTER).unwrap();
+    tool["platform"] = json!(LINUX);
+    tool["path"] = json!("tools/another");
+    assert!(inspect(&doc.to_string()).is_err());
+
+    let mut all: Value = serde_json::from_str(SIX_MODS).unwrap();
+    all.pointer_mut(IMPORTER).unwrap()["linuxPath"] = json!("tools/six-catalog");
+    assert!(inspect(&all.to_string()).is_err());
+}
+
+#[test]
+fn signed_rebuild_can_change_both_pins_but_not_the_tool_set() -> Result<()> {
+    let reference = || inspect(&dual_fixture().to_string());
+    let mut updated = dual_fixture();
+    let tool = updated.pointer_mut(IMPORTER).unwrap();
+    tool["sha256"] = json!("b".repeat(64));
+    tool["linuxSha256"] = json!("c".repeat(64));
+    let rebuilt = inspect(&updated.to_string())?;
+    assert!(rebuilt.matches_recipe(reference()?, true)?);
+    assert!(!rebuilt.matches_recipe(reference()?, false)?);
+    assert!(!rebuilt.matches_recipe(inspect(VEHICLES)?, true)?);
+    assert!(!inspect(VEHICLES)?.matches_recipe(reference()?, true)?);
+    updated.pointer_mut(IMPORTER).unwrap()["linuxPath"] = json!("tools/other");
+    assert!(!inspect(&updated.to_string())?.matches_recipe(reference()?, true)?);
+    Ok(())
 }
 
 fn preview(text: &str, choices: &[&str]) -> Result<Value> {
@@ -454,6 +573,41 @@ fn rejects_unsafe_or_overlapping_destinations_on_every_host() {
         );
         assert!(inspect(&doc).is_err(), "{field}");
     }
+}
+
+#[test]
+fn preflight_requires_both_pinned_importers_regardless_of_host() -> Result<()> {
+    let mut doc = dual_fixture();
+    doc["components"][0]["install"] = json!([{"from":"mods/core.dll","to":"mods/core.dll"}]);
+    let hash = |bytes: &[u8]| json!(format!("{:x}", Sha256::digest(bytes)));
+    let windows = "tools/six-logos.exe";
+    let linux = "tools/six-logos";
+    let tool = doc.pointer_mut(IMPORTER).unwrap();
+    tool["sha256"] = hash(windows.as_bytes());
+    tool["linuxSha256"] = hash(linux.as_bytes());
+    for missing in [Some(windows), Some(linux), None] {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["mods/core.dll", "optional/six_vehicles.asi", windows, linux] {
+            if Some(name) != missing {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+                zip.write_all(name.as_bytes())?;
+            }
+        }
+        let bytes = zip.finish()?.into_inner();
+        doc["package"]["sha256"] = hash(&bytes);
+        let verify = |doc: &Value| inspect(&doc.to_string())?.verify_package(&bytes);
+        if let Some(path) = missing {
+            assert!(verify(&doc).unwrap_err().to_string().contains(path));
+        } else {
+            verify(&doc)?;
+            for (field, path) in [("sha256", windows), ("linuxSha256", linux)] {
+                let mut bad = doc.clone();
+                bad.pointer_mut(IMPORTER).unwrap()[field] = hash(b"wrong");
+                assert!(verify(&bad).unwrap_err().to_string().contains(path));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]

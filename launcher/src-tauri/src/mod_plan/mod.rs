@@ -100,6 +100,20 @@ enum Step {
         platform: String,
         path: String,
         sha256: String,
+        #[serde(
+            rename = "linuxPath",
+            default,
+            deserialize_with = "present_string",
+            skip_serializing_if = "Option::is_none"
+        )]
+        linux_path: Option<String>,
+        #[serde(
+            rename = "linuxSha256",
+            default,
+            deserialize_with = "present_string",
+            skip_serializing_if = "Option::is_none"
+        )]
+        linux_sha256: Option<String>,
         args: Vec<Argument>,
     },
     CopyZipMember {
@@ -107,6 +121,11 @@ enum Step {
         member: String,
         to: String,
     },
+}
+
+// Missing fields preserve legacy recipes. Explicit null is never a tool pin or path.
+fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -276,7 +295,24 @@ fn resolve_inner(
                 !i.optional || selected.contains(&format!("{}/{}/{}", c.id, f.id, i.id))
             });
             for step in &mut f.prepare {
-                if let Step::PackageTool { platform, args, .. } = step {
+                if let Step::PackageTool {
+                    platform,
+                    path,
+                    sha256,
+                    linux_path,
+                    linux_sha256,
+                    args,
+                } = step
+                {
+                    // The full manifest retains both pins for preflight. The plan
+                    // exposes only the executable that the user will approve.
+                    if let (Some(native), Some(pin)) = (linux_path.take(), linux_sha256.take())
+                        && host == "linux-x86_64"
+                    {
+                        *platform = host.to_owned();
+                        *path = native;
+                        *sha256 = pin;
+                    }
                     ensure!(
                         platform == host
                             || (allow_reuse

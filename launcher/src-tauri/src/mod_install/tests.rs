@@ -150,12 +150,56 @@ fn cancel_reaps_a_running_tool_before_returning() -> Result<()> {
 }
 
 #[test]
+fn checks_only_required_archives_for_the_selected_game() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut config = crate::Config::default();
+    config.paths.game_dir = dir.path().to_owned();
+    #[cfg(target_os = "linux")]
+    {
+        config.linux.game_file = dir.path().join("Custom.EXE");
+        fs::write(&config.linux.game_file, b"fixture")?;
+    }
+    #[cfg(windows)]
+    fs::write(dir.path().join(crate::config::GAME_EXE), b"fixture")?;
+    let identity = dir.path().join("MicrosoftGame.Config");
+    fs::write(
+        &identity,
+        format!(r#"<Identity Version="{}"/>"#, env!("SIX_GAME_VERSION")),
+    )?;
+    fs::write(dir.path().join("levels.rpf"), b"fixture")?;
+    fs::create_dir_all(dir.path().join("data/ttdb/vehicles"))?;
+    for name in [
+        "data.rpf",
+        "packs.rpf",
+        "data/ttdb/vehicles/ttdb_vehicles.ttpf",
+        "data/ttdb/vehicles/ttdb_vehicles_loose_0_1.ttpf",
+        "data/ttdb/vehicles/ttdb_vehicles_loose_1_1.ttpf",
+    ] {
+        fs::write(dir.path().join(name), b"fixture")?;
+    }
+    assert_eq!(game_folder(&config, false, true)?, dir.path());
+    assert!(game_folder(&config, true, true).is_err());
+    fs::write(dir.path().join("common.rpf"), b"fixture")?;
+    assert_eq!(game_folder(&config, true, true)?, dir.path());
+    fs::remove_file(dir.path().join("packs.rpf"))?;
+    assert_eq!(game_folder(&config, true, false)?, dir.path());
+    assert!(game_folder(&config, false, true).is_err());
+    fs::write(identity, r#"<Identity Version="0.0.0.0"/>"#)?;
+    assert!(game_folder(&config, true, false).is_err());
+    Ok(())
+}
+
+#[test]
 #[ignore = "Set VODKA_TEST_MOD_ZIP and VODKA_TEST_GAME_FOLDER for a full offline scan"]
 fn live_six_interiors_install() -> Result<()> {
+    isolated_install(check_six_interiors)
+}
+
+fn isolated_install(check: fn(&Path) -> Result<()>) -> Result<()> {
     #[cfg(windows)]
     {
         let dir = tempfile::tempdir()?;
-        check_six_interiors(dir.path())
+        check(dir.path())
     }
     #[cfg(target_os = "linux")]
     {
@@ -164,7 +208,7 @@ fn live_six_interiors_install() -> Result<()> {
             |child, _| {
                 child.arg("--ignored").env_remove("VODKA_DEV_ROOT");
             },
-            |dir| check_six_interiors(dir).unwrap(),
+            |dir| check(dir).unwrap(),
         );
         Ok(())
     }
@@ -182,22 +226,7 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
     fs::write(&manifest, text)?;
     let cache = dir.join("cache");
     let pkg = Package::open(&manifest, &zip, text, &["interiors".into()], None)?;
-    let runtime = dir.join("install");
-    #[cfg(windows)]
-    fs::create_dir(&runtime)?;
-    #[cfg(target_os = "linux")]
-    {
-        let linux = runtime.join("linux");
-        fs::create_dir(&linux)?;
-        fs::create_dir(runtime.join("shader-replace"))?;
-        for (name, script) in [
-            ("common.sh", include_str!("../../../../linux/common.sh")),
-            ("setup.sh", include_str!("../../../../linux/setup.sh")),
-            ("run.sh", include_str!("../../../../linux/run.sh")),
-        ] {
-            fs::write(linux.join(name), script.replace("\r\n", "\n"))?;
-        }
-    }
+    let runtime = test_runtime(dir)?;
     let mut config = Config::default();
     config.paths.larp_exe = runtime.join("vodka.exe");
     fs::write(&config.paths.larp_exe, b"fixture")?;
@@ -303,10 +332,33 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
+fn test_runtime(dir: &Path) -> Result<PathBuf> {
+    let runtime = dir.join("install");
+    #[cfg(windows)]
+    fs::create_dir(&runtime)?;
+    #[cfg(target_os = "linux")]
+    {
+        let linux = runtime.join("linux");
+        fs::create_dir(&linux)?;
+        fs::create_dir(runtime.join("shader-replace"))?;
+        for (name, script) in [
+            ("common.sh", include_str!("../../../../linux/common.sh")),
+            ("setup.sh", include_str!("../../../../linux/setup.sh")),
+            ("run.sh", include_str!("../../../../linux/run.sh")),
+        ] {
+            fs::write(linux.join(name), script.replace("\r\n", "\n"))?;
+        }
+    }
+    Ok(runtime)
+}
+
 #[test]
 #[ignore = "Requires the reviewed Six Mods package, v1.7 inputs and a local game folder"]
 fn offline_six_vehicles_install() -> Result<()> {
+    isolated_install(check_six_vehicles)
+}
+
+fn check_six_vehicles(dir: &Path) -> Result<()> {
     let env = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
@@ -323,19 +375,17 @@ fn offline_six_vehicles_install() -> Result<()> {
     };
     let open =
         |choice: &str| Package::open(&manifest_path, &zip, &text, &[choice.to_owned()], None);
-    let dir = tempfile::tempdir()?;
-    let runtime = dir.path().join("Test runtime");
-    let cache = dir.path().join("inputs");
-    fs::create_dir(&runtime)?;
+    let runtime = test_runtime(dir)?;
+    let cache = dir.join("inputs");
     fs::create_dir(&cache)?;
     let mut config = Config::default();
     config.paths.larp_exe = runtime.join("vodka.exe");
     fs::write(&config.paths.larp_exe, b"fixture")?;
     config.paths.game_dir = env("VODKA_TEST_GAME_FOLDER")?;
-    let ini = dir.path().join("launcher-config.json");
+    let ini = dir.join("launcher-config.json");
     let bytes = serde_json::to_vec(&config)?;
     fs::write(&ini, &bytes)?;
-    let launcher = Launcher::new(dir.path().to_owned());
+    let launcher = Launcher::new(dir.to_owned());
     let settings = runtime.join("mods/six_mods/vehicles.json");
     fs::create_dir_all(settings.parent().unwrap())?;
     fs::write(&settings, b"player settings")?;
@@ -362,6 +412,13 @@ fn offline_six_vehicles_install() -> Result<()> {
     assert_eq!((core.installed, core.reused), (10, 0));
     assert!(!runtime.join("mods/six_vehicles.asi").exists());
     let pkg = open(selector)?;
+    let tool = pkg.preview(&config)?.tool.unwrap();
+    let expected = if cfg!(windows) {
+        "tools/six-logos.exe"
+    } else {
+        "tools/six-logos"
+    };
+    assert_eq!(tool.path, expected);
     let inputs = &pkg.plan.downloads;
     let logos = cache.join(&inputs[0].sha256);
     fs::write(&logos, b"changed")?;

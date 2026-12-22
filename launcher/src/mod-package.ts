@@ -9,7 +9,7 @@ type Source = { sha256: string; url: string; bytes: number }
 type Input = Source & { id: string; version: string; optional: boolean }
 type Feature = {
   id: string; name: string; optional: boolean; inputs: Input[]
-  prepare: { type: string; path?: string; linuxPath?: string; platform?: string }[]
+  prepare: { type: string; path?: string; sha256?: string; linuxPath?: string; platform?: string }[]
 }
 type Component = { id: string; name: string; requires: string[]; features: Feature[] }
 type Catalog = {
@@ -198,8 +198,10 @@ function components(session: ModPackage, busy: boolean) {
       const inputs = f.inputs.filter(i => i.optional).map(i =>
         choice(key + '/' + i.id, baseName(i.url), formatBytes(i.bytes))).join('')
       const tool = f.prepare.find(step => step.type === 'package-tool')
+      // Before the first selection we have the catalog but no host plan.
+      const platform = tool?.linuxPath ? session.plan?.platform ?? `${tool.platform} / linux-x86_64` : tool?.platform
       const size = f.inputs.reduce((sum, i) => sum + (i.optional ? 0 : i.bytes), 0)
-      const note = reused ? t('Reuse verified files') : [size && formatBytes(size), tool?.platform].filter(Boolean).join(' · ')
+      const note = reused ? t('Reuse verified files') : [size && formatBytes(size), platform].filter(Boolean).join(' · ')
       return `<div class="mod-options">${choice(key, f.name, note, selected && !f.optional)}
         ${enabled && inputs ? `<div class="mod-options">${inputs}</div>` : ''}</div>`
     }).join('')
@@ -241,7 +243,12 @@ function summary(session: ModPackage, busy: boolean) {
   const { review, checking, plan, result, error } = session
   const { bytes, missing } = session.transfer()
   const tools = plan?.manifest.components.flatMap(c => c.features.flatMap(f =>
-    f.prepare.filter(s => s.path && (s.type === 'package-tool' || s.type === 'interior-catalog'))))
+    f.prepare.flatMap(step => {
+      if (step.type === 'package-tool' && step.path) return [step.path]
+      if (step.type !== 'interior-catalog') return []
+      const path = plan.platform === 'linux-x86_64' ? step.linuxPath : step.path
+      return path ? [path] : []
+    })))
   let action = ''
   if (session.batch) {
     action = `<div id="mod-pkg-progress" role="status">${progressContent(session)}</div>`
@@ -271,7 +278,7 @@ function summary(session: ModPackage, busy: boolean) {
       <div><dt>${tx('New downloads')}</dt><dd>${esc(formatBytes(bytes))}</dd></div>
       <div><dt>${tx('Estimated output')}</dt><dd>${esc(formatBytes(plan.estimatedOutputBytes))}</dd></div>
       </dl>` : ''}
-    ${tools?.map(tool => `<p class="mod-caution">${tx('Tool requires approval')}<br>${text(plan?.platform === 'linux-x86_64' && tool.linuxPath ? tool.linuxPath : tool.path!)}</p>`).join('') ?? ''}
+    ${tools?.map(path => `<p class="mod-caution">${tx('Tool requires approval')}<br>${text(path)}</p>`).join('') ?? ''}
     ${busy && !session.batch ? `<p role="status">${tx('Stop the current operation before changing mods.')}</p>` : ''}
     ${error ? `<p role="alert" class="mod-caution">${text(error)}</p>` : ''}
     ${action}

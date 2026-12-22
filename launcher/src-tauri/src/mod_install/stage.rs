@@ -140,7 +140,11 @@ pub(super) fn prepare(
     let mut budget = MAX_PACKAGE_BYTES as u64;
     let staged = work.join("stage");
     if let (Some(tool), Some(game)) = (&preview.tool, &preview.game_dir) {
-        let exe = work.join("tools/six-logos.exe");
+        ensure!(
+            package.plan.tools_supported(),
+            "Unsupported vehicle importer."
+        );
+        let exe = work.join(&tool.path);
         member(&mut archive, &tool.path, &exe, &mut budget, cancel)?;
         let output = work.join("prepared");
         let inventory = vehicles::generate(

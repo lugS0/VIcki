@@ -172,8 +172,8 @@ impl Snapshot {
     fn reuse(&self, plan: &Plan) -> Result<Vec<String>> {
         let reused = self.compatible_assets(plan)?;
         ensure!(
-            cfg!(windows) || plan.downloads.is_empty() || reused.iter().any(|id| id == LOGOS),
-            "Preparing or repairing Real Car Logos requires Windows. Only intact compatible data can be reused on Linux."
+            plan.tools_supported() || reused.iter().any(|id| id == LOGOS),
+            "This package only includes the Windows importer. Use a package with a Linux importer to prepare or repair Real Car Logos, or reuse intact compatible data."
         );
         Ok(reused)
     }

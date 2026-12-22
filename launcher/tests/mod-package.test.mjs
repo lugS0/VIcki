@@ -26,7 +26,7 @@ const manifest = readFileSync(new URL('../../docs/examples/six-vehicles/vodka-mo
 const catalog = JSON.parse(manifest)
 Object.assign(catalog.components[0], { requires: [], features: [] })
 const feature = catalog.components[1].features[0]
-const plan = { manifest: catalog, downloads: feature.inputs, estimatedOutputBytes: feature.estimatedOutputBytes }
+const plan = { platform: 'windows-x86_64', manifest: catalog, downloads: feature.inputs, estimatedOutputBytes: feature.estimatedOutputBytes }
 const [logos, names] = feature.inputs
 const vehicles = 'vehicles/real-car-logos'
 const all = vehicles + '/names'
@@ -86,6 +86,8 @@ test('the review escapes untrusted text, lists the actual sources and translates
     assert.ok(view.includes(names.url))
     assert.ok(view.includes(logos.sha256))
     assert.match(view, /tools\/six-logos\.exe/)
+    assert.match(view, /windows-x86_64/)
+    assert.doesNotMatch(view, /linux-x86_64/)
     assert.match(view, /https:\/\/site\.example\/ZIP\?1&amp;2/)
     assert.doesNotMatch(view, /<script>|<iframe>|<svg onload|href=/)
     assert.match(renderPackage(pkg, true), /id="mod-pkg-fetch"[^>]+disabled/)
@@ -548,12 +550,21 @@ test('catalog choices replan, stale pickers cannot restore a deselected path and
   await click('back')
 })
 
-test('mixed Interiors and Vehicles need separate native, generator and vehicle tool permissions', async () => {
+async function mixedInstall(platform) {
   let html, install
   const { click, select, grant, installButton } = mountInstaller(view => { html = view }, async () => {})
   const files = ['vodka-mod.json', 'six.zip']
   const downloads = [...generator.inputs, logos, names]
-  const approval = { ...preview, catalog: generated, inputs: downloads.map(d => d.sha256) }
+  const resolved = structuredClone(combined)
+  const importer = resolved.components.find(c => c.id === 'vehicles').features[0].prepare[0]
+  const linux = platform === 'linux-x86_64'
+  const tool = linux ? { path: importer.linuxPath, sha256: importer.linuxSha256 }
+    : { path: importer.path, sha256: importer.sha256 }
+  Object.assign(importer, tool, { platform })
+  delete importer.linuxPath
+  delete importer.linuxSha256
+  const catalog = linux ? { ...generated, path: script.linuxPath, sha256: script.linuxSha256 } : generated
+  const approval = { ...preview, tool, catalog, inputs: downloads.map(d => d.sha256) }
   const result = Promise.withResolvers()
   globalThis.picker = () => files.shift()
   globalThis.backend = (name, args) => {
@@ -561,7 +572,7 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
     assert.ok(!('catalogPath' in args))
     switch (name) {
       case 'review_mod_package': return { manifest: combinedManifest, catalog: combined, trust: 'pinned' }
-      case 'plan_mod_install': return { manifest: combined, downloads, estimatedOutputBytes: 11000000 }
+      case 'plan_mod_install': return { manifest: resolved, platform, downloads, estimatedOutputBytes: 11000000 }
       case 'mod_dependency_status': return { cached: approval.inputs, manual: [] }
       case 'preview_mod_install': return approval
       case 'install_mod_package':
@@ -573,9 +584,28 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
   await openModPackage()
   await click('manifest')
   await click('zip')
+  assert.match(html, /windows-x86_64 \/ linux-x86_64/)
   await select(all)
   await select('interiors')
+  assert.ok(html.includes(platform))
+  assert.ok(html.includes(tool.path))
+  assert.doesNotMatch(html, linux ? /windows-x86_64|six-logos\.exe/ : /linux-x86_64/)
+  for (const mismatch of ['path', 'sha256', 'platform']) {
+    approval.tool = { ...tool }
+    if (mismatch === 'path') approval.tool.path += '.other'
+    if (mismatch === 'sha256') approval.tool.sha256 = 'f'.repeat(64)
+    if (mismatch === 'platform') importer.platform = linux ? 'windows-x86_64' : 'linux-x86_64'
+    await click('preview')
+    assert.match(html, /Review your selection again/)
+    assert.doesNotMatch(html, /mod-consent|mod-pkg-install/)
+    importer.platform = platform
+    await click('retry')
+  }
+  approval.tool = tool
   await click('preview')
+  assert.ok(html.includes(t('Run {0} offline with my full user permissions.', linux ? 'six-logos' : 'six-logos.exe')))
+  assert.ok(html.includes(tool.sha256))
+  if (linux) assert.doesNotMatch(html, /six-logos\.exe|six-catalog\.exe/)
   await grant('native')
   await grant('tool')
   assert.equal(installButton.disabled, true)
@@ -592,8 +622,8 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
   assert.equal(installButton.disabled, false)
   await click('install')
   assert.deepEqual(install.selections, ['vehicles', vehicles, all, 'interiors'])
-  assert.equal(install.approvedGenerator, script.sha256)
-  assert.equal(install.approvedTool, sha256)
+  assert.equal(install.approvedGenerator, catalog.sha256)
+  assert.equal(install.approvedTool, tool.sha256)
   assert.equal(install.approveNative, true)
   install.onProgress.onmessage({ batch: install.batch, stage: 'scanning' })
   assert.match(html, /Scanning game files…/)
@@ -605,7 +635,11 @@ test('mixed Interiors and Vehicles need separate native, generator and vehicle t
   await tick()
   assert.match(html, /New 5 · Reused 2/)
   await click('back')
-})
+}
+
+for (const platform of ['windows-x86_64', 'linux-x86_64']) {
+  test(`mixed installation binds separate native, generator and importer permissions on ${platform}`, () => mixedInstall(platform))
+}
 
 const managed = {
   version: '0.0.9', runtime: 'C:/<runtime>', receiptSha256: '3'.repeat(64),
@@ -618,7 +652,7 @@ const managedManifest = structuredClone(combined)
 for (const c of managedManifest.components) {
   for (const f of c.features) Object.assign(f, { inputs: [], prepare: [] })
 }
-const managedPlan = { manifest: managedManifest, downloads: [], estimatedOutputBytes: 0, reusedAssets }
+const managedPlan = { platform: 'linux-x86_64', manifest: managedManifest, downloads: [], estimatedOutputBytes: 0, reusedAssets }
 const managedPreview = {
   ...preview, tool: null, catalog: null, gameDir: null, inputs: [], reusedAssets,
   stateSha256: 'a'.repeat(64),
@@ -688,7 +722,7 @@ test('managed update and repair restore installed choices, skip verified assets 
   })
   assert.match(html, /data-package-choice="vehicles\/real-car-logos\/names"[^>]*checked disabled/)
   assert.match(html, /Reuse verified files/)
-  assert.doesNotMatch(html, /mod-pkg-fetch|Tool requires approval|six-catalog|six-logos/)
+  assert.doesNotMatch(html, /mod-pkg-fetch|Tool requires approval|six-catalog|six-logos|windows-x86_64|linux-x86_64/)
   await select('vehicles', false)
   assert.deepEqual(planned.selections, managed.selections)
   await click('catalog')

@@ -232,10 +232,13 @@ async function previewInstall(session: ModPackage) {
     const plan = session.plan!
     const reused = plan.reusedAssets ?? []
     const actual = preview.reusedAssets ?? []
-    const expectTool = plan.manifest.components.some(c => c.id === 'vehicles' &&
-      c.features.some(f => f.id === 'real-car-logos')) && !reused.includes('vehicles/real-car-logos')
-    if (reused.length !== actual.length || reused.some(key => !actual.includes(key)) ||
-      expectTool !== !!preview.tool || (preview.tool && !preview.gameDir) ||
+    const logos = plan.manifest.components.find(c => c.id === 'vehicles')?.features.find(f => f.id === 'real-car-logos')
+    const importer = logos?.prepare.find(step => step.type === 'package-tool')
+    const toolMatches = logos && !reused.includes('vehicles/real-car-logos')
+      ? preview.gameDir && preview.tool && importer?.path && importer.sha256 && importer.platform === plan.platform &&
+        importer.path === preview.tool.path && importer.sha256 === preview.tool.sha256
+      : !preview.tool
+    if (!toolMatches || reused.length !== actual.length || reused.some(key => !actual.includes(key)) ||
       (session.catalogPath && reused.includes('interiors/catalog'))) {
       throw new Error(t('The required tools or files changed. Review your selection again.'))
     }

@@ -1,6 +1,6 @@
 # Six VODKA Modding API
 
-Use this guide to build a native plugin that offers replacement assets to Six VODKA. The runtime discovers **versioned exports on your DLL or ASI**. It supplies the callbacks, reads the original assets and applies accepted changes. A standalone provider needs neither Six Core nor a launcher installation recipe.
+Use this guide to build a native plugin that uses host services or supplies replacement assets to Six VODKA. The runtime discovers **versioned exports on your DLL or ASI**. It supplies the callbacks, reads the original assets and applies accepted changes. A standalone provider needs neither Six Core nor a launcher installation recipe.
 
 **Status** — Experimental v1 interfaces on the Windows x64 runtime, targeting game build `1.0.2.1`. A native Linux launcher still installs Windows game plugins. The `v1` suffix describes an individual binary contract (ABI) independently of the launcher, the game and the mod release version. Restart after adding, changing or removing a plugin.
 
@@ -8,6 +8,7 @@ Use this guide to build a native plugin that offers replacement assets to Six VO
 
 | I want to… | Interface | Example or reference |
 | --- | --- | --- |
+| Log messages, store settings or receive startup and shutdown events | [`vodka_plugin_init_v1`](mod-host.md) | [C and C++](examples/host_plugin.c) and [Rust](examples/host_plugin.rs) |
 | Change an existing label | `vodka_text_v1` | [C example](examples/text_provider.c) and [translation rules](asset-mods.md#plain-text-labels) |
 | Replace bytes in a texture pool | `vodka_texture_ranges_v1` | [Rust example](examples/texture_provider.rs) and [pool rules](texture-mods.md) |
 | Supply a replacement model or prop | `vodka_assets_v1`, optional `vodka_asset_key64_v1` | [RSC8 and stream identities](asset-mods.md#streamed-resources) |
@@ -41,15 +42,16 @@ For a real plugin, supply a verified key and original wording for each intended 
 ## Runtime contract
 
 1. **Discovery.** The [loader](../apps/larp/src/mods.rs) considers `LARP_MODS_DIR` first, then the default `mods` directory. It sorts files within each folder. The first occurrence of a filename wins, ignoring ASCII case, even when that file fails to load. A successfully loaded ViceHook can take over adjacent ASIs. Only modules directly loaded by VODKA participate in export discovery. Use a unique filename and keep unrelated DLL dependencies out of the scan folders.
-2. **Registration.** VODKA looks up exact export names. Missing exports are skipped. The [runtime](../apps/larp/src/run.rs) prepares asset, metadata and text catalogs before the game starts. Texture providers are queried on each eligible pool open. Modules remain loaded until process exit. There is no general initialization, tick, unload or hot-reload callback in v1.
+2. **Registration.** VODKA looks up exact export names. Optional [host initialization](mod-host.md) runs first. A missing init export leaves provider discovery unchanged. Returning false skips the module’s providers. The [runtime](../apps/larp/src/run.rs) prepares asset, metadata and text catalogs before the game starts. Texture providers are queried on each eligible pool open. Modules remain loaded until process exit. Tick, unload and hot reload remain outside this contract.
 3. **Emission.** Call the supplied function synchronously on the calling thread with the original context. Supply readable bytes until it returns. Stop on a false result and return false. Return true only for a complete contribution. The host validates the batch. A successful emission alone never guarantees a match in the game.
-4. **Lifetime.** Never retain the input pointers, callback, context, source handle or output buffer. The host copies offered bytes. A stream resolver is the exception in the other direction — the host keeps your function pointer. Keep its backing state valid and thread safe for the process lifetime. Keep accepted loose files unchanged. Avoid blocking operations or recursive game calls on the loading path.
+4. **Lifetime.** The initialization table and its context remain valid for the process. Provider calls have shorter lifetimes. Never retain provider input pointers, emit callbacks, contexts, source handles or output buffers. The host copies offered bytes. A stream resolver is the exception in the other direction — the host keeps your function pointer. Keep its backing state valid and thread safe for the process lifetime. Keep accepted loose files unchanged. Avoid blocking operations or recursive game calls on the loading path.
 5. **Compatibility.** Verify the stock identity and expected original content. Decline unknown data and tolerate other providers. Keep exceptions and Rust panics inside your module. Native code runs in the game process with full user permissions. There is no sandbox or recovery guarantee after an invalid pointer or a crash.
 
 The [C/C++ header](examples/vodka_mod_api.h) gives the full declarations. Use C linkage, `WINAPI`, C `bool`, byte counts in `size_t` and fixed-width integers. In Rust use `extern "system"`, `usize` for sizes and exact unmangled names as in the [texture sample](examples/texture_provider.rs). Use the supplied lengths for spans. Do not assume a trailing zero.
 
 | Header switch | Accepted data and limits | How to confirm use |
 | --- | --- | --- |
+| `VODKA_ENABLE_HOST` | [Host v1](mod-host.md) and optional service tables | Look for `sample ready` with the example plugin. |
 | `VODKA_ENABLE_TEXT` | Nonzero key and two plain UTF-8 spans, each 1–4,096 bytes. Up to 32,768 distinct pairs and 8 MiB total. A conflicting replacement rejects the later batch. | `plain text override matched` |
 | `VODKA_ENABLE_TEXTURE_RANGES` | Absolute, non-overlapping, fixed-length spans in an existing `.ttpf`. Up to 8,192 ranges and 64 MiB per open across providers. Never close the borrowed stock handle. | `texture ranges active` |
 | `VODKA_ENABLE_ASSETS` | Up to 4,096 stream keys and 8,192 decoded blocks. Changes to decoded blocks must match the original bytes and length, with a 64 MiB replacement budget. Earlier conflicting offers win. | `loose resource registered` for a stream. Test a decoded edit and unchanged control separately. |
@@ -62,7 +64,7 @@ The [C/C++ header](examples/vodka_mod_api.h) gives the full declarations. Use C 
 
 For gameplay plugins built on Six Core, match `SIX_CORE_ABI_VERSION` in the SDK for the installed Core. Check the table version before using `SixCoreApiV1`. The `PluginVTableV1` callbacks for ticks, save-slot changes and shutdown belong to that SDK. A VODKA-only provider cannot assume they exist. Keep game-specific rules in the plugin or its shared library.
 
-For distribution, manual native loading works independently of the signed Six Mods catalog. The launcher limits managed installs to reviewed components, publishers and actions. Adding a manifest does not register an arbitrary installer. See [the API proposals](modding-api-proposals.md) for a possible common host interface and future packaging support.
+For distribution, manual native loading works independently of the signed Six Mods catalog. The launcher limits managed installs to reviewed components, publishers and actions. Adding a manifest does not register an arbitrary installer. See [the API proposals](modding-api-proposals.md) for proposed game services and future packaging support.
 
 ### Implementation and regression tests
 

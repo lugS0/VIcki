@@ -80,7 +80,7 @@ Reading this from a ZIP? [Open this section on GitHub](https://github.com/lugS0/
 | Remap actions or set up a controller | [Controls](docs/controls.md) |
 | Tune image quality, HDR or frame generation | [Graphics](docs/graphics.md) |
 | Install, update or remove plugins | [Modding guide](docs/modding.md) |
-| Build a native plugin | [Six VODKA Modding API](docs/modding-api.md) · [C/C++ header](docs/examples/vodka_mod_api.h) · [Proposed extensions](docs/modding-api-proposals.md) |
+| Build a native plugin | [Six VODKA Modding API](docs/modding-api.md) · [Host services](docs/mod-host.md) · [C/C++ header](docs/examples/vodka_mod_api.h) · [Rust SDK](crates/vodka-mod-api) · [Proposed extensions](docs/modding-api-proposals.md) |
 | Investigate stutter, startup errors or crashes | [Performance](docs/performance.md) · [Troubleshooting](docs/troubleshooting.md) |
 
 ## Build from source

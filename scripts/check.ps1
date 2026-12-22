@@ -44,7 +44,7 @@ try {
         Invoke-Check $cargo @(
             'test', '--locked', '--lib',
             '-p', 'larp-core', '-p', 'larp-loader', '-p', 'larp-pipeline', '-p', 'larp-formats',
-            '-p', 'larp-deflate', '-p', 'larp-opus',
+            '-p', 'larp-deflate', '-p', 'larp-opus', '-p', 'vodka-mod-api',
             '-p', 'larp-gpu', '-p', 'larp-shader', '-p', 'larp-hle', '-p', 'larp-game', '-p', 'larp-ultrawide'
         )
         Invoke-Check $cargo @('test', '--locked', '-p', 'larp')

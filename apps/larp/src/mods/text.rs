@@ -30,6 +30,11 @@ static PROVIDERS: Mutex<Vec<(String, Query)>> = Mutex::new(Vec::new());
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static OVERRIDES: OnceLock<Overrides> = OnceLock::new();
 
+#[cfg(test)]
+pub(super) fn provider_count() -> usize {
+    PROVIDERS.lock().unwrap().len()
+}
+
 #[cfg(windows)]
 pub(super) unsafe fn discover(module: *mut c_void, name: String) {
     #[link(name = "kernel32")]

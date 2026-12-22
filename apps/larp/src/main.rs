@@ -438,7 +438,11 @@ fn main() -> Result<()> {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
             }
-            run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
+            let result = run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args);
+            if execute {
+                mods::host::shutdown();
+            }
+            result
         }
         Command::Config => show_config(),
         Command::Nvprofile => {

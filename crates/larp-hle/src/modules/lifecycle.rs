@@ -31,6 +31,20 @@ fn routines() -> MutexGuard<'static, Vec<(usize, Routine, usize)>> {
 /// How long the console lets suspend routines run before it ends the title.
 const SUSPEND_DEADLINE: Duration = Duration::from_secs(1);
 
+static SHUTDOWN_OBSERVER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Optional host notification on orderly exit. The observer must handle
+/// concurrent exit paths. Never call it from the suspend deadline thread.
+pub fn set_shutdown_observer(observer: fn()) {
+    let _ = SHUTDOWN_OBSERVER.set(observer);
+}
+
+pub(super) fn notify_shutdown() {
+    if let Some(observer) = SHUTDOWN_OBSERVER.get() {
+        observer();
+    }
+}
+
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
 pub extern "system" fn RegisterAppStateChangeNotification(
@@ -263,6 +277,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
         for (_, routine, context) in suspend {
             routine(1, context as *mut c_void);
         }
+        notify_shutdown();
         finish("suspended");
     });
     std::thread::spawn(move || {

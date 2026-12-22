@@ -1,6 +1,6 @@
-/* Six VODKA native provider API, v1. See ../modding-api.md.
+/* Six VODKA native plugin API, v1. See ../modding-api.md.
  * Include from a Windows x64 DLL or ASI. Define only the exports you use.
- * Counts are bytes. All input spans and host callbacks are borrowed. */
+ * Counts are bytes. Provider spans and emit callbacks are borrowed. See ../mod-host.md. */
 #ifndef SIX_VODKA_MOD_API_H
 #define SIX_VODKA_MOD_API_H
 
@@ -24,6 +24,61 @@ extern "C" {
 
 /* Define VODKA_ENABLE_* before inclusion for the exports you implement.
  * Use bool, never the Windows BOOL type. */
+#ifdef VODKA_ENABLE_HOST
+#define VODKA_ABI_VERSION 1u
+enum {
+    VODKA_OK = 0, VODKA_UNAVAILABLE = 1, VODKA_INCOMPATIBLE = 2,
+    VODKA_INVALID = 3, VODKA_BUFFER_TOO_SMALL = 4, VODKA_IO_ERROR = 5,
+    VODKA_LIMIT = 6
+};
+enum { VODKA_PATH_PACKAGE = 1, VODKA_PATH_DATA = 2 };
+enum { VODKA_READY = 1, VODKA_SHUTDOWN = 2 };
+enum { VODKA_LOG_INFO = 1, VODKA_LOG_WARN = 2, VODKA_LOG_ERROR = 3 };
+
+/* Validate size in bytes and ABI major before using a table. The host owns
+ * all tables and the plugin-specific context through shutdown. Pass that
+ * context to every service call. Query "paths", "settings" or "lifecycle". */
+typedef struct {
+    uint32_t size, abi_version;
+    void *context;
+    int32_t (WINAPI *log_utf8)(void *context, uint32_t level,
+                               const uint8_t *message, size_t bytes);
+    int32_t (WINAPI *query)(void *context, const uint8_t *service,
+                            size_t bytes, uint32_t major, uint32_t min_size,
+                            const void **table);
+} VodkaHostV1;
+
+/* Both get functions report required UTF-8 bytes and never append a NUL.
+ * Pass NULL and zero capacity to get VODKA_BUFFER_TOO_SMALL and the size. */
+typedef struct {
+    uint32_t size, abi_version;
+    int32_t (WINAPI *get)(void *context, uint32_t which, uint8_t *out,
+                          size_t capacity, size_t *required);
+} VodkaPathsV1;
+
+typedef struct {
+    uint32_t size, abi_version;
+    int32_t (WINAPI *get)(void *context, const uint8_t *key, size_t key_len,
+                          uint8_t *out, size_t capacity, size_t *required);
+    int32_t (WINAPI *set)(void *context, const uint8_t *key, size_t key_len,
+                          const uint8_t *json, size_t json_len);
+} VodkaSettingsV1;
+
+/* Keep callbacks and user data thread-safe and valid until process exit.
+ * Unsubscribe affects future snapshots only. Shutdown is best effort on a
+ * worker thread and can arrive without READY after startup failure. */
+typedef void (WINAPI *VodkaEventCallback)(void *user, uint32_t event);
+typedef struct {
+    uint32_t size, abi_version;
+    int32_t (WINAPI *subscribe)(void *context, uint32_t events,
+                                VodkaEventCallback callback, void *user,
+                                uint64_t *token);
+    int32_t (WINAPI *unsubscribe)(void *context, uint64_t token);
+} VodkaLifecycleV1;
+
+__declspec(dllexport) bool WINAPI vodka_plugin_init_v1(const VodkaHostV1 *host);
+#endif
+
 typedef bool (WINAPI *vodka_emit_range_v1)(
     void *context, uint64_t offset, const uint8_t *data, size_t length);
 #ifdef VODKA_ENABLE_TEXTURE_RANGES

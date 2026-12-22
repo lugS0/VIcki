@@ -16,7 +16,7 @@ flowchart TD
 
 A plugin can use the shared Six services, the host's asset interfaces, or both. For example, `six_vehicles.asi` can provide replacement textures and vehicle names. The runtime checks the original asset and the proposed replacement when the game requests it. The original archives stay intact.
 
-Writing a plugin? Start with the [Six VODKA Modding API](modding-api.md) for the runtime contract, a C/C++ header and a first provider you can test without the game.
+Writing a plugin? Start with the [Six VODKA Modding API](modding-api.md) for a first provider you can test without the game. The [host guide](mod-host.md) covers logging, settings and startup events with C, C++ and Rust examples.
 
 ## Install a compatible set
 

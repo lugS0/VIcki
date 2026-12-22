@@ -29,6 +29,9 @@ walkdir.workspace = true
 larp-tracy.workspace = true
 larp-ultrawide.workspace = true
 tracing.workspace = true
+serde = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+vodka-mod-api = { path = "../../crates/vodka-mod-api" }
 
 [features]
 replay = ["larp-gpu/replay"]

@@ -16,6 +16,7 @@
 
 use larp_hle::modules::dstorage::texture_mods::{self, Provider};
 pub(crate) mod assets;
+pub(crate) mod host;
 pub(crate) mod loose;
 pub(crate) mod text;
 use std::collections::HashSet;
@@ -52,6 +53,11 @@ fn load_library(path: &Path, providers: &mut Vec<Provider>) -> Result<(), u32> {
         // SAFETY: plain query of this thread's last error.
         Err(unsafe { GetLastError() })
     } else {
+        // LoadLibraryW has returned. An opt-in plugin may now use the host
+        // outside DllMain. A declined module stays resident but offers nothing.
+        if !unsafe { host::initialize(handle, path) } {
+            return Ok(());
+        }
         // SAFETY: directly loaded mods stay resident until process exit.
         // Only an explicit versioned export opts a native mod into texture reads.
         if let Some(provider) = unsafe { Provider::discover(handle, file_stem(path)) } {
@@ -223,6 +229,7 @@ pub fn load_mods() {
     }
     let folders: Vec<Vec<PathBuf>> = mod_dirs()
         .iter()
+        .filter_map(|dir| std::path::absolute(dir).ok())
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .map(|entries| {
             entries

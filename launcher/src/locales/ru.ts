@@ -52,7 +52,7 @@ export default {
   "Review and cache dependencies. No mod will be installed or run.": "Проверьте зависимости и сохраните их в кэше. Моды не будут установлены или запущены.",
   "Components": "Компоненты",
   "Dependencies": "Зависимости",
-  "Choose the mod ZIP and its vodka-mod.json manifest.": "Выберите ZIP-архив мода и его манифест vodka-mod.json.",
+  "Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.": "Выберите ZIP-архив или six-mods-index.json, затем vodka-mod.json из того же выпуска.",
   "Launcher and core builds differ. Shader preparation may fail.": "Сборки лаунчера и ядра различаются. Подготовка шейдеров может завершиться ошибкой.",
   "No matching bundled vodka.exe found.": "В комплекте нет подходящего vodka.exe.",
   "Use bundled vodka.exe": "Использовать vodka.exe из комплекта",

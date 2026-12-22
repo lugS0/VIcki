@@ -189,11 +189,15 @@ pub(crate) fn read_selected(path: &Path, extension: &str, limit: usize) -> Resul
 
 #[derive(Serialize)]
 pub(crate) struct Review {
-    manifest: String,
+    pub(crate) manifest: String,
     pub(crate) catalog: Manifest,
     pub(crate) trust: crate::mod_install::Trust,
     #[serde(skip)]
     pub(crate) archive: Vec<u8>,
+    #[serde(skip)]
+    index: Option<mod_plan::index::VerifiedIndex>,
+    #[serde(rename = "indexSha256", skip_serializing_if = "Option::is_none")]
+    pub(crate) index_sha256: Option<String>,
 }
 
 pub(crate) fn review(
@@ -201,22 +205,74 @@ pub(crate) fn review(
     package_path: &Path,
     expected: Option<&str>,
 ) -> Result<Review> {
-    let manifest = String::from_utf8(read_selected(manifest_path, "json", MAX_MANIFEST_BYTES)?)
+    let raw = String::from_utf8(read_selected(manifest_path, "json", MAX_MANIFEST_BYTES)?)
         .context("Expected a UTF-8 mod manifest.")?;
+    let recipe = mod_plan::inspect(&raw)?;
+    let trust = crate::mod_install::trust(manifest_path, &raw, &recipe);
+    let mut review = if package_path
+        .file_name()
+        .is_some_and(|n| n == "six-mods-index.json")
+    {
+        use crate::mod_install::Trust;
+        use sha2::{Digest, Sha256};
+        ensure!(
+            trust == Trust::Signed && crate::mod_install::current_recipe(&recipe)?,
+            "Individual packages require a signed Six Mods recipe."
+        );
+        let text = String::from_utf8(read_selected(package_path, "json", MAX_MANIFEST_BYTES)?)?;
+        let sig = String::from_utf8(read_selected(
+            &package_path.with_file_name("six-mods-index.json.sig"),
+            "sig",
+            mod_plan::publisher::MAX_SIGNATURE_BYTES,
+        )?)?;
+        let index = mod_plan::index::inspect(&text, &sig, recipe.version())?;
+        let catalog = index.catalog(&raw)?;
+        Review {
+            manifest: serde_json::to_string(&catalog)?,
+            catalog,
+            trust,
+            archive: vec![],
+            index: Some(index),
+            index_sha256: Some(format!("{:x}", Sha256::digest(text.as_bytes()))),
+        }
+    } else {
+        Review {
+            manifest: raw,
+            catalog: recipe,
+            trust,
+            archive: vec![],
+            index: None,
+            index_sha256: None,
+        }
+    };
     ensure!(
-        expected.is_none_or(|text| text == manifest),
+        expected.is_none_or(|text| text == review.manifest),
         "Manifest changed. Review the package again."
     );
-    let catalog = mod_plan::inspect(&manifest)?;
-    let archive = read_selected(package_path, "zip", MAX_PACKAGE_BYTES)?;
-    catalog.verify_package(&archive)?;
-    let trust = crate::mod_install::trust(manifest_path, &manifest, &catalog);
-    Ok(Review {
-        manifest,
-        catalog,
-        trust,
-        archive,
-    })
+    if review.index.is_none() {
+        review.archive = read_selected(package_path, "zip", MAX_PACKAGE_BYTES)?;
+        review.catalog.verify_package(&review.archive)?;
+    }
+    Ok(review)
+}
+
+impl Review {
+    // Opening the catalog never requires the combined ZIP or unselected ZIPs.
+    // Resolve the approved recipe first so feature selectors imply their plugin.
+    pub(crate) fn verify_selection(&mut self, path: &Path, plan: &mod_plan::Plan) -> Result<()> {
+        if let Some(index) = self.index.take() {
+            let ids: Vec<_> = plan
+                .selections()
+                .into_iter()
+                .filter(|s| !s.contains('/'))
+                .collect();
+            self.archive = index.plan(&ids)?.assemble(&self.catalog, |file, bytes| {
+                read_selected(&path.with_file_name(file), "zip", bytes)
+                    .with_context(|| format!("Could not read {file}"))
+            })?;
+        }
+        Ok(())
+    }
 }
 
 /// Revalidate cache bytes while copying into a private work directory. An

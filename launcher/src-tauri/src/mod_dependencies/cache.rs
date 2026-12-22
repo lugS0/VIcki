@@ -135,11 +135,18 @@ pub(super) fn prepare(
         total: 0,
     });
     active(batch)?;
-    review(
+    let mut reviewed = review(
         &request.manifest_path,
         &request.package_path,
         Some(&request.manifest),
     )?;
+    if reviewed.index_sha256.is_some() {
+        reviewed.verify_selection(
+            &request.package_path,
+            &plan(&request.manifest, &request.selections)?,
+        )?;
+    }
+    drop(reviewed);
     active(batch)?;
     let mut result = Summary::default();
     if inputs.is_empty() {

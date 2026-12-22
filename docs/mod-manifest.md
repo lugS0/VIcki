@@ -1,6 +1,6 @@
 # Mod installation plans
 
-**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. It also supports installing approved [Six Vehicles](modding.md#install-six-vehicles-from-the-launcher) and [Six Interiors](modding.md#install-six-interiors-from-the-launcher) packages. The command-line preview remains read-only.
+**Schema 1.** A `vodka-mod.json` file describes one ZIP, its components and optional data preparation. The launcher can [review a package and cache dependencies](modding.md#review-a-mod-package-and-get-its-dependencies) without a game installation. A signed Six Mods index adds [individual plugin installations](modding.md#install-individual-six-mods-plugins). The command-line preview remains read-only.
 
 ## Preview individual Six Mods downloads
 
@@ -16,7 +16,7 @@ The first command lists the verified catalog. The second returns Core, GPS and V
 
 Schema 1 supports `core`, `activities`, `coop`, `districts`, `gps`, `interiors`, `properties`, `robberies`, `story` and `vehicles`. Every plugin requires Core. Use each ID at most once. Feature selectors belong to the separate installation manifest below.
 
-The launcher commands `inspect_mod_index` and `plan_mod_downloads` each verify the original UTF-8 bytes with the pinned publisher key in the SSH namespace `six-mods-index-v1`. They check the expected release version, game build, source commit format and full package list. Edited JSON, unsigned previews and signatures for `vodka-mod.json` fail verification. A preview reads only the index and signature. It cannot download, verify ZIP contents, install files or authorize helper tools. The launcher's installation screen still uses the combined ZIP and its own signed manifest.
+The launcher commands `inspect_mod_index` and `plan_mod_downloads` each verify the original UTF-8 bytes with the pinned publisher key in the SSH namespace `six-mods-index-v1`. They check the expected release version, game build, source commit format and full package list. Edited JSON, unsigned previews and signatures for `vodka-mod.json` fail verification. A preview reads only the index and signature. It cannot download, verify ZIP contents, install files or authorize helper tools.
 
 ## Try Six Vehicles
 
@@ -134,7 +134,7 @@ The plan contains a filtered `manifest`, the host `platform`, unique `downloads`
 
 ## Approved Six Mods installations
 
-The launcher supports the [combined recipe](examples/six-mods/vodka-mod.json) and the [earlier Vehicles recipe](examples/six-vehicles/vodka-mod.json). `review_mod_package` reports the trust decision for the complete package, including unselected components.
+The launcher supports the [combined recipe](examples/six-mods/vodka-mod.json) and the [earlier Vehicles recipe](examples/six-vehicles/vodka-mod.json). For a single ZIP, `review_mod_package` reports the trust decision for the complete package, including unselected components.
 
 | Result | Requirement |
 | --- | --- |
@@ -142,7 +142,11 @@ The launcher supports the [combined recipe](examples/six-mods/vodka-mod.json) an
 | `signed` | The adjacent `vodka-mod.json.sig` authenticates the exact JSON bytes with the built-in lugS0 SSH signing key in the `six-vodka-mod-v1` namespace. Only the release version, ZIP hash and hashes of the packaged tools may differ. Changes to the paths, commands or download inputs require an updated launcher recipe. |
 | `unverified` | All other cases, including invalid signatures. Review and cache only. |
 
-The [Six Mods build instructions](https://github.com/lugS0/six-mods/blob/main/docs/releasing.md#launcher-manifest-and-optional-signing) cover generating and signing the sidecar. Changing the recipe or key requires launcher review. An author-supplied checksum alone never grants execution permission.
+For individual packages, pass `six-mods-index.json` as `packagePath` and the current `vodka-mod.json` as `manifestPath`. Both require separate signatures. The launcher verifies the manifest size and digest against the index, matches the release metadata and combined ZIP pin, and checks the recipe against the current built-in version. The returned `manifest` is a planning copy extended with seven fixed ASI mappings. Pass it back unchanged. The launcher rebuilds it from the signed originals each time. The review's `indexSha256` must match the installation preview's `packageSha256`.
+
+Opening the index verifies metadata only. Before preparing dependencies or installing, the launcher checks Core and every selected sibling ZIP against its signed size, digest, exact inventory and internal checksums. Both platform tools must match the corresponding recipe pins. The selected archives share limits of 256 MiB compressed and 256 MiB expanded. Only approved payload files and pinned tools enter the in-memory staging archive. The combined ZIP is unnecessary.
+
+The [Six Mods build instructions](https://github.com/lugS0/six-mods/blob/main/docs/releasing.md) cover generating and signing both documents. Changing the recipe or key requires launcher review. An author-supplied checksum alone never grants execution permission.
 
 `preview_mod_install` reopens the selected files, resolves the plan and checks the configured destination. `install_mod_package` checks that same preview against the newly verified package, selected input digests, saved folders, destinations and tools. It requires native-code approval and separate matching digests for each selected tool (`approvedGenerator` and `approvedTool`). These calls never download dependencies.
 
@@ -154,7 +158,15 @@ The launcher writes `six-mods-install.json` to the runtime root. This local reco
 
 `managed_mod_status` checks file contents and recognizes parked plugins. `plan_managed_mod_install` verifies the package and omits preparation for compatible, complete assets. Compatibility includes `gameBuild`, `dataVersion`, `dataFormat` and the hashes of selected inputs. Bump `dataVersion` when output semantics change, including catalog classification changes. Bump `dataFormat` when readers need a new representation. A package rebuild or new tool digest alone preserves compatibility. New recipes still require launcher review. Explicit local catalog selection always goes through validation.
 
-Updates and repairs cover all installed selections. `uninstall_mod_package` requires a fresh status and explicit generated-data choice. Keeping assets retains their record for a later reinstall. Neither operation downloads dependencies. After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
+For individual packages the receipt stores the signed index digest. Only the same index and version can carry forward intact omitted plugins and their generated files. A different release requires all installed selections. `uninstall_mod_package` requires a fresh status and explicit generated-data choice. Keeping assets retains their record for a later reinstall. Neither operation downloads dependencies. After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
+
+## Test a local split release
+
+Set `VODKA_TEST_SPLIT_RELEASE` to the absolute path of a folder containing both signed JSON files, their signatures and all ten individual ZIPs. This optional test uses a temporary runtime, simulates a failed publication, adds plugins without their predecessors' archives and checks disabled state, settings and catalog reuse. It requires no game or network access.
+
+```sh
+cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml local_split_release -- --ignored --nocapture
+```
 
 ## Test the vehicle downloads and cache
 

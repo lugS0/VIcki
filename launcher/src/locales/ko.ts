@@ -53,7 +53,7 @@ export default {
   "Review and cache dependencies. No mod will be installed or run.": "종속 항목을 검토하고 캐시에 저장합니다. 모드를 설치하거나 실행하지 않습니다.",
   "Components": "구성 요소",
   "Dependencies": "종속 항목",
-  "Choose the mod ZIP and its vodka-mod.json manifest.": "모드 ZIP 파일과 해당 vodka-mod.json 매니페스트를 선택하세요.",
+  "Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.": "ZIP 또는 six-mods-index.json을 선택한 다음 같은 릴리스의 vodka-mod.json을 선택하세요.",
   "Launcher and core builds differ. Shader preparation may fail.": "런처와 코어의 빌드가 다릅니다. 셰이더 준비에 실패할 수 있습니다.",
   "No matching bundled vodka.exe found.": "빌드가 일치하는 동봉된 vodka.exe를 찾지 못했습니다.",
   "Use bundled vodka.exe": "동봉된 vodka.exe 사용",

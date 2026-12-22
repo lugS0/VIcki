@@ -51,7 +51,7 @@ export default {
   "Review and cache dependencies. No mod will be installed or run.": "Bağımlılıkları inceleyip önbelleğe alın. Hiçbir mod yüklenmeyecek veya çalıştırılmayacak.",
   "Components": "Bileşenler",
   "Dependencies": "Bağımlılıklar",
-  "Choose the mod ZIP and its vodka-mod.json manifest.": "Modun ZIP dosyasını ve ona ait vodka-mod.json bildirimini seçin.",
+  "Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.": "Bir ZIP dosyası veya six-mods-index.json seçin, ardından aynı sürüme ait vodka-mod.json dosyasını seçin.",
   "Launcher and core builds differ. Shader preparation may fail.": "Başlatıcı ve çekirdek farklı derlemelerden. Shader hazırlığı başarısız olabilir.",
   "No matching bundled vodka.exe found.": "Pakette eşleşen bir vodka.exe bulunamadı.",
   "Use bundled vodka.exe": "Paketteki vodka.exe dosyasını kullan",

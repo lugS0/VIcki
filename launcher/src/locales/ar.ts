@@ -51,7 +51,7 @@ export default {
   "Review and cache dependencies. No mod will be installed or run.": "راجِع التبعيات واحفظها مؤقتًا. لن يتم تثبيت أي تعديل أو تشغيله.",
   "Components": "المكونات",
   "Dependencies": "التبعيات",
-  "Choose the mod ZIP and its vodka-mod.json manifest.": "اختر ملف ZIP للتعديل وملف البيان vodka-mod.json الخاص به.",
+  "Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.": "اختر ملف ZIP أو six-mods-index.json، ثم اختر vodka-mod.json من الإصدار نفسه.",
   "Launcher and core builds differ. Shader preparation may fail.": "إصدار المشغّل مختلف عن إصدار النواة. قد يفشل إعداد المظللات.",
   "No matching bundled vodka.exe found.": "لم يُعثر على ملف vodka.exe مرفق مطابق.",
   "Use bundled vodka.exe": "استخدام vodka.exe المرفق",

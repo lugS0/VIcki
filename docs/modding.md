@@ -54,7 +54,18 @@ If the launcher lists no plugins, check for an extra `mods/mods/` level. Keep se
 
 ## Review a mod package and get its dependencies
 
-Open **Mods → Install mod** to review a ZIP. Any supported manifest can be reviewed and its dependencies cached. The launcher can install Six Core, Six Vehicles and Six Interiors from a [reviewed package or a matching signed build](mod-manifest.md#approved-six-mods-installations). Use the manual instructions above for other plugins.
+Open **Mods → Install mod** to review a local package. You can review any supported manifest and cache its dependencies. A [signed Six Mods index](mod-manifest.md#approved-six-mods-installations) supports Core and all nine plugins. The combined ZIP still supports Core, Vehicles and Interiors.
+
+### Install individual Six Mods plugins
+
+1. From a single signed Six Mods release, put `six-mods-index.json`, `six-mods-index.json.sig`, `vodka-mod.json` and `vodka-mod.json.sig` together in a new folder.
+2. Add `six-core-win64.zip` and the ZIP for each plugin you want. For example, add `six-gps-win64.zip` and `six-story-win64.zip` for GPS and Story. Keep the original names and leave the archives intact. The launcher reads them locally.
+3. Stop the game. Choose **six-mods-index.json** in the first file picker and **vodka-mod.json** in the second. Verify the publisher and release version, then select your plugins. Core is included automatically. See the sections below for the Interiors catalog and optional vehicle assets.
+4. Choose **Review installation**, check the destinations and approve the native files and any required preparation tools. The launcher installs the selection together. Setup scripts and the standalone co-op server stay in their ZIPs.
+
+To add another plugin from the identical signed index, keep Core and the new plugin ZIP in the folder. Select the new plugin. The launcher checks previously installed plugins and keeps them in place, including disabled plugins. You only need their ZIPs again for a repair or a different release. Unchecking an installed plugin here leaves it installed. **Uninstall** applies to the whole managed set.
+
+### Review a combined package and optional inputs
 
 1. Choose the mod ZIP and its matching `vodka-mod.json` file. A checksum match means the ZIP matches the description. Check that you trust the publisher before proceeding.
 2. Select components and optional features. The launcher includes required components automatically. Selecting **Six Vehicles** alone needs no external files. Select **Real Car Logos** to include its v1.7 ZIP and optionally **VEHICLES.md** to add the display names.
@@ -93,7 +104,7 @@ Stop the game and open **Mods → Install mod**. The launcher reads `six-mods-in
 
 | Goal | What to do |
 | --- | --- |
-| Update Six Mods | Select the new approved ZIP and matching manifest. Keep installed choices selected, review replacements and approve the native files. A plugin disabled in **Mods** stays disabled. |
+| Update Six Mods | Choose the new index or compatible ZIP and matching manifest. For a different release, supply every installed component and keep installed options selected. Review replacements and approve the native files. A plugin disabled in **Mods** stays disabled. |
 | Repair missing files | Select the same package. Check the list of files to restore. Back up any modified files and move them aside first. |
 | Reuse generated data | Look for **Reuse verified files**. Intact compatible assets skip the tool, game scan and downloads. A changed data version, format, game build or input hash requires a fresh import. |
 | Uninstall | Review the installed package and confirm removal. The ZIP is unnecessary. Leave **Remove generated files** unchecked to keep those files. You can remove them separately later. |

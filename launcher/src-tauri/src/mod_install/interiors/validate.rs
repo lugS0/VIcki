@@ -228,4 +228,4 @@ struct Schedule {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::mod_install) mod tests;

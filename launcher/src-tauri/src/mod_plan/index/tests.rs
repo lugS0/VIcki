@@ -42,6 +42,45 @@ fn signed(raw: &str, version: &str) -> Result<VerifiedIndex> {
 }
 
 #[test]
+fn catalog_binds_the_signed_recipe_and_resolves_split_plugins_and_features() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let raw = include_str!("../../../../../docs/examples/six-mods/vodka-mod.json");
+    let recipe = super::super::inspect(raw)?;
+    let mut doc = fixture();
+    doc["version"] = recipe.version().into();
+    doc["launcher"]["package"]["sha256"] = recipe.package_digest().into();
+    doc["launcher"]["manifest"]["bytes"] = raw.len().into();
+    doc["launcher"]["manifest"]["sha256"] = format!("{:x}", Sha256::digest(raw.as_bytes())).into();
+    let index = signed(&doc.to_string(), recipe.version())?;
+    let catalog = index.catalog(raw)?;
+    assert_eq!(catalog.components.len(), PACKAGES.len());
+    let text = serde_json::to_string(&catalog)?;
+    let plan = super::super::plan_for_reuse(
+        &text,
+        &[
+            "vehicles/real-car-logos/names".into(),
+            "gps".into(),
+            "interiors/catalog/existing".into(),
+        ],
+    )?;
+    assert_eq!(plan.files().count(), 13);
+    assert_eq!(plan.downloads.len(), 2);
+    assert!(plan.catalog_generator().is_none());
+    assert!(
+        plan.files()
+            .any(|mapping| mapping == ("optional/six_gps.asi", "mods/six_gps.asi"))
+    );
+    assert!(index.catalog(&format!("{raw} ")).is_err());
+    doc["launcher"]["package"]["sha256"] = "f".repeat(64).into();
+    assert!(
+        signed(&doc.to_string(), recipe.version())?
+            .catalog(raw)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn verifies_original_bytes_namespace_publisher_and_release() {
     let raw = serde_json::to_string_pretty(&fixture()).unwrap();
     let (key, sig) = sign(&raw, NAMESPACE);

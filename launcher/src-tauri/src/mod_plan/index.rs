@@ -1,5 +1,7 @@
 //! Read-only Six Mods release catalog. A valid index authenticates ZIP metadata
 //! only. It never authorizes extraction, activation or running a package tool.
+mod archives;
+
 use super::{MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, publisher, validate};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -18,6 +20,13 @@ const PACKAGES: [&str; 10] = [
     "story",
     "vehicles",
 ];
+
+/// Shared by the signed catalog and the local receipt allowlist.
+pub fn plugin_destination(id: &str) -> Option<String> {
+    PACKAGES[1..]
+        .contains(&id)
+        .then(|| format!("mods/six_{id}.asi"))
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -171,6 +180,51 @@ fn authenticate(
 }
 
 impl VerifiedIndex {
+    /// The installer separately authenticates the manifest and checks it
+    /// against its built-in recipe before using this expanded catalog.
+    pub fn catalog(&self, raw: &str) -> Result<super::Manifest> {
+        use sha2::{Digest, Sha256};
+        let launcher = &self.0.launcher;
+        ensure!(
+            raw.len() as u64 == launcher.manifest.bytes
+                && format!("{:x}", Sha256::digest(raw.as_bytes())) == launcher.manifest.sha256,
+            "The launcher manifest does not match the signed index."
+        );
+        let mut recipe = super::inspect(raw)?;
+        ensure!(
+            recipe.id == self.0.id
+                && recipe.version == self.0.version
+                && recipe.game_build == self.0.game_build
+                && recipe.package.file == launcher.package.file
+                && recipe.package.sha256 == launcher.package.sha256,
+            "The index and launcher recipe describe different releases."
+        );
+        // The release manifest already owns Core and both data preparation
+        // recipes. The remaining plugins can only add their own native ASI.
+        for (id, name) in [
+            ("activities", "Six Activities"),
+            ("coop", "Six Co-op"),
+            ("districts", "Six Districts"),
+            ("gps", "Six GPS"),
+            ("properties", "Six Properties"),
+            ("robberies", "Six Robberies"),
+            ("story", "Six Story"),
+        ] {
+            recipe.components.push(super::Component {
+                id: id.into(),
+                name: name.into(),
+                requires: vec!["core".into()],
+                install: vec![super::FileMapping {
+                    from: format!("optional/six_{id}.asi"),
+                    to: plugin_destination(id).context("Unsupported plugin")?,
+                }],
+                features: vec![],
+            });
+        }
+        validate::manifest(&mut recipe)?;
+        Ok(recipe)
+    }
+
     pub fn plan(self, selections: &[String]) -> Result<DownloadPlan> {
         let mut index = self.0;
         ensure!(

@@ -9,11 +9,11 @@ mod stage;
 mod tests;
 mod vehicles;
 
-use crate::{
-    Config, Launcher, Reply, begin_operation, instance,
-    mod_dependencies::{self, Review},
-    mods, reply,
-};
+pub(crate) fn current_recipe(recipe: &mod_plan::Manifest) -> Result<bool> {
+    recipe.matches_recipe(mod_plan::inspect(trust::SIX_MODS)?, true)
+}
+
+use crate::{Config, Launcher, Reply, begin_operation, instance, mod_dependencies, mods, reply};
 use anyhow::{Context, Result, ensure};
 use larp_launcher::mod_plan::{self, Plan};
 use serde::{Deserialize, Serialize};
@@ -60,13 +60,27 @@ pub(crate) struct Summary {
 }
 
 struct Package {
-    review: Review,
+    archive: Vec<u8>,
+    version: String,
+    digest: String,
+    trust: Trust,
+    split: bool,
     plan: Plan,
     payload: std::collections::BTreeMap<String, String>,
     catalog_path: Option<PathBuf>,
 }
 
 impl Package {
+    fn digest(&self) -> &str {
+        &self.digest
+    }
+    fn version(&self) -> &str {
+        &self.version
+    }
+    fn is_split(&self) -> bool {
+        self.split
+    }
+
     fn open(
         manifest_path: &Path,
         package_path: &Path,
@@ -74,16 +88,23 @@ impl Package {
         selections: &[String],
         catalog_path: Option<PathBuf>,
     ) -> Result<Self> {
-        let review = mod_dependencies::review(manifest_path, package_path, Some(manifest))?;
+        let mut review = mod_dependencies::review(manifest_path, package_path, Some(manifest))?;
         ensure!(
             review.trust != Trust::Unverified,
             "Only an approved Six Mods package can be installed. Review the publisher and signature."
         );
         let plan = mod_plan::plan_for_reuse(manifest, selections)?;
+        review.verify_selection(package_path, &plan)?;
         let payload = managed::payload(&review.archive, &plan)?;
         Ok(Self {
             payload,
-            review,
+            archive: review.archive,
+            trust: review.trust,
+            version: review.catalog.version().into(),
+            split: review.index_sha256.is_some(),
+            digest: review
+                .index_sha256
+                .unwrap_or_else(|| review.catalog.package_digest().into()),
             plan,
             catalog_path,
         })
@@ -172,10 +193,10 @@ impl Package {
                 repaired: review.repaired,
                 disabled: review.disabled,
                 state_sha256: review.state_sha256,
-                trust: self.review.trust,
+                trust: self.trust,
                 runtime: runtime.to_path_buf(),
                 game_dir,
-                package_sha256: self.review.catalog.package_digest().to_owned(),
+                package_sha256: self.digest.clone(),
                 inputs: self
                     .plan
                     .downloads

@@ -4,7 +4,7 @@ import { baseName, formatBytes, formatDuration, tx } from './render'
 import { esc } from './ui'
 
 // Only use the backend's parsed catalog and resolved plan for display. The
-// original manifest is kept unchanged for revalidation on every request.
+// returned manifest is kept unchanged for revalidation on every request.
 type Source = { sha256: string; url: string; bytes: number }
 type Input = Source & { id: string; version: string; optional: boolean }
 type Feature = {
@@ -17,13 +17,13 @@ type Catalog = {
   package: { file: string; sha256: string }
 }
 type InstallTrust = 'pinned' | 'signed'
-export type ModReview = { manifest: string; catalog: Catalog; trust: InstallTrust | 'unverified' }
+export type ModReview = { manifest: string; catalog: Catalog; trust: InstallTrust | 'unverified'; indexSha256?: string }
 export type ModPlan = {
   platform: string; manifest: Catalog; downloads: Source[]; estimatedOutputBytes: number
   reusedAssets?: string[]
 }
 export type ManagedStatus = {
-  version: string; runtime: string; selections: string[]; receiptSha256: string
+  version: string; runtime: string; selections: string[]; receiptSha256: string; packageSha256: string
   missing: string[]; modified: string[]; disabled: string[]; owned: number; generated: number; sharedCore: boolean
 }
 export type RemovalResult = { removed: number; kept: number }
@@ -52,6 +52,12 @@ type Confirmation = {
 }
 
 const existingCatalog = 'interiors/catalog/existing'
+export const indexFile = 'six-mods-index.json'
+const plugins = new Map([
+  ['core', 'Six Core'], ['vehicles', 'Six Vehicles'], ['interiors', 'Six Interiors'],
+  ['activities', 'Six Activities'], ['coop', 'Six Co-op'], ['districts', 'Six Districts'],
+  ['gps', 'Six GPS'], ['properties', 'Six Properties'], ['robberies', 'Six Robberies'], ['story', 'Six Story'],
+])
 
 export class ModPackage {
   managed?: ManagedStatus
@@ -64,6 +70,7 @@ export class ModPackage {
   catalogPath = ''
   review?: ModReview
   previousManifest?: string
+  previousIndex?: string
   selections = new Set<string>()
   plan?: ModPlan
   sources?: ModSources
@@ -77,15 +84,25 @@ export class ModPackage {
   error?: string
 
   get trusted() {
-    return this.review?.catalog.id === 'six-mods' &&
-      (this.review.trust === 'signed' || this.review.trust === 'pinned')
+    const review = this.review
+    if (review?.catalog.id !== 'six-mods') return false
+    if (review.indexSha256 !== undefined || baseName(this.packagePath) === indexFile) {
+      return review.trust === 'signed' && /^[a-f0-9]{64}$/.test(review.indexSha256 ?? '')
+    }
+    return review.trust === 'signed' || review.trust === 'pinned'
+  }
+
+  get sameIndex() {
+    return this.trusted && !!this.review?.indexSha256 && this.managed?.packageSha256 === this.review.indexSha256 &&
+      this.managed.version === this.review.catalog.version
   }
 
   get ready() {
     const { sources, plan } = this
     return this.trusted && !this.batch && !this.checking && !!sources && !!plan &&
       plan.manifest.components.length > 0 &&
-      plan.manifest.components.every(c => ['core', 'vehicles', 'interiors'].includes(c.id)) &&
+      plan.manifest.components.every(c => this.review?.indexSha256
+        ? plugins.has(c.id) : ['core', 'vehicles', 'interiors'].includes(c.id)) &&
       this.selections.has(existingCatalog) === !!this.catalogPath &&
       plan.downloads.every(d => sources.cached.includes(d.sha256) && !this.local.has(d.sha256))
   }
@@ -96,9 +113,10 @@ export class ModPackage {
       (c.preview.catalog?.source !== 'generate' || c.generator)
   }
 
-  // Never implicitly drop an installed component, feature or optional input.
-  // A retained data record has no selections and leaves reinstall choices open.
+  // An identical split release can leave whole plugins in place. Selecting
+  // one again still requires all its installed features and optional inputs.
   installed(key: string) {
+    if (this.sameIndex && (!key.includes('/') || !this.selections.has(key.split('/')[0]))) return false
     return this.trusted && this.managed?.selections.some(s => s === key || s.startsWith(key + '/'))
   }
 
@@ -113,6 +131,11 @@ export class ModPackage {
     if (checked) {
       const parts = key.split('/')
       for (let i = 1; i <= parts.length; i++) this.selections.add(parts.slice(0, i).join('/'))
+      if (this.sameIndex) {
+        for (const choice of this.managed!.selections) {
+          if (choice.startsWith(parts[0] + '/')) this.selections.add(choice)
+        }
+      }
     } else {
       for (const choice of this.selections) {
         if (choice === key || choice.startsWith(key + '/')) this.selections.delete(choice)
@@ -158,7 +181,7 @@ function files(session: ModPackage, busy: boolean) {
       ${path ? `<bdi class="mod-path" dir="ltr">${esc(path)}</bdi>` : ''}</div>
       ${button(key, path ? t('Change') : t('Choose file'), busy, '', icons.folder, label)}</div>`
   }
-  return pick('zip', 'ZIP', session.packagePath) + pick('manifest', 'vodka-mod.json', session.manifestPath)
+  return pick('zip', `ZIP / ${indexFile}`, session.packagePath) + pick('manifest', 'vodka-mod.json', session.manifestPath)
 }
 
 function catalogPicker(session: ModPackage, busy: boolean) {
@@ -205,7 +228,9 @@ function components(session: ModPackage, busy: boolean) {
       return `<div class="mod-options">${choice(key, f.name, note, selected && !f.optional)}
         ${enabled && inputs ? `<div class="mod-options">${inputs}</div>` : ''}</div>`
     }).join('')
-    return `<section class="mod-component">${choice(c.id, c.name, parent ? t('Required by {0}', parent.name) : '', !!parent)}${features}</section>`
+    const installed = session.sameIndex && session.managed?.selections.includes(c.id)
+    const note = parent ? t('Required by {0}', parent.name) : installed ? t('Installed v{0}', session.managed!.version) : ''
+    return `<section class="mod-component">${choice(c.id, c.name, note, !!parent)}${features}</section>`
   }).join('')
 }
 
@@ -271,7 +296,7 @@ function summary(session: ModPackage, busy: boolean) {
 
   return `<aside class="side-card mod-review">
     <h2>${tx('Review')}</h2>
-    ${review ? `<p class="mod-verified">${icons.shieldCheck}${tx('SHA-256 Verified')}</p>` : ''}
+    ${review ? `<p class="mod-verified">${icons.shieldCheck}${review.indexSha256 ? indexFile + ' · ' : ''}${tx('SHA-256 Verified')}</p>` : ''}
     ${!review ? `<p>${tx('Only approved Six Mods packages can be installed.')}</p>`
       : session.trusted ? trustLabel(review.trust) : `<p>${tx('Publisher unverified. Only use files you trust.')}</p>`}
     ${plan && session.sources ? `<dl>
@@ -301,10 +326,9 @@ function fileList(label: string, paths: string[] = []) {
 
 function managedFiles(status: ManagedStatus) {
   const installed = status.selections.length > 0
-  const components = [
-    ['core', 'Six Core'], ['vehicles', 'Six Vehicles'], ['vehicles/real-car-logos', 'Real Car Logos'],
-    ['interiors', 'Six Interiors'],
-  ].filter(([key]) => status.selections.includes(key)).map(([, name]) => name)
+  const components = [...plugins].filter(([key]) => status.selections.includes(key))
+    .map(([key, name]) => key === 'vehicles' && status.selections.includes('vehicles/real-car-logos')
+      ? name + ' · Real Car Logos' : name)
   return `<section class="mod-managed">
     <h2>Six Mods · ${installed ? tx('Installed v{0}', status.version) : tx('Generated files')}</h2>
     ${components.length ? `<p>${components.join(' · ')}</p>` : ''}
@@ -428,11 +452,11 @@ export function renderPackage(session: ModPackage, busy: boolean) {
   const title = session.removal ? (session.managed!.selections.length ? tx('Uninstall Six Mods?') : tx('Remove generated files'))
     : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : tx('Install mod')
   const hint = confirmation ? (confirmation.outcome ? tx('Installed') : tx('Review installation'))
-    : !review ? tx('Choose the mod ZIP and its vodka-mod.json manifest.')
+    : !review ? tx('Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.')
     : session.trusted ? tx('Select components to review dependencies.')
     : tx('Review and cache dependencies. No mod will be installed or run.')
-  const filesView = review ? `<details class="mod-package-files"><summary>${text(review.catalog.package.file)} · ${text(review.catalog.gameBuild)}</summary>
-    <code dir="ltr">SHA-256 ${esc(review.catalog.package.sha256)}</code>${files(session, busy)}</details>`
+  const filesView = review ? `<details class="mod-package-files"><summary>${text(review.indexSha256 ? indexFile : review.catalog.package.file)} · ${text(review.catalog.gameBuild)}</summary>
+    <code dir="ltr">SHA-256 ${esc(review.indexSha256 ?? review.catalog.package.sha256)}</code>${files(session, busy)}</details>`
     : files(session, busy || session.loading)
   return `<div class="mods-page mod-package" id="mod-package">
     <div class="page-head">

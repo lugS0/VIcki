@@ -14,6 +14,17 @@ const CORE: &str = "mods/six_core.dll";
 // never eligible for installation through the public command.
 fn package(version: &str, choice: &str) -> Result<Package> {
     let mut doc: serde_json::Value = serde_json::from_str(trust::SIX_MODS)?;
+    if let Some(to) = mod_plan::index::plugin_destination(choice)
+        && !matches!(choice, "interiors" | "vehicles")
+    {
+        doc["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": choice, "name": choice, "requires": ["core"],
+                "install": [{"from": format!("optional/six_{choice}.asi"), "to": to}]
+            }));
+    }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     doc["version"] = version.into();
     for component in doc["components"].as_array_mut().unwrap() {
@@ -49,11 +60,23 @@ fn package(version: &str, choice: &str) -> Result<Package> {
     let plan = mod_plan::plan(&doc.to_string(), &[choice.into()])?;
     let payload = payload(&review.archive, &plan)?;
     Ok(Package {
-        review,
+        archive: review.archive,
+        trust: review.trust,
+        version: review.catalog.version().into(),
+        digest: review.catalog.package_digest().into(),
+        split: false,
         plan,
         payload,
         catalog_path: None,
     })
+}
+
+fn split_package(choice: &str) -> Result<Package> {
+    let mut package = package("0.1.0", choice)?;
+    package.trust = super::super::Trust::Signed;
+    package.split = true;
+    package.digest = hash(b"same verified release index");
+    Ok(package)
 }
 
 fn apply(root: &Path, package: &Package, generated: Option<&[u8]>) -> Result<Summary> {
@@ -95,6 +118,73 @@ fn uninstall(root: &Path, data: bool) -> Result<Removed> {
     let preview = current.status(root, None)?.unwrap();
     let dir = tempfile::tempdir_in(root)?;
     current.remove(&preview, data, dir.path(), &CancellationToken::new())
+}
+
+#[test]
+fn adding_split_plugins_preserves_ownership_disablement_and_required_assets() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("mods"))?;
+    fs::write(root.join(CORE), b"unchanged")?;
+    let interiors = split_package("interiors")?;
+    apply(root, &interiors, Some(b"generated"))?;
+    let parked = "mods/six_interiors.asi.off";
+    fs::rename(root.join("mods/six_interiors.asi"), root.join(parked))?;
+    for id in [
+        "activities",
+        "coop",
+        "districts",
+        "gps",
+        "properties",
+        "robberies",
+        "story",
+        "vehicles",
+    ] {
+        let added = apply(root, &split_package(id)?, None)?;
+        assert_eq!((added.installed, added.reused), (1, 10));
+    }
+    let all = state(root)?.status(root, None)?.unwrap();
+    assert_eq!(all.selections.len(), 11);
+    assert_eq!(all.disabled, [parked]);
+    assert!(all.missing.is_empty() && all.modified.is_empty());
+    assert_eq!(state(root)?.reuse_package(&interiors)?, [INTERIORS]);
+    assert_eq!(apply(root, &interiors, None)?.reused, 12);
+    assert_eq!(fs::read(root.join(CATALOG))?, b"generated");
+    let removed = uninstall(root, true)?;
+    assert_eq!((removed.removed, removed.kept), (19, 1));
+    assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
+    assert!(!root.join(parked).exists() && !root.join(CATALOG).exists());
+    Ok(())
+}
+
+#[test]
+fn partial_install_requires_the_same_index_and_intact_omitted_plugins() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    apply(root, &split_package("interiors")?, Some(b"catalog"))?;
+    let original = fs::read(root.join(receipt::FILE))?;
+    let mut gps = split_package("gps")?;
+    gps.split = false;
+    assert!(apply(root, &gps, None).is_err());
+    gps.split = true;
+    gps.version = "0.1.1".into();
+    assert!(apply(root, &gps, None).is_err());
+    gps.version = "0.1.0".into();
+    gps.digest = hash(b"other release");
+    assert!(apply(root, &gps, None).is_err());
+    let gps = split_package("gps")?;
+    for path in ["mods/six_interiors.asi", CATALOG] {
+        let target = root.join(path);
+        let bytes = fs::read(&target)?;
+        fs::write(&target, b"modified")?;
+        assert!(apply(root, &gps, None).is_err());
+        fs::remove_file(&target)?;
+        assert!(apply(root, &gps, None).is_err());
+        fs::write(&target, bytes)?;
+    }
+    assert!(!root.join("mods/six_gps.asi").exists());
+    assert_eq!(fs::read(root.join(receipt::FILE))?, original);
+    Ok(())
 }
 
 #[test]
@@ -209,6 +299,7 @@ fn receipt_cannot_target_settings_or_invent_generated_vehicle_files() -> Result<
         "../settings.json",
         "mods/six_mods/vehicles.json",
         "mods/other.asi",
+        "mods/six_gps.asi",
         "mods/six_mods/vehicle-assets/stream/keep.bin",
         CATALOG,
     ] {
@@ -263,6 +354,10 @@ fn managed_plan_counts_only_files_that_need_preparation() -> Result<()> {
     assert_eq!(plan.asset_keys()[LOGOS].inputs.len(), 2);
     let mut current = Snapshot::default();
     let mut record = Receipt::new(&package("0.1.0", "core")?);
+    let mut logos = split_package(NAMES)?;
+    current.record = Some(Receipt::new(&logos));
+    logos.plan = mod_plan::plan_for_reuse(trust::SIX_MODS, &[LOGOS.into()])?;
+    assert!(current.reuse_package(&logos).is_err());
     record.selections.clear();
     record
         .assets

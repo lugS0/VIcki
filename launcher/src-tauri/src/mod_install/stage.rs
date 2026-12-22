@@ -136,7 +136,7 @@ pub(super) fn prepare(
     report: &impl Fn(&'static str),
 ) -> Result<Staged> {
     let mut generated = BTreeMap::new();
-    let mut archive = ZipArchive::new(Cursor::new(&package.review.archive))?;
+    let mut archive = ZipArchive::new(Cursor::new(&package.archive))?;
     let mut budget = MAX_PACKAGE_BYTES as u64;
     let staged = work.join("stage");
     if let (Some(tool), Some(game)) = (&preview.tool, &preview.game_dir) {

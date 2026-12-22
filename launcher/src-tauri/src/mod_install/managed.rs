@@ -61,6 +61,7 @@ fn asset(path: &str) -> Option<&'static str> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Status {
     version: String,
+    package_sha256: String,
     runtime: PathBuf,
     selections: Vec<String>,
     missing: Vec<String>,
@@ -82,6 +83,12 @@ pub(crate) struct Removed {
 struct FileState {
     path: String,
     sha256: Option<String>,
+}
+
+#[derive(Default)]
+struct Carried {
+    selections: Vec<String>,
+    paths: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -141,6 +148,7 @@ impl Snapshot {
         };
         let mut status = Status {
             version: record.version.clone(),
+            package_sha256: record.package_sha256.clone(),
             runtime: runtime.to_owned(),
             selections: record.selections.clone(),
             receipt_sha256: self
@@ -169,8 +177,56 @@ impl Snapshot {
         Ok(Some(status))
     }
 
+    // Only whole, intact plugins from this exact signed index may stay in
+    // place without their ZIPs. Never drop a feature of a selected plugin.
+    fn carried(&self, package: &Package) -> Result<Carried> {
+        let mut kept = Carried::default();
+        let Some(record) = &self.record else {
+            return Ok(kept);
+        };
+        if !package.is_split()
+            || record.package_sha256 != package.digest()
+            || record.version != package.version()
+        {
+            return Ok(kept);
+        }
+        for choice in &record.selections {
+            let component = choice.split_once('/').map_or(choice.as_str(), |(id, _)| id);
+            if !package.plan.includes(component) {
+                kept.selections.push(choice.clone());
+                if let Some(path) = mod_plan::index::plugin_destination(choice) {
+                    kept.paths.insert(path);
+                }
+            }
+        }
+        for path in record.files.keys() {
+            if asset(path).is_some_and(|id| kept.selections.iter().any(|s| s == id)) {
+                kept.paths.insert(path.clone());
+            }
+        }
+        for path in &kept.paths {
+            ensure!(
+                self.files[path].sha256.as_ref() == Some(&record.files[path].sha256),
+                "The installed file {path} is missing or modified. Include that plugin to review repairs."
+            );
+        }
+        Ok(kept)
+    }
+
+    pub(super) fn reuse_package(&self, package: &Package) -> Result<Vec<String>> {
+        if !package.is_split() {
+            return self.reuse(&package.plan);
+        }
+        let kept = self.carried(package)?;
+        self.reuse_with(&package.plan, &kept.selections)
+    }
+
     fn reuse(&self, plan: &Plan) -> Result<Vec<String>> {
-        let reused = self.compatible_assets(plan)?;
+        self.reuse_with(plan, &[])
+    }
+
+    fn reuse_with(&self, plan: &Plan, kept: &[String]) -> Result<Vec<String>> {
+        let reused = self.compatible_assets(plan, kept)?;
         ensure!(
             plan.tools_supported() || reused.iter().any(|id| id == LOGOS),
             "This package only includes the Windows importer. Use a package with a Linux importer to prepare or repair Real Car Logos, or reuse intact compatible data."
@@ -178,13 +234,16 @@ impl Snapshot {
         Ok(reused)
     }
 
-    fn compatible_assets(&self, plan: &Plan) -> Result<Vec<String>> {
+    fn compatible_assets(&self, plan: &Plan, kept: &[String]) -> Result<Vec<String>> {
         let Some(record) = &self.record else {
             return Ok(vec![]);
         };
         let choices = plan.selections();
         ensure!(
-            record.selections.iter().all(|s| choices.contains(s)),
+            record
+                .selections
+                .iter()
+                .all(|s| choices.contains(s) || kept.contains(s)),
             "Keep all installed components and options selected when updating Six Mods."
         );
         ensure!(
@@ -242,7 +301,7 @@ impl Snapshot {
         cancel: &CancellationToken,
     ) -> Result<Review> {
         let plan = &package.plan;
-        let reused_assets = self.reuse(plan)?;
+        let reused_assets = self.reuse_package(package)?;
         let selected = plan.asset_keys();
         let mut catalog = interiors::preview(plan, package.catalog_path.as_deref())?;
         if reused_assets.iter().any(|id| id == INTERIORS) {
@@ -283,7 +342,11 @@ impl Snapshot {
                             path.clone()
                         });
                     }
-                } else if package.payload.get(path) != Some(pin) {
+                } else if package
+                    .payload
+                    .get(path)
+                    .is_some_and(|expected| expected != pin)
+                {
                     ensure!(
                         entry.owned,
                         "A pre-existing file blocks the update at {path}."
@@ -349,7 +412,21 @@ impl Snapshot {
         let mut next = Receipt::new(package);
         let mut desired = package.payload.clone();
         desired.extend(staged.generated);
+        let mut changes = Vec::new();
         if let Some(record) = &self.record {
+            let kept = self.carried(package)?;
+            next.selections.extend(kept.selections);
+            // A no-op change rechecks the existing file during publication.
+            // A receipt alone can never stage, create or replace a plugin.
+            for path in kept.paths {
+                let file = &self.files[&path];
+                changes.push(Change {
+                    path: file.path.clone(),
+                    before: file.sha256.clone(),
+                    after: file.sha256.clone(),
+                });
+                next.files.insert(path.clone(), record.files[&path].clone());
+            }
             for (id, key) in &record.assets {
                 // Uninstall can keep generated data independently of the code.
                 // Carry unselected, retained data through a partial reinstall.
@@ -369,7 +446,6 @@ impl Snapshot {
                 }
             }
         }
-        let mut changes = Vec::new();
         let mut written = BTreeSet::new();
         for (path, sha256) in desired {
             let existing = self.files.get(&path);

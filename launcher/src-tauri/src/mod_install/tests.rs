@@ -1,4 +1,5 @@
 use super::*;
+mod split;
 use std::{fs, thread, time::Duration};
 
 pub(super) fn preview() -> Preview {

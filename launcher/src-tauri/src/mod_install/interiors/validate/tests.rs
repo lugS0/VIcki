@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::{Value, json};
 
-fn catalog() -> Value {
+pub(in crate::mod_install) fn catalog() -> Value {
     let pos = json!({"x":1.0,"y":-2,"z":3});
     json!({
         "schema_version": 1, "game_build": env!("SIX_GAME_VERSION"),

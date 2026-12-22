@@ -9,7 +9,7 @@ registerHooks({
     if (specifier === '@tauri-apps/api/core' || specifier === '@tauri-apps/plugin-dialog') {
       return { url: 'data:text/javascript,' + encodeURIComponent(`
         export const invoke = (name, args) => globalThis.backend(name, args)
-        export const open = () => globalThis.picker()
+        export const open = options => globalThis.picker(options)
         export class Channel { constructor(fn) { this.onmessage = fn } }
       `), shortCircuit: true }
     }
@@ -658,6 +658,92 @@ const managedPreview = {
   stateSha256: 'a'.repeat(64),
   previousVersion: managed.version, repaired: managed.missing, replaced: ['mods/six_core.dll'], disabled: managed.disabled,
 }
+
+const indexSha256 = 'd'.repeat(64)
+const gps = { id: 'gps', name: 'Six GPS', requires: ['core'], features: [] }
+const split = { ...combined, components: [...combined.components, gps] }
+const splitReview = { manifest: JSON.stringify(split), catalog: split, trust: 'signed', indexSha256 }
+const sameRelease = { ...managed, missing: [], packageSha256: indexSha256, version: split.version }
+
+test('same-index additions preserve installed options when reselecting their plugin', () => {
+  const pkg = new ModPackage()
+  pkg.review = splitReview
+  pkg.managed = sameRelease
+  assert.equal(pkg.sameIndex, true)
+  pkg.select('vehicles', true)
+  assert.deepEqual([...pkg.selections], ['vehicles', vehicles, all])
+  pkg.select(all, false)
+  assert.ok(pkg.selections.has(all))
+  pkg.select('vehicles', false)
+  assert.equal(pkg.selections.size, 0)
+  assert.doesNotMatch(renderPackage(pkg, false), /checked/)
+  pkg.managed = { ...sameRelease, packageSha256: 'e'.repeat(64) }
+  assert.equal(pkg.sameIndex, false)
+  assert.ok(pkg.installed('vehicles'))
+  pkg.review = { ...splitReview, trust: 'pinned' }
+  assert.equal(pkg.trusted, false)
+})
+
+test('local index selection adds just GPS and binds approval to the signed index', async () => {
+  let html, planned, installed, picked
+  const { click, select, grant } = mountInstaller(view => { html = view }, async () => {})
+  const files = ['p/six-mods-index.json', 'p/vodka-mod.json']
+  globalThis.picker = options => { picked = options; return files.shift() }
+  const approval = { ...managedPreview, trust: 'signed', packageSha256: indexSha256, reusedAssets: [],
+    paths: ['mods/six_core.dll', 'mods/six_gps.asi'], replaced: [], repaired: [] }
+  let next = { ...approval, packageSha256: '1'.repeat(64) }
+  globalThis.backend = (name, args) => {
+    switch (name) {
+      case 'managed_mod_status': return sameRelease
+      case 'review_mod_package': return splitReview
+      case 'plan_managed_mod_install':
+        planned = args
+        return { ...managedPlan, manifest: { ...split, components: [split.components[0], gps] }, reusedAssets: [] }
+      case 'preview_mod_install': return next
+      case 'install_mod_package': installed = args; return { installed: 1, reused: 10 }
+      default: assert.fail(name)
+    }
+  }
+  await openModPackage()
+  assert.match(html, /six-mods-index\.json/)
+  await click('zip')
+  assert.deepEqual(picked.filters[0].extensions, ['zip', 'json'])
+  await click('manifest')
+  assert.equal(planned, undefined)
+  assert.doesNotMatch(html, /checked|six-mods-win64\.zip/)
+  assert.ok(html.includes(indexSha256))
+  await select('gps')
+  assert.deepEqual(planned.selections, ['gps'])
+  assert.match(html, /mod-pkg-preview/)
+  for (const bad of [next, { ...approval, trust: 'pinned' }]) {
+    next = bad
+    await click('preview')
+    assert.doesNotMatch(html, /mod-consent|mod-pkg-install/)
+    assert.match(html, /mod-pkg-retry/)
+    await click('retry')
+  }
+  next = approval
+  await click('preview')
+  assert.match(html, /mods\/six_gps\.asi/)
+  await grant('native')
+  await click('install')
+  assert.deepEqual(installed.selections, ['gps'])
+  assert.equal(installed.packagePath, 'p/six-mods-index.json')
+  assert.equal(installed.preview.packageSha256, indexSha256)
+  await click('back')
+})
+
+test('managed status and uninstall confirmation list all split plugins', () => {
+  const pkg = new ModPackage()
+  pkg.managed = { ...managed, selections: [...managed.selections, 'activities', 'coop', 'districts', 'gps', 'properties', 'robberies', 'story'] }
+  for (const removal of [undefined, { removeData: false }]) {
+    pkg.removal = removal
+    const html = renderPackage(pkg, false)
+    for (const name of ['Core', 'Vehicles', 'Interiors', 'Activities', 'Co-op', 'Districts', 'GPS', 'Properties', 'Robberies', 'Story']) {
+      assert.ok(html.includes('Six ' + name), name)
+    }
+  }
+})
 
 test('every language shows the removal safeguards and reviewed update destinations', async () => {
   const pkg = new ModPackage()

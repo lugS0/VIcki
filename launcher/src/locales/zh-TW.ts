@@ -53,7 +53,7 @@ export default {
   "Review and cache dependencies. No mod will be installed or run.": "檢查並快取相依項目。不會安裝或執行任何模組。",
   "Components": "元件",
   "Dependencies": "相依項目",
-  "Choose the mod ZIP and its vodka-mod.json manifest.": "請選取模組的 ZIP 壓縮檔及其對應的 vodka-mod.json 資訊清單。",
+  "Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.": "選擇 ZIP 檔案或 six-mods-index.json，再選擇相同版本的 vodka-mod.json。",
   "Launcher and core builds differ. Shader preparation may fail.": "啟動器與核心的組建版本不同，著色器準備可能失敗。",
   "No matching bundled vodka.exe found.": "找不到相符的隨附 vodka.exe。",
   "Use bundled vodka.exe": "使用隨附的 vodka.exe",

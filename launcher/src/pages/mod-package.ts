@@ -3,7 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { backendText } from '../backend-text'
 import { t } from '../i18n'
 import {
-  ModPackage, progressContent, renderPackage,
+  ModPackage, indexFile, progressContent, renderPackage,
   type InstallPreview, type InstallProgress, type InstallResult,
   type ManagedStatus, type RemovalResult,
   type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary,
@@ -70,14 +70,15 @@ async function review(session: ModPackage) {
       const { manifestPath, packagePath } = session
       const next = await invoke<ModReview>('review_mod_package', { manifestPath, packagePath })
       if (!valid()) return
-      if (session.previousManifest !== next.manifest) {
+      if (session.previousManifest !== next.manifest || session.previousIndex !== next.indexSha256) {
         session.selections.clear()
         session.local.clear()
         session.catalogPath = ''
       }
       session.previousManifest = next.manifest
+      session.previousIndex = next.indexSha256
       session.review = next
-      if (session.trusted && session.managed) {
+      if (session.trusted && session.managed && !session.sameIndex) {
         for (const choice of session.managed.selections) session.select(choice, true)
       }
       if (!session.trusted && session.catalogPath) session.setCatalog('')
@@ -129,7 +130,7 @@ async function choose(session: ModPackage, key: string) {
   const path = key.startsWith('clear-') || key === 'generate' ? '' : await open({
     multiple: false,
     filters: file ? undefined : key === 'zip'
-      ? [{ name: 'ZIP', extensions: ['zip'] }]
+      ? [{ name: `ZIP / ${indexFile}`, extensions: ['zip', 'json'] }]
       : [{ name: catalog ? 'interiors_catalog.json' : 'vodka-mod.json', extensions: ['json'] }],
   })
   if (typeof path !== 'string' || id !== revision || current !== session || session.batch || session.confirmation) return
@@ -226,7 +227,9 @@ async function previewInstall(session: ModPackage) {
   try {
     const preview = await invoke<InstallPreview>('preview_mod_install', installArgs(session))
     if (session !== current || id !== revision) return
-    if (preview.trust !== 'pinned' && preview.trust !== 'signed') {
+    const index = session.review!.indexSha256
+    if (index ? preview.trust !== 'signed' || preview.packageSha256 !== index
+      : preview.trust !== 'pinned' && preview.trust !== 'signed') {
       throw new Error(t('Only approved Six Mods packages can be installed.'))
     }
     const plan = session.plan!

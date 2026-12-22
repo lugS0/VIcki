@@ -53,7 +53,7 @@ pub(crate) async fn plan_managed_mod_install(
                 Package::open(&manifest_path, &package_path, &manifest, &selections, None)?;
             let config = saved(&launcher)?;
             let snapshot = Snapshot::load(runtime(&config)?, &cancel)?;
-            let reused_assets = snapshot.reuse(&package.plan)?;
+            let reused_assets = snapshot.reuse_package(&package)?;
             package.plan.show_reuse(&reused_assets);
             Ok(ManagedPlan {
                 plan: package.plan,

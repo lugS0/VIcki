@@ -38,8 +38,8 @@ impl Receipt {
     pub fn new(package: &Package) -> Self {
         Self {
             schema: 1,
-            version: package.review.catalog.version().into(),
-            package_sha256: package.review.catalog.package_digest().into(),
+            version: package.version().into(),
+            package_sha256: package.digest().into(),
             selections: package.plan.selections(),
             assets: package.plan.asset_keys(),
             files: BTreeMap::new(),
@@ -53,14 +53,19 @@ impl Receipt {
         );
         semver::Version::parse(&self.version)?;
         let mut previous = BTreeSet::new();
+        let mut allowed = BTreeSet::new();
         for choice in &self.selections {
             let parent = match choice.as_str() {
                 "core" => None,
-                "interiors" | "vehicles" => Some("core"),
                 INTERIORS => Some("interiors"),
                 LOGOS => Some("vehicles"),
                 NAMES => Some(LOGOS),
-                _ => anyhow::bail!("Unknown installed component."),
+                plugin => {
+                    let path = mod_plan::index::plugin_destination(plugin)
+                        .context("Unknown installed component.")?;
+                    allowed.insert(path);
+                    Some("core")
+                }
             };
             ensure!(
                 parent.is_none_or(|p| previous.contains(p)) && previous.insert(choice.as_str()),
@@ -73,17 +78,19 @@ impl Receipt {
         );
         // Only compiled-in recipes can extend this set. Never derive permission
         // to overwrite a settings file from an arbitrary path in the receipt.
-        let recipe = mod_plan::inspect(super::super::trust::SIX_MODS)?;
-        let mut allowed = BTreeSet::new();
-        for (component, path) in recipe.package_files() {
-            if previous.contains(component) {
-                allowed.insert(path);
-                ensure!(
-                    self.files.contains_key(path),
-                    "Incomplete Six Mods package record."
-                );
-            }
+        if previous.contains("core") {
+            let recipe = mod_plan::inspect(super::super::trust::SIX_MODS)?;
+            allowed.extend(
+                recipe
+                    .package_files()
+                    .filter(|(id, _)| *id == "core")
+                    .map(|(_, path)| path.to_owned()),
+            );
         }
+        ensure!(
+            allowed.iter().all(|path| self.files.contains_key(path)),
+            "Incomplete Six Mods package record."
+        );
         for (id, key) in &self.assets {
             ensure!(
                 matches!(id.as_str(), LOGOS | INTERIORS)

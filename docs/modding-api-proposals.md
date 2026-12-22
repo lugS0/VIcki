@@ -8,12 +8,12 @@ The [host v1 guide](mod-host.md) covers the implemented entry point, logging, pa
 
 | Proposed service | Contract and caller behavior | Acceptance check |
 | --- | --- | --- |
-| Gameplay events | Add tick and save-slot notifications on a documented game thread. Define ordering relative to host ready and shutdown. Keep callbacks outside registry locks. | Two subscribers see the same sequence. A cancellation during dispatch applies to the next event. No ticks occur after shutdown. |
+| [Game-thread events](development/game-events.md) | Deliver read-only ticks after the original game update. Offer slot notifications only when the title can confirm the active save. | Two subscribers see the same sequence. Subscription edits apply on the next update. Closing stops new dispatch. |
 | `game_state` | Provide immutable frame snapshots with sequence, validity flags, game clock, player position and current vehicle. Refresh once per tick. Return unavailable while loading or on unsupported builds. | Two readers see the same frame. Changing save slots invalidates stale state. Missing values never masquerade as zero coordinates. |
 | `input` and `overlay` | Register namespaced actions with suggested bindings and accessible labels. Let the launcher resolve conflicts and persist overrides. Submit bounded draw commands for the current frame, including simple map markers and polygons. | Rebinding updates prompts. A closed overlay drops stale commands. Two plugins can share a key only after explicit resolution. |
 | `assets` | Offer common label hashing, stock checks and resource validation. Return structured rejection reasons and the conflicting provider ID where known. Preserve v1 precedence and immutable reads. | A conflicting later batch is rejected without changing the earlier output. A mismatched game build leaves stock data untouched. |
 
-Start with read-only game state. Define a separate proposal for any write operations, including allowed threads, affected saves and rollback behavior. Wallet balances, interior ownership and story policy should stay in Six Core or another optional service. Evaluate a Six Core adapter so current plugins can migrate incrementally without registering duplicate game callbacks.
+Keep the initial tick and state interfaces read-only. Define a separate proposal for any write operations, including allowed threads, affected saves and rollback behavior. Wallet balances, interior ownership and story policy should stay in Six Core or another optional service. Evaluate a Six Core adapter so current plugins can migrate incrementally without registering duplicate game callbacks.
 
 ## 2. A reusable launcher package contract
 
@@ -27,6 +27,6 @@ The current [manifest](mod-manifest.md) supports reviewed recipes. A general cat
 
 ## Suggested implementation order
 
-Try host logging and settings in one real plugin while retaining its Six Core gameplay path. Compare startup, normal exit and missing-host behavior against the original plugin. Introduce reusable input and overlay services when two consumers agree on the same behavior. Prototype third-party packaging separately with test keys and no public distribution.
+[Six Vehicles](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-vehicles/src/host.rs) now uses host logging, settings and lifecycle events alongside its Six Core integration. Next, test the [update-thread service](development/game-events.md) with independent observers before migrating any Six Core callbacks. Introduce reusable input and overlay services when two consumers agree on the same behavior. Prototype third-party packaging separately with test keys and no public distribution.
 
 Keep compatibility tests for existing providers throughout. Native code still has the user's operating-system privileges. A service catalog and permission prompts can explain supported behavior, but cannot sandbox a DLL.

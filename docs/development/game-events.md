@@ -1,0 +1,108 @@
+# Game-thread events and save slots
+
+**Phase 7C.1 design proposal.** The [current host API](../mod-host.md) provides ready and shutdown. The service below is a draft for implementation and testing. No game-event symbols are available yet.
+
+Use VODKA's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
+
+## Where to run plugin work
+
+| Execution point | What the code does | Decision |
+| --- | --- | --- |
+| [Direct module load](../../apps/larp/src/main.rs) | The loader calls plugin init before mapping the title. | Subscribe to lifecycle ready here. Hook availability is still unknown. |
+| [Startup](../../apps/larp/src/run.rs) | Installs hooks, then delivers ready before `spawn_main`. | Publish confirmed capabilities immediately before ready. Even a successful ready event can be followed by startup failure. |
+| [`ingame_ticking`](../../apps/larp/src/hooks.rs) | Calls the original state update between Reflex markers. The [build table](../../crates/larp-game/src/hooks.rs) identifies the update thread and excludes the loading screen. | Deliver one tick after the outermost original returns and `tick_end()` completes. Preserve the original result and marker order. Measure plugin time separately. |
+| Render token, input, overlay or timer | Each has its own thread or cadence. | Never substitute any of these for a missing game update. |
+| [Six Core bridge](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/game_thread.rs) | After `CheatsUpdate`, Core reads the clock, dispatches ABI v7 ticks for valid samples and separately schedules deferred work. | Preserve sampling, queued commands, spawning and UI work. A post-update observation does not grant a script context. |
+| [Script interpreter](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/script_context.rs) | Runs bounded work for a matching script owner. Navigation and map publishing rely on that ownership. | Keep this in Core. Do not add an interpreter hook or expose native calls through tick. |
+
+The installer in `hooks::reflex` attempts the tick and render hooks independently. Record success for **the tick site itself** outside the diagnostics feature gate. The [driver backend](../../crates/larp-gpu/src/reflex.rs) can be inactive even when the wrapper runs. A missing build entry or failed placement leaves the service unavailable. Never install a second detour or require a particular GPU.
+
+## Proposed service contract
+
+Query `game_events`, major 1, **from the ready callback**. Return `UNAVAILABLE` before ready, on unsupported builds, or after closing begins. The [existing lifecycle dispatcher](../../apps/larp/src/mods/host/lifecycle.rs) consumes one-shot event bits and has no payload argument. Leave its ABI and behavior unchanged.
+
+Use the [host v1](../mod-host.md#call-the-host) calling convention, size and version checks, status codes, context and lifetime rules. Both functions return an `i32` status. Add matching C and Rust definitions together in 7C.2.
+
+| Proposed table member | Semantics |
+| --- | --- |
+| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. Capability bits are `TICK = 1` and `SLOT = 2`. Announce only verified sources. Initially expect tick alone. |
+| `subscribe(context, mask, callback, user, token_out)` | On `OK` write a nonzero `u64` token scoped to this plugin and service. Clear a valid output on failure. Reject null callbacks or token outputs with `INVALID`. Reject empty or unknown bits with `INVALID` and unavailable bits with `UNAVAILABLE`. Never silently downgrade a combined request. |
+| `unsubscribe(context, token)` | Remove a live subscription and return `OK`, or return `UNAVAILABLE`. Already captured callbacks may still run. Keep user data and code valid across threads through exit. |
+
+Proposed callback shape is `void WINAPI callback(void *user, const VodkaGameEventV1 *event)`. Borrow the immutable event for the call only. Use fixed-width fields in this order.
+
+| Field | Meaning |
+| --- | --- |
+| `u32 size, kind` | Payload size in bytes and one event bit. |
+| `u64 sequence` | Starts at 1. Each accepted outer update advances once. Every listener sees the same number for that update. |
+| `u64 generation, scope` | Slot revision and opaque process-local profile/configuration identity. Zero means unavailable. Never use scope as a persistent filename. |
+| `u32 slot_state, reserved` and `u8 slot[8]` | Unknown (0) or confirmed (1). Clear reserved and unused bytes. A confirmed slot contains exactly `SARC` and four ASCII digits, without a terminator. No paths, account IDs or save data. |
+
+On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDKs. Check field offsets and calling conventions too. A tick reports a completed update. It makes no promises about elapsed simulation time, pause, player readiness or script ownership. Keep the event independent of Six's [`GameClockSnapshot`](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-sdk/src/abi.rs). A later state service can expose validated samples. Never synthesize missing clock values from wall time.
+
+### Ordering and shutdown
+
+1. Start dispatch only after all ready listeners return. Bind to the first outer update thread. Preserve every original call, suppress nested dispatch and stop event delivery on an unexpected thread change. Report it once. Never replay missed ticks in a burst.
+2. Snapshot the ordered listener list and current slot revision once per update. Use plugin load order and then subscription order. Deliver every due slot notification before any tick for that sequence. Changes during either pass take effect on the next update.
+3. Publish immutable listener lists on edits. Propose 32 subscriptions per plugin and 64 total, returning `LIMIT` on overflow. Keep the idle path to a fast availability check. Avoid per-tick allocation, blocking waits, file access, and calls into plugins while holding host, save or driver locks. Plugins should hand expensive work to their own bounded workers and discard stale results by generation.
+4. Add a nonblocking close signal at the start of [suspend](../../crates/larp-hle/src/modules/lifecycle.rs), [CRT exit](../../crates/larp-hle/src/modules/kernel.rs) and direct return. The existing shutdown observer runs after suspend routines or save draining. The suspend deadline can bypass it entirely. Close admission before that work. Use one atomic admission protocol for the closing flag and in-flight count. Either a callback claims a permit before close or it is skipped, even in a captured batch.
+5. Keep shutdown notification separate. Track the admitted plugin, let its callback finish before notifying it, and skip its notification if it stalls. Never join the update thread from an exit callback. Keep one [250 ms total shutdown allowance](../../apps/larp/src/mods/host.rs) including any wait for callbacks. Preserve the independent suspend deadline.
+6. An in-process callback can stall the game. Record overruns with rate-limited, plugin-scoped diagnostics. Timeouts cannot safely unwind native code. Do not unload a module or run a replacement tick on another thread.
+
+## When a save slot is trustworthy
+
+[VODKA storage](../../crates/larp-hle/src/modules/xgamesave.rs) scopes containers by user and service configuration. A size probe, successful read, async retry, enumeration, migration or committed write can involve a different slot from the one being played. [Launcher inventory](../../launcher/src-tauri/src/save_import.rs) distinguishes profile, title and slot. It cannot tell which world the game entered.
+
+[Six's current scan](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-sdk/src/state.rs) picks the newest matching directory by modification time. [Core](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/host.rs) polls about every 2.5 seconds and scans after clock load. Registration immediately replays its current value, initially `SARC0000`. That name is also a possible real slot. Never use it to mean unknown.
+
+**Keep SLOT unavailable until a supported build can correlate a title-confirmed load with one exact logical container and scope.** Require a reliable transition-start signal too, so consumers can invalidate old work. Storage operations alone never trigger a selection. Validate the following rules before advertising the bit.
+
+| Observation | State for the next eligible update |
+| --- | --- |
+| First subscription | Replay the current slot snapshot once to that subscriber, including unknown. |
+| Transition starts or scope becomes ambiguous | Advance the generation, clear identity and suspend slot-dependent work. |
+| Confirmed load, including reloading the same slot | Publish a fresh confirmed generation. Duplicate reports of the same completion are idempotent. |
+| Failed, cancelled or superseded load | Ignore stale completions. Remain unknown until the title confirms the active world. |
+| Multiple transitions while updates are stopped | Publish the latest snapshot with its advanced generation. Consumers must detect a new generation even if the final name matches the old one. |
+
+Keep the load attempt ID separate from the public revision. Capture both scope and attempt at the source. A late completion for A must never undo B. Update the snapshot under synchronization and release it before invoking any listener. Save-dependent plugins must suspend while identity is unknown. Workers may stage results only. Publish them at a later eligible update with a confirmed matching scope and generation. A cached event gives no authority to publish while updates are suspended.
+
+## Six Core migration gates
+
+### Shared hook ownership
+
+Comparing the [VODKA hook table](../../crates/larp-game/src/hooks.rs) with [Six's build definitions](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/title_v1021.rs) found identical targets **and** expected entry bytes for `update_overtime`, `weather_clock_save` and `weather_clock_load` on build 1.0.2.1.
+
+The [optional weather fix](../../apps/larp/src/weather.rs) claims all three when installed. [Six Core](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/host.rs) groups save and load with the overtime fallback when its primary bridge is unavailable. Both installers expect original bytes. A mismatch can reject the whole clock group, including persistence, even if the primary tick still works. The two overtime wrappers also declare different arguments and return types. Do not chain those wrappers. This is a source-level conflict. In-game impact depends on installation order and enabled features.
+
+Before transferring ownership, provide one validated owner per site and report actual installation results. Preserve the save-sidecar flush and pre-load script pause independently of slot selection. Never patch through an unknown owner. Test the weather fix both on and off. The separate [rain control](../../apps/larp/src/rain.rs) uses the dynamic update site and does not resolve this overlap.
+
+### One dispatcher per consumer
+
+- Keep 7C.2 additive. Existing Core users stay on ABI v7. Test new events with an independent observer. Six Vehicles continues using host v1 diagnostics.
+- For 7C.3, decide tick and slot ownership separately, once per session. Coordinate the Core watcher started from DLL attach with VODKA's later ready notification. Resolve ownership before forwarding events. A legacy loader never calls ready, so its existing startup must continue without waiting. If Core already owns a stream, keep that ownership for the session. No timeout-based takeover.
+- Compare the two tick sources in observation-only mode first. Core's update currently precedes its deferred work. A VODKA post-update event may see different samples. Require parity for clock validity, pause, sampling age, input and UI order before routing v7 ticks. Retain the native bridge and script ownership checks. Never deliver both sources to the same consumer.
+- Fix Core's eight-entry dispatch snapshot before extending it. Registration currently accepts additional distinct plugins. Test nine listeners so accepted registrations cannot silently disappear. Current tick consumers are Activities, Co-op, Interiors, Properties and Robberies.
+- Keep the legacy slot path until sidecar handoff is safe. [Interiors](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-interiors/src/lib.rs) can flush dirty state during a switch. [Properties](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-properties/src/lib.rs) loads and publishes claims before registration. Both assume slot zero at startup. Prevent premature writes and isolate profiles before adopting scoped identities. Stage old-state flush and new-state load away from the update thread. Publish prepared claims only on a matching confirmed update. Resume dependent ticks only after the matching generation is ready. On failure preserve the prior files and keep dependent work paused.
+
+## Acceptance checks for 7C.2
+
+| Test | Required observation |
+| --- | --- |
+| Synthetic update with two plugins | Both receive the same sequence. Self-removal, peer removal, late subscription, nested calls and capacity limits follow the contract. No callbacks under locks. |
+| No subscribers, failed placement, startup error, disabled mods | Original return, startup and marker behavior remain unchanged. No fabricated events. |
+| Concurrent close, reentrant exit and stalled listener | No new delivery after closing. No deadlock or extended watchdog deadline. |
+| Disposable save profiles | Older manual save after newer autosave, cancelled load, same-slot reload, A → B → A and identical names under different profiles never select a slot from timestamps. |
+| In-game validation | Compare update order and timing with zero and two listeners, Reflex on and off where supported, weather on and off, menus, pause, loading and exit. Verify Windows and Linux through Proton separately. |
+
+Run the existing baseline checks in their respective checkouts. They cover today's behavior. The new service will need the additional tests above.
+
+```powershell
+# Six VODKA
+cargo test --locked -p larp-game --lib hooks::tests
+cargo test --locked -p larp --bin vodka -- mods::host:: weather::
+cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::lifecycle::
+
+# Six Mods
+cargo test --locked -p six-core -p six-sdk --lib -- host::tests script_context::tests memory::tests state::tests
+```

@@ -98,7 +98,7 @@
 
 mod prebuild;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -2036,7 +2036,7 @@ fn gone(m: &mut Structures, at: u64) -> Option<Displaced> {
     let versions = m.remove(&at)?;
     change_uncompacted(versions.submitted.as_deref(), None);
     if versions.readers().any(|g| !g.top) {
-        BOTTOMS.fetch_add(1, Ordering::Release);
+        bump_bottom(at);
     }
     let mut shown = Vec::new();
     if versions.submitted.as_ref().is_some_and(|g| g.top) {
@@ -2113,7 +2113,7 @@ impl Recordings {
         let g = m.entry(at).or_insert_with(Versions::new).record_on(data, replacement, list);
         self.writes.push((at, g));
         if changed {
-            BOTTOMS.fetch_add(1, Ordering::Release);
+            bump_bottom(at);
         }
         #[cfg(feature = "diagnostics")]
         with(&ENDED, |e| e.remove(&at));
@@ -2144,7 +2144,7 @@ impl Recordings {
                 }
                 old.extend(previous);
                 if changed {
-                    BOTTOMS.fetch_add(1, Ordering::Release);
+                    bump_bottom(*dest);
                 }
                 if g.top {
                     remakes.push(Remake { dest: *dest, generation: g.clone(), submission });
@@ -2181,7 +2181,7 @@ impl Drop for Recordings {
                 if (!g.top && m.get(at).is_none_or(|v| v.submitted.is_none()))
                     || before != m.get(at).and_then(|v| v.for_list(g.list)).and_then(|p| bottom(p))
                 {
-                    BOTTOMS.fetch_add(1, Ordering::Release);
+                    bump_bottom(*at);
                 }
             }
         }
@@ -2370,17 +2370,254 @@ const LIVE_SCOPED: usize = 4;
 /// The [`Live`]s made at one count of [`BOTTOMS`]: the one every list may
 /// use, and those scoped to one list ([`Live::list`]). Entries of an older
 /// count leave the cache on replacement or in [`trim_live_tables`].
+const LIVE_CHUNK_SHIFT: u32 = 22; // 4 MiB address buckets
+const DIRTY_LOG_CAP: usize = 256;
+
+struct DirtyBuckets {
+    /// Highest epoch for which an entry was evicted from `entries`.
+    /// Any cache with `chunks.at == 0 || chunks.at < floor` must do a full rebuild.
+    floor: u64,
+    entries: VecDeque<(u64, u64)>, // (epoch_after_bump, bucket)
+}
+
+impl DirtyBuckets {
+    const fn new() -> Self {
+        Self { floor: 0, entries: VecDeque::new() }
+    }
+
+    fn record(&mut self, epoch: u64, bucket: u64) {
+        self.entries.push_back((epoch, bucket));
+        while self.entries.len() > DIRTY_LOG_CAP {
+            if let Some((e, _)) = self.entries.pop_front() {
+                self.floor = self.floor.max(e);
+            }
+        }
+    }
+
+    fn dirty_since(&self, since: u64) -> Option<smallvec::SmallVec<[u64; 16]>> {
+        if since == 0 || since < self.floor {
+            return None;
+        }
+        let mut out: smallvec::SmallVec<[u64; 16]> = self
+            .entries
+            .iter()
+            .filter_map(|&(e, b)| (e > since).then_some(b))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+}
+
+/// Leaf mutex — strict lock order `LIVE -> MAP -> DIRTY_BUCKETS`.
+static DIRTY_BUCKETS: Mutex<DirtyBuckets> = Mutex::new(DirtyBuckets::new());
+
+fn bump_bottom(at: u64) {
+    let epoch = BOTTOMS.fetch_add(1, Ordering::Release) + 1;
+    if crate::perf_flags::rt_live_chunked() {
+        DIRTY_BUCKETS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(epoch, at >> LIVE_CHUNK_SHIFT);
+    }
+}
+
+fn bump_bottoms_many(buckets: &[u64]) {
+    let epoch = BOTTOMS.fetch_add(1, Ordering::Release) + 1;
+    if crate::perf_flags::rt_live_chunked() {
+        let mut log = DIRTY_BUCKETS.lock().unwrap_or_else(|e| e.into_inner());
+        for &b in buckets {
+            log.record(epoch, b);
+        }
+    }
+}
+
+struct ChunkHolds {
+    #[allow(dead_code)]
+    buffers: Vec<ID3D12Resource>,
+    #[allow(dead_code)]
+    leases: Vec<Arc<Lease>>,
+    #[allow(dead_code)]
+    spans: Vec<Arc<Span>>,
+    #[allow(dead_code)]
+    ranges: Vec<Arc<Range>>,
+}
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for ChunkHolds {}
+// SAFETY: as above.
+unsafe impl Sync for ChunkHolds {}
+
+struct LiveChunk {
+    table: Vec<u64>,
+    offsets: Vec<u32>,
+    holds: Arc<ChunkHolds>,
+}
+
+enum BucketState {
+    /// List-independent standing bucket (all entries have `!version_is_scoped`).
+    Clean(Arc<LiveChunk>),
+    /// Contains >= 1 entry with `version_is_scoped(v) == true`; never cached across lists.
+    Pending,
+}
+
+struct LiveChunks {
+    at: u64,
+    buckets: BTreeMap<u64, BucketState>,
+}
+
+impl LiveChunks {
+    const fn new() -> Self {
+        Self { at: 0, buckets: BTreeMap::new() }
+    }
+}
+
+fn version_is_scoped(v: &Versions) -> bool {
+    if v.pending.is_empty() {
+        return false;
+    }
+    let submitted = v.submitted.as_ref().and_then(|g| bottom(g));
+    v.pending.iter().any(|g| bottom(g) != submitted)
+}
+
+fn scan_bucket<'a>(
+    iter: impl Iterator<Item = (&'a u64, &'a Versions)>,
+    list: u64,
+) -> (bool, Option<LiveChunk>, Vec<Awaited>) {
+    let mut bucket_scoped = false;
+    let mut table: Vec<u64> = Vec::new();
+    let mut offsets: Vec<u32> = Vec::new();
+    let mut seen_bufs: crate::host::FastSet<usize> = crate::host::FastSet::default();
+    let mut buffers: Vec<ID3D12Resource> = Vec::new();
+    let mut ranges: Vec<Arc<Range>> = Vec::new();
+    let mut leases: Vec<Arc<Lease>> = Vec::new();
+    let mut spans: Vec<Arc<Span>> = Vec::new();
+    let mut awaited: Vec<Awaited> = Vec::new();
+    for (&a, versions) in iter {
+        if !bucket_scoped && version_is_scoped(versions) {
+            bucket_scoped = true;
+        }
+        let Some((s, pending)) = versions.for_instances(list).filter(|(g, _)| !g.top) else {
+            continue;
+        };
+        if pending {
+            debug_assert!(bucket_scoped);
+            awaited.push(Awaited {
+                entry: offsets.len(),
+                title: a,
+                build: s.build,
+                previous: table.iter().rev().nth(1).copied().unwrap_or(0),
+            });
+        }
+        table.push(a);
+        table.push(s.gpu);
+        offsets.push(s.range.as_ref().map_or(NONE, |r| r.at as u32));
+        if seen_bufs.insert(s.resource.as_raw() as usize) {
+            buffers.push(s.resource.clone());
+        }
+        if let Some(r) = &s.range {
+            ranges.push(r.clone());
+        }
+        if let Some(l) = &s.lease {
+            leases.push(l.clone());
+        }
+        if let Some(sp) = &s.span {
+            spans.push(sp.clone());
+        }
+    }
+    let chunk = (!offsets.is_empty()).then(|| LiveChunk {
+        table,
+        offsets,
+        holds: Arc::new(ChunkHolds { buffers, leases, spans, ranges }),
+    });
+    (bucket_scoped, chunk, awaited)
+}
+
+fn empty_ranges() -> Arc<Vec<Arc<Range>>> {
+    static EMPTY: std::sync::OnceLock<Arc<Vec<Arc<Range>>>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| Arc::new(Vec::new())).clone()
+}
+
+fn upload_live_chunks(chunks: &[&LiveChunk], total_entries: usize) -> Option<LiveGpu> {
+    let (offsets_at, total) = live_table_layout(total_entries * 2, total_entries);
+    let existing = {
+        let mut cur = LIVE_SLAB.lock().unwrap_or_else(|e| e.into_inner());
+        cur.as_mut().and_then(|c| {
+            let end = c.used.checked_add(total)?;
+            if end <= c.slab.cap {
+                let at = c.used;
+                c.used = end;
+                Some((c.slab.clone(), at))
+            } else {
+                None
+            }
+        })
+    };
+    let (slab, slice_at) = match existing {
+        Some(pair) => pair,
+        None => {
+            let host = host()?;
+            let cap = total.max(LIVE_SLAB_MIN);
+            let (resource, data) = host
+                .card_mapped_buffer(crate::hostmem::Pool::RayTracing, cap)
+                .or_else(|| host.upload_buffer(crate::hostmem::Pool::RayTracing, cap))?;
+            crate::host::name(&resource, || "host ray tracing: live bottom-level table slab".into());
+            // SAFETY: a live buffer.
+            let gpu = unsafe { resource.GetGPUVirtualAddress() };
+            let bytes = Some(CountedBytes::new(&LIVE_TABLES, cap));
+            let slab = Arc::new(LiveSlab { resource: Some(resource), data, gpu, cap, bytes });
+            let old = {
+                let mut cur = LIVE_SLAB.lock().unwrap_or_else(|e| e.into_inner());
+                cur.replace(LiveSlabCursor { slab: slab.clone(), used: total })
+            };
+            drop(old);
+            (slab, 0)
+        }
+    };
+    // SAFETY: `[slice_at, slice_at + total)` is exclusively carved inside `slab.data`.
+    unsafe {
+        let base_ptr = slab.data.add(slice_at as usize);
+        if total_entries == 0 {
+            std::ptr::write_bytes(base_ptr, 0, 16);
+            std::ptr::write_bytes(base_ptr.add(offsets_at as usize), 0, 16);
+        } else {
+            let mut t_off = 0usize;
+            let mut o_off = 0usize;
+            for chunk in chunks {
+                let t_len = chunk.table.len();
+                let o_len = chunk.offsets.len();
+                std::ptr::copy_nonoverlapping(chunk.table.as_ptr(), base_ptr.cast::<u64>().add(t_off), t_len);
+                std::ptr::copy_nonoverlapping(
+                    chunk.offsets.as_ptr(),
+                    base_ptr.add(offsets_at as usize).cast::<u32>().add(o_off),
+                    o_len,
+                );
+                t_off += t_len;
+                o_off += o_len;
+            }
+        }
+    }
+    let table_gpu = slab.gpu + slice_at;
+    Some(LiveGpu { slab, table_gpu, offsets_gpu: table_gpu + offsets_at })
+}
+
 struct LiveCache<T> {
     at: u64,
     shared: Option<Arc<T>>,
     scoped: [Option<(u64, Arc<T>)>; LIVE_SCOPED],
     /// The scoped entry to replace next when all are taken.
     next: usize,
+    chunks: LiveChunks,
 }
 
 impl<T> LiveCache<T> {
     const fn new() -> Self {
-        Self { at: 0, shared: None, scoped: [const { None }; LIVE_SCOPED], next: 0 }
+        Self {
+            at: 0,
+            shared: None,
+            scoped: [const { None }; LIVE_SCOPED],
+            next: 0,
+            chunks: LiveChunks::new(),
+        }
     }
 
     /// The entry made at `at` that `list` may use.
@@ -2440,7 +2677,11 @@ fn take_stale_tables<T>(
     let cutoff = previous.swap(current, Ordering::Relaxed).min(current);
     // Skip a busy cache. In particular a rebuild can be uploading a table.
     let mut kept = cache.try_write().ok()?;
-    if kept.at >= cutoff || (kept.shared.is_none() && kept.scoped.iter().all(Option::is_none)) {
+    if kept.at >= cutoff
+        || (kept.shared.is_none()
+            && kept.scoped.iter().all(Option::is_none)
+            && kept.chunks.buckets.is_empty())
+    {
         return None;
     }
     let empty = LiveCache {
@@ -2465,7 +2706,183 @@ pub(crate) fn trim_live_tables() {
 /// The bottom levels alive now ([`Live`]): one made while no bottom level changed since that
 /// `list` may use, else made here (the map is locked for the reading of its entries only).
 fn live(list: u64) -> Arc<Live> {
-    live_with(list, &LIVE, upload_live_tables)
+    if crate::perf_flags::rt_live_chunked() {
+        live_with_chunks(list, &LIVE, upload_live_chunks)
+    } else {
+        live_with(list, &LIVE, upload_live_tables)
+    }
+}
+
+fn live_with_chunks(
+    list: u64,
+    cache: &std::sync::RwLock<LiveCache<Live>>,
+    upload: impl FnOnce(&[&LiveChunk], usize) -> Option<LiveGpu>,
+) -> Arc<Live> {
+    let current = BOTTOMS.load(Ordering::Acquire);
+    if let Some(live) = cache.read().unwrap_or_else(|e| e.into_inner()).get(current, list) {
+        return live;
+    }
+    let mut kept = cache.write().unwrap_or_else(|e| e.into_inner());
+    let mut old_chunks: Vec<Arc<LiveChunk>> = Vec::new();
+    let (at, scoped, ordered_chunks, chunk_holds, total_entries, awaited) = {
+        let m = map_read();
+        let at = BOTTOMS.load(Ordering::Acquire);
+        if let Some(live) = kept.get(at, list) {
+            return live;
+        }
+        let dirty = {
+            let log = DIRTY_BUCKETS.lock().unwrap_or_else(|e| e.into_inner());
+            log.dirty_since(kept.chunks.at)
+        };
+        let mut pending_views: BTreeMap<u64, (Option<Arc<LiveChunk>>, Vec<Awaited>)> = BTreeMap::new();
+        match (m.as_ref(), dirty) {
+            (None, _) => {
+                for (_, state) in std::mem::take(&mut kept.chunks.buckets) {
+                    if let BucketState::Clean(c) = state {
+                        old_chunks.push(c);
+                    }
+                }
+            }
+            (Some(m), None) => {
+                for (_, state) in std::mem::take(&mut kept.chunks.buckets) {
+                    if let BucketState::Clean(c) = state {
+                        old_chunks.push(c);
+                    }
+                }
+                let mut iter = m.iter().peekable();
+                while let Some(&(&first_key, _)) = iter.peek() {
+                    let b = first_key >> LIVE_CHUNK_SHIFT;
+                    let mut group = Vec::new();
+                    while let Some(&entry) = iter.peek() {
+                        if (*entry.0 >> LIVE_CHUNK_SHIFT) != b {
+                            break;
+                        }
+                        group.push(entry);
+                        iter.next();
+                    }
+                    let (bucket_scoped, chunk, local_awaited) = scan_bucket(group.into_iter(), list);
+                    if bucket_scoped {
+                        kept.chunks.buckets.insert(b, BucketState::Pending);
+                        pending_views.insert(b, (chunk.map(Arc::new), local_awaited));
+                    } else if let Some(c) = chunk {
+                        kept.chunks.buckets.insert(b, BucketState::Clean(Arc::new(c)));
+                    }
+                }
+            }
+            (Some(m), Some(dirty_buckets)) => {
+                let mut todo: smallvec::SmallVec<[u64; 16]> = dirty_buckets;
+                for (&b, state) in &kept.chunks.buckets {
+                    if matches!(state, BucketState::Pending) {
+                        todo.push(b);
+                    }
+                }
+                todo.sort_unstable();
+                todo.dedup();
+                for b in todo {
+                    let lo = b << LIVE_CHUNK_SHIFT;
+                    let hi = lo.checked_add(1u64 << LIVE_CHUNK_SHIFT);
+                    let hi_bound = match hi {
+                        Some(h) => std::ops::Bound::Excluded(h),
+                        None => std::ops::Bound::Unbounded,
+                    };
+                    let (bucket_scoped, chunk, local_awaited) =
+                        scan_bucket(m.range((std::ops::Bound::Included(lo), hi_bound)), list);
+                    if bucket_scoped {
+                        if let Some(BucketState::Clean(old)) =
+                            kept.chunks.buckets.insert(b, BucketState::Pending)
+                        {
+                            old_chunks.push(old);
+                        }
+                        pending_views.insert(b, (chunk.map(Arc::new), local_awaited));
+                    } else if let Some(c) = chunk {
+                        if let Some(BucketState::Clean(old)) =
+                            kept.chunks.buckets.insert(b, BucketState::Clean(Arc::new(c)))
+                        {
+                            old_chunks.push(old);
+                        }
+                    } else if let Some(BucketState::Clean(old)) = kept.chunks.buckets.remove(&b) {
+                        old_chunks.push(old);
+                    }
+                }
+            }
+        }
+        kept.chunks.at = at;
+
+        let mut scoped = false;
+        let mut base_entry = 0usize;
+        let mut prev_key = 0u64;
+        let mut ordered_chunks: Vec<Arc<LiveChunk>> = Vec::new();
+        let mut chunk_holds: Vec<Arc<ChunkHolds>> = Vec::new();
+        let mut awaited: Vec<Awaited> = Vec::new();
+        for (b, state) in &kept.chunks.buckets {
+            match state {
+                BucketState::Clean(c) => {
+                    chunk_holds.push(c.holds.clone());
+                    base_entry += c.offsets.len();
+                    prev_key = c.table[c.table.len() - 2];
+                    ordered_chunks.push(c.clone());
+                }
+                BucketState::Pending => {
+                    scoped = true;
+                    if let Some((maybe_chunk, local_awaited)) = pending_views.remove(b)
+                        && let Some(c) = maybe_chunk
+                    {
+                        for mut a in local_awaited {
+                            if a.entry == 0 {
+                                a.previous = prev_key;
+                            }
+                            a.entry += base_entry;
+                            awaited.push(a);
+                        }
+                        chunk_holds.push(c.holds.clone());
+                        base_entry += c.offsets.len();
+                        prev_key = c.table[c.table.len() - 2];
+                        ordered_chunks.push(c);
+                    }
+                }
+            }
+        }
+        (at, scoped, ordered_chunks, chunk_holds, base_entry, awaited)
+    };
+    let refs: Vec<&LiveChunk> = ordered_chunks.iter().map(Arc::as_ref).collect();
+    let gpu = upload(&refs, total_entries);
+    #[cfg(feature = "diagnostics")]
+    let materialize = true;
+    #[cfg(not(feature = "diagnostics"))]
+    let materialize = gpu.is_none();
+    let (table, offsets) = if materialize {
+        let mut t = Vec::with_capacity(total_entries * 2);
+        let mut o = Vec::with_capacity(total_entries);
+        for c in &ordered_chunks {
+            t.extend_from_slice(&c.table);
+            o.extend_from_slice(&c.offsets);
+        }
+        (t, o)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let live = Arc::new(Live {
+        list: scoped.then_some(list),
+        table,
+        offsets,
+        entries: total_entries as u32,
+        gpu,
+        ranges: empty_ranges(),
+        holds: Arc::new(Holds {
+            buffers: Vec::new(),
+            leases: Vec::new(),
+            spans: Vec::new(),
+            chunk_holds,
+        }),
+        awaited,
+        settled: std::sync::Once::new(),
+    });
+    TABLES.fetch_add(1, Ordering::Relaxed);
+    let old = kept.put(at, live.list, live.clone());
+    drop(kept);
+    drop(old);
+    drop(old_chunks);
+    live
 }
 
 fn live_with(
@@ -2547,7 +2964,7 @@ fn live_with(
         entries,
         gpu,
         ranges: Arc::new(ranges),
-        holds: Arc::new(Holds { buffers, leases, spans }),
+        holds: Arc::new(Holds { buffers, leases, spans, chunk_holds: Vec::new() }),
         awaited,
         settled: std::sync::Once::new(),
     });
@@ -2614,6 +3031,19 @@ struct Holds {
     leases: Vec<Arc<Lease>>,
     #[allow(dead_code)]
     spans: Vec<Arc<Span>>,
+    #[allow(dead_code)]
+    chunk_holds: Vec<Arc<ChunkHolds>>,
+}
+#[cfg(test)]
+impl Holds {
+    fn has_lease(&self, target: &Arc<Lease>) -> bool {
+        self.leases.iter().any(|l| Arc::ptr_eq(l, target))
+            || self
+                .chunk_holds
+                .iter()
+                .flat_map(|c| &c.leases)
+                .any(|l| Arc::ptr_eq(l, target))
+    }
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Holds {}
@@ -4233,6 +4663,7 @@ impl Drop for Landed {
             let mut guard = map();
             let Some(m) = guard.as_mut() else { return };
             let active = COPY_ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut landed_buckets: smallvec::SmallVec<[u64; 16]> = smallvec::SmallVec::new();
             for c in &self.0 {
                 let Some(v) = m.get_mut(&c.name) else { continue };
                 let Some(g) = v.standing().filter(|g| g.build == c.from_build) else { continue };
@@ -4267,10 +4698,13 @@ impl Drop for Landed {
                 from += old.size;
                 to += c.size;
                 replaced.push(old);
+                landed_buckets.push(c.name >> LIVE_CHUNK_SHIFT);
                 c.landed.store(true, Ordering::Relaxed);
             }
             if !replaced.is_empty() {
-                BOTTOMS.fetch_add(1, Ordering::Release);
+                landed_buckets.sort_unstable();
+                landed_buckets.dedup();
+                bump_bottoms_many(&landed_buckets);
             }
         }
         if !replaced.is_empty() {
@@ -10022,7 +10456,7 @@ mod prebuilt_tests {
             let after = live_with(3, &cache, |_, _| None);
             assert!(!Arc::ptr_eq(&before, &after));
             assert!(after.table.chunks_exact(2).any(|pair| pair == [NAME, new.gpu]));
-            assert!(after.holds.leases.iter().any(|l| Arc::ptr_eq(l, &new)));
+            assert!(after.holds.has_lease(&new));
         });
     }
 

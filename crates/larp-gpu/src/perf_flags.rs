@@ -104,6 +104,14 @@ pub(crate) fn plane_main_heap() -> bool {
     *ON.get_or_init(|| env_default_on("LARP_PLANE_MAIN_HEAP", "main-heap plane pass views"))
 }
 
+/// Partition the RT live BLAS table into 4 MiB address buckets so mutations
+/// only rebuild dirty/pending buckets (`LARP_RT_LIVE_CHUNKED`, default on).
+#[inline]
+pub(crate) fn rt_live_chunked() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_default_on("LARP_RT_LIVE_CHUNKED", "chunked RT live BLAS table"))
+}
+
 /// Exercise the real cached switches in fresh processes. Remove inherited
 /// overrides, then disable one switch at a time to catch crossed wires.
 #[cfg(test)]

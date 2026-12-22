@@ -2639,6 +2639,101 @@ pub fn cpu_image(handle: u64) -> Option<CpuImage> {
 /// submissions running at the drop have finished (`crate::host::retire`).
 const GOING_FRAMES: u64 = 3;
 
+/// Keys of [`Store::kept`] at or over this are of textures reused at least
+/// once (hot), under it of the others (cold); each side in kept order.
+const HOT_BIT: u64 = 1 << 63;
+
+const KEEP_HOT_SECS: u64 = 60;
+const KEEP_HOT_DEFAULT: Option<u64> = Some(KEEP_HOT_SECS * 60);
+
+fn parse_keep_hot(value: Option<&str>) -> Option<u64> {
+    let Some(value) = value else { return KEEP_HOT_DEFAULT };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "no" => None,
+        "" | "1" | "on" | "true" | "yes" => KEEP_HOT_DEFAULT,
+        n => match n.parse::<u64>() {
+            Ok(0) => None,
+            Ok(s) => Some(s.min(600) * 60),
+            Err(_) => KEEP_HOT_DEFAULT,
+        },
+    }
+}
+
+fn keep_hot_frames() -> Option<u64> {
+    static HOT: OnceLock<Option<u64>> = OnceLock::new();
+    *HOT.get_or_init(|| {
+        let value = std::env::var("LARP_TEX_KEEP_HOT").ok();
+        let frames = parse_keep_hot(value.as_deref());
+        tracing::info!(
+            hot_frames = ?frames,
+            "kept mip textures: hot/cold eviction order (LARP_TEX_KEEP_HOT, default on)"
+        );
+        frames
+    })
+}
+
+#[derive(Default)]
+struct Ghosts {
+    seq: u64,
+    by_name: HashMap<Name, u64>,
+    order: VecDeque<(u64, Name)>,
+}
+
+impl Ghosts {
+    fn dropped(&mut self, name: Name, cap: usize) {
+        if cap == 0 {
+            return;
+        }
+        self.seq += 1;
+        self.by_name.insert(name, self.seq);
+        self.order.push_back((self.seq, name));
+        while self.by_name.len() > cap || self.order.len() > 2 * cap {
+            let Some((seq, n)) = self.order.pop_front() else { break };
+            if self.by_name.get(&n) == Some(&seq) {
+                self.by_name.remove(&n);
+            }
+        }
+    }
+
+    fn returned(&mut self, name: Name) -> bool {
+        self.by_name.remove(&name).is_some()
+    }
+}
+
+const GHOSTS_DEFAULT: usize = 16_384;
+const GHOSTS_LEAST: usize = 256;
+const GHOSTS_MOST: usize = 65_536;
+
+fn parse_kept_ghosts(hot: bool, raw: Option<&str>) -> usize {
+    if !hot {
+        return 0;
+    }
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "on" | "true" | "yes") => GHOSTS_DEFAULT,
+        Some(n) => n
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (GHOSTS_LEAST..=GHOSTS_MOST).contains(n))
+            .unwrap_or(0),
+        None => 0,
+    }
+}
+
+fn kept_ghosts() -> usize {
+    static CAP: OnceLock<usize> = OnceLock::new();
+    *CAP.get_or_init(|| {
+        let raw = std::env::var("LARP_KEPT_GHOSTS").ok();
+        let cap = parse_kept_ghosts(keep_hot_frames().is_some(), raw.as_deref());
+        if cap != 0 {
+            tracing::info!(
+                cap,
+                "kept mip textures: 2Q ghost list enabled (LARP_KEPT_GHOSTS={cap}, opt-in)"
+            );
+        }
+        cap
+    })
+}
+
 /// A texture of the store.
 struct Stored {
     hosted: Arc<Hosted>,
@@ -2648,6 +2743,8 @@ struct Stored {
     /// kept, at `since` in [`Store::kept`], of `bytes`.
     users: u32,
     since: u64,
+    kept_frame: u64,
+    reuses: u32,
     bytes: u64,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
@@ -2658,8 +2755,9 @@ struct Stored {
 #[derive(Default)]
 struct Store {
     by_name: HashMap<Name, Stored>,
-    /// The kept side, least recently kept first: by when, the name.
+    /// The kept side, least recently kept first: cold (`< HOT_BIT`), then hot (`>= HOT_BIT`).
     kept: BTreeMap<u64, Name>,
+    ghosts: Ghosts,
     tick: u64,
     kept_bytes: u64,
     /// Bytes dropped that the system may count still: submissions started
@@ -2724,6 +2822,7 @@ impl Store {
         if s.users == 0 {
             self.kept.remove(&s.since);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            s.reuses = s.reuses.saturating_add(1);
             add(FROM_KEPT, 1);
         } else {
             add(FROM_SHOWN, 1);
@@ -2747,7 +2846,20 @@ impl Store {
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(SUPERSEDED, 1);
         }
-        self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes });
+        let reuses = u32::from(self.ghosts.returned(name));
+        self.by_name.insert(
+            name,
+            Stored {
+                hosted: hosted.clone(),
+                key,
+                users: 1,
+                since: 0,
+                kept_frame: 0,
+                reuses,
+                bytes: 0,
+                hashes,
+            },
+        );
         true
     }
 
@@ -2765,8 +2877,10 @@ impl Store {
             return;
         };
         self.tick += 1;
-        (s.since, s.bytes) = (self.tick, bytes);
-        self.kept.insert(self.tick, name);
+        let hot = keep_hot_frames().is_some() && s.reuses > 0;
+        let key = self.tick | if hot { HOT_BIT } else { 0 };
+        (s.since, s.kept_frame, s.bytes) = (key, crate::frame::current(), bytes);
+        self.kept.insert(key, name);
         self.kept_bytes += bytes;
         add(KEPT_ENTERED, 1);
         self.trim();
@@ -2861,8 +2975,32 @@ impl Store {
         dropped
     }
 
+    fn pick_victim(&self, frame: u64, hot_frames: Option<u64>) -> Option<u64> {
+        let Some((&first, _)) = self.kept.first_key_value() else {
+            return None;
+        };
+        let Some(hot_frames) = hot_frames else {
+            return Some(first);
+        };
+        // Cold entries (< HOT_BIT) always precede hot entries in BTreeMap order.
+        if first < HOT_BIT {
+            return Some(first);
+        }
+        // Only hot entries remain: evict oldest stale hot first, else oldest hot.
+        self.kept
+            .iter()
+            .find(|(_, name)| {
+                self.by_name
+                    .get(name)
+                    .is_some_and(|s| frame.saturating_sub(s.kept_frame) >= hot_frames)
+            })
+            .map(|(&k, _)| k)
+            .or(Some(first))
+    }
+
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
-        let (_, name) = self.kept.pop_first()?;
+        let key = self.pick_victim(frame, keep_hot_frames())?;
+        let name = self.kept.remove(&key)?;
         self.drop_named(frame, name)
     }
 
@@ -2872,13 +3010,40 @@ impl Store {
     fn drop_named(&mut self, frame: u64, name: Name) -> Option<u64> {
         let s = self.by_name.remove(&name)?;
         self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
-        self.note_drop(crate::host::started(), frame, s.bytes);
+        self.ghosts.dropped(name, kept_ghosts());
+        self.note_drop(
+            crate::host::started().saturating_add(crate::host::retire_hold_now()),
+            frame,
+            s.bytes,
+        );
         add(DROPPED, 1);
         add(DROPPED_BYTES, s.bytes);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED, 1);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
         Some(s.bytes)
     }
+}
+
+#[test]
+fn keep_hot_and_ghosts_parsing_and_order() {
+    assert_eq!(parse_keep_hot(None), Some(3600));
+    assert_eq!(parse_keep_hot(Some("1")), Some(3600));
+    assert_eq!(parse_keep_hot(Some("0")), None);
+    assert_eq!(parse_keep_hot(Some("off")), None);
+    assert_eq!(parse_keep_hot(Some("120")), Some(7200));
+
+    assert_eq!(parse_kept_ghosts(false, Some("1")), 0);
+    assert_eq!(parse_kept_ghosts(true, None), 0);
+    assert_eq!(parse_kept_ghosts(true, Some("1")), GHOSTS_DEFAULT);
+    assert_eq!(parse_kept_ghosts(true, Some("512")), 512);
+    assert_eq!(parse_kept_ghosts(true, Some("10")), 0);
+
+    let mut g = Ghosts::default();
+    let n = Name { path: 0x1000, index: 1, first: 0 };
+    assert!(!g.returned(n));
+    g.dropped(n, 256);
+    assert!(g.returned(n));
+    assert!(!g.returned(n));
 }
 
 /// Keep legacy hole credit on by default on all cards; disabling it on 8 GB
@@ -5183,6 +5348,8 @@ mod kept_limit_tests {
             key: [0; 14],
             users: 0,
             since: tick,
+            kept_frame: 0,
+            reuses: 0,
             bytes,
             hashes: None,
         });

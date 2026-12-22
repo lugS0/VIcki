@@ -117,8 +117,7 @@ pub(super) struct Memo {
 
 impl Memo {
     pub(super) fn configured() -> Option<Box<Self>> {
-        std::env::var_os("LARP_RT_PREBUILD_MEMO")
-            .is_some_and(|v| v == "1")
+        crate::perf_flags::env_default_on("LARP_RT_PREBUILD_MEMO", "RT prebuild info memo")
             .then(|| Box::new(Self::new()))
     }
 

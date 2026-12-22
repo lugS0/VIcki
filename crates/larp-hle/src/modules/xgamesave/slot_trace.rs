@@ -18,6 +18,13 @@ static TRACE: LazyLock<bool> =
 static EVENTS: LazyLock<bool> =
     LazyLock::new(|| std::env::var("VODKA_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1"));
 static COUNT: AtomicU64 = AtomicU64::new(0);
+// A result may be consumed after deletion and even recreation of its slot.
+// Conservatively discard in-flight read evidence across any deletion.
+static DELETIONS: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn deletion_epoch() -> u64 {
+    DELETIONS.load(Relaxed)
+}
 
 fn next() -> Option<u64> {
     COUNT
@@ -151,6 +158,7 @@ fn observe(event: Clock, owner: &'static str) {
 
 #[derive(Clone, Copy)]
 pub(super) struct Transfer {
+    epoch: u64,
     slot: Slot,
     parts: Parts,
 }
@@ -186,13 +194,36 @@ impl Slot {
         std::str::from_utf8(&self.name).expect("validated ASCII slot")
     }
 
-    pub(super) fn transfer(self, blobs: &[(String, Vec<u8>)]) -> Transfer {
+    pub(super) fn transfer(self, epoch: u64, blobs: &[(String, Vec<u8>)]) -> Transfer {
         let parts = Parts::classify(blobs);
-        Transfer { slot: self, parts }
+        Transfer {
+            epoch,
+            slot: self,
+            parts,
+        }
     }
 
-    // Serialize the observation while the update still owns the storage
-    // lock. The caller releases that lock before invoking the subscriber.
+    // Serialize mutations while the caller still owns the storage
+    // lock. The caller releases that lock before invoking the log subscriber.
+    pub(super) fn deleted(self) -> Option<Deletion> {
+        let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+        let sequence = next()?;
+        DELETIONS.fetch_add(1, Relaxed);
+        tracker.detector.deleted(self);
+        let state = tracker.detector.snapshot();
+        if events_enabled() {
+            tracker
+                .history
+                .deleted(state.generation, state.loaded, self);
+            tracker.history.publish();
+        }
+        logging(sequence).then_some(Deletion {
+            sequence,
+            slot: self,
+            state,
+        })
+    }
+
     pub(super) fn committed(self, changes: &[(String, Option<Vec<u8>>)]) -> Option<Commit> {
         let writes_data = changes
             .iter()
@@ -209,6 +240,26 @@ impl Slot {
             writes_data,
             state,
         })
+    }
+}
+
+pub(super) struct Deletion {
+    sequence: u64,
+    slot: Slot,
+    state: Snapshot,
+}
+
+impl Deletion {
+    pub(super) fn record(self) {
+        tracing::info!(
+            sequence = self.sequence,
+            observation = "delete",
+            scope = self.slot.scope,
+            slot = self.slot.label(),
+            generation = self.state.generation,
+            loaded = self.state.loaded.as_ref().map(Slot::label),
+            "save-slot trace"
+        );
     }
 }
 
@@ -241,7 +292,11 @@ impl Transfer {
     pub(super) fn record(self, asynchronous: bool) {
         let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
         let Some(sequence) = next() else { return };
-        let (triple, candidate) = if asynchronous {
+        let stale = self.epoch != deletion_epoch();
+        let (triple, candidate) = if stale {
+            tracker.detector.after_save();
+            (false, false)
+        } else if asynchronous {
             tracker
                 .detector
                 .delivered(sequence, Instant::now(), self.slot, self.parts)
@@ -254,7 +309,9 @@ impl Transfer {
         if !logging(sequence) {
             return;
         }
-        let observation = if asynchronous {
+        let observation = if stale {
+            "stale_read"
+        } else if asynchronous {
             "async_read"
         } else {
             "sync_read"
@@ -404,7 +461,23 @@ mod tests {
                 assert_eq!(events::latest(), index + 1);
                 let record = events::try_history().unwrap().get(index + 1).unwrap();
                 assert!(record.loaded.is_none());
-                assert_eq!(record.destination, slot("SARC0000", &b.dir));
+                assert_eq!(
+                    record.mutation,
+                    slot("SARC0000", &b.dir).map(events::Mutation::Committed)
+                );
+                // A legacy-only container produces one deletion even without trace logging.
+                let root = b.dir.parent().unwrap();
+                let legacy = root.join("SARC0014");
+                std::fs::create_dir(&legacy).unwrap();
+                std::fs::write(legacy.join("save"), b"old").unwrap();
+                assert_eq!(delete(root, "SARC0014"), S_OK);
+                assert_eq!(delete(root, "SARC0014"), S_OK);
+                let deleted = events::try_history().unwrap();
+                assert_eq!(deleted.last(), index + 2);
+                assert_eq!(
+                    deleted.get(index + 2).unwrap().mutation,
+                    slot("SARC0014", &b.dir).map(events::Mutation::Deleted)
+                );
                 assert!(log.0.lock().unwrap().is_empty());
             } else {
                 assert_eq!(COUNT.load(Relaxed), 0);
@@ -584,16 +657,68 @@ mod tests {
             let history = events::try_history().unwrap();
             let last = history.last();
             let commit = history.get(last).unwrap();
-            assert_eq!(commit.destination, saved.destination);
+            assert_eq!(
+                commit.mutation,
+                saved.destination.map(events::Mutation::Committed)
+            );
             assert_eq!(commit.loaded, saved.loaded);
             assert_eq!(commit.generation, saved.generation);
             let load = history.get(last - 1).unwrap();
             assert_eq!(load.loaded, saved.loaded);
-            assert!(load.destination.is_none());
+            assert!(load.mutation.is_none());
             assert!(history.get(last - 2).unwrap().loaded.is_none());
             let guard = TRACKER.lock().unwrap();
             assert!(events::try_history().is_none());
             drop(guard);
+            let root = save.dir.parent().unwrap();
+            // An invalid legacy path must not produce a deletion.
+            let blocker = root.join(&save.name);
+            std::fs::write(&blocker, b"keep").unwrap();
+            assert_eq!(delete(root, &save.name), NO_ACCESS);
+            assert_eq!(events::latest(), last);
+            std::fs::remove_file(blocker).unwrap();
+            assert_eq!(delete(root, &save.name), S_OK);
+            assert_eq!(delete(root, &save.name), S_OK);
+            assert_eq!(events::latest(), last + 1);
+            let removed = events::try_history().unwrap().get(last + 1).unwrap();
+            assert_eq!(removed.loaded, saved.loaded);
+            assert_eq!(
+                removed.mutation,
+                saved.destination.map(events::Mutation::Deleted)
+            );
+            assert!(log.0.lock().unwrap().last().unwrap().contains("delete"));
+            let mut delayed = [
+                async_tests::block(),
+                async_tests::block(),
+                async_tests::block(),
+            ];
+            for (request, n) in delayed.iter_mut().zip([1, 1, 2]) {
+                assert_eq!(read_async(null(), &a, names.as_ptr(), n, request), S_OK);
+            }
+            assert_eq!(delete(root, &a.name), S_OK);
+            let history = events::try_history().unwrap();
+            let last = history.last();
+            let clear = history.get(last - 1).unwrap();
+            assert!(clear.loaded.is_none() && clear.mutation.is_none());
+            assert_eq!(clear.generation, saved.generation + 1);
+            let deletion = history.get(last).unwrap();
+            assert_eq!(deletion.generation, clear.generation);
+            assert_eq!(
+                deletion.mutation,
+                saved.loaded.map(events::Mutation::Deleted)
+            );
+            // A reused name cannot turn pre-delete results into a new load.
+            assert_eq!(update.submit(), S_OK);
+            for request in &mut delayed {
+                assert_eq!(
+                    read_result(null(), request, bytes.len(), bytes.as_mut_ptr(), &mut count),
+                    S_OK
+                );
+            }
+            clock(Clock::BeforeLoad);
+            clock(Clock::AfterLoad);
+            assert!(TRACKER.lock().unwrap().detector.snapshot().loaded.is_none());
+            let last = events::latest();
             COUNT.store(LIMIT, Relaxed);
             let logged = log.0.lock().unwrap().len();
             clock(Clock::BeforeLoad);

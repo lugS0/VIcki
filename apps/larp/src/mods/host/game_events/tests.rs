@@ -111,7 +111,8 @@ fn contract_and_capacity() {
     let mut token = 9;
     for (mask, callback, status) in [
         (0, Some(noop as GameEventCallback), INVALID),
-        (16, Some(noop), INVALID),
+        (32, Some(noop), INVALID),
+        (SAVE_DELETED, Some(noop), UNAVAILABLE),
         (LOAD_OBSERVED, Some(noop), UNAVAILABLE),
         (TICK | SAVE_COMMITTED, Some(noop), UNAVAILABLE),
         (TICK, None, INVALID),
@@ -500,7 +501,10 @@ fn experimental_clock_replays_unknown_and_defers_callback_changes() {
     let a = plugin("observations.dll");
     publish(&[a]);
     let api = service(a).unwrap();
-    assert_eq!(api.capabilities, TICK | LOAD_OBSERVED | SAVE_COMMITTED);
+    assert_eq!(
+        api.capabilities,
+        TICK | LOAD_OBSERVED | SAVE_COMMITTED | SAVE_DELETED
+    );
     let mut token = 0;
     let ctx = a.table().context;
     let add =
@@ -578,6 +582,7 @@ fn experimental_saves_are_ordered_per_commit_and_never_replay() {
         );
     };
     add(b, 3, SAVE_COMMITTED);
+    add(b, 4, SAVE_DELETED);
     add(a, 1, LOAD_OBSERVED | SAVE_COMMITTED);
     add(a, 2, LOAD_OBSERVED);
     let src = Slot {
@@ -633,7 +638,14 @@ fn experimental_saves_are_ordered_per_commit_and_never_replay() {
     for _ in 0..40 {
         history.record(3, Some(src), Some(dst));
     }
-    assert_eq!(drain(&history, 6, 3), [load(1, 3, 3), load(2, 3, 3)]);
+    assert_eq!(
+        drain(&history, 6, 3),
+        [
+            load(1, 3, 3),
+            load(2, 3, 3),
+            Seen(4, SAVE_DELETED, 3, 3, 0, SLOT_UNKNOWN, [0; 8])
+        ]
+    );
     let next = history.last() + 1;
     history.record(3, Some(src), Some(dst));
     assert_eq!(drain(&history, next, 4), [save(1, 4), save(3, 4)]);
@@ -648,6 +660,18 @@ fn experimental_saves_are_ordered_per_commit_and_never_replay() {
             Seen(3, SAVE_COMMITTED, 5, 4, 2, SLOT_COMMITTED, other.name),
         ]
     );
+    let next = history.last() + 1;
+    history.deleted(4, None, other);
+    history.record(4, None, Some(other));
+    assert_eq!(
+        drain(&history, next, 6),
+        [
+            Seen(4, SAVE_DELETED, 6, 4, 2, SLOT_DELETED, other.name),
+            Seen(1, SAVE_COMMITTED, 6, 4, 2, SLOT_COMMITTED, other.name),
+            Seen(3, SAVE_COMMITTED, 6, 4, 2, SLOT_COMMITTED, other.name)
+        ]
+    );
+    assert!(drain(&history, next, 7).is_empty());
 }
 
 #[test]
@@ -719,6 +743,7 @@ fn local_save_plugins() {
     history.record(2, None, None);
     history.record(3, Some(src), None);
     history.record(3, Some(src), Some(dst));
+    history.deleted(3, Some(src), dst);
     scheduler.deliver_history(&listeners, 1, &history, 1);
     shutdown();
     for plugin in plugins {
@@ -730,7 +755,8 @@ fn local_save_plugins() {
                     "load unknown",
                     "load unknown",
                     "inferred SARC0000",
-                    "committed SARC0003"
+                    "committed SARC0003",
+                    "deleted SARC0003"
                 ]
             );
         } else {

@@ -1,4 +1,4 @@
-/* Windows x64 C17 or C++17. Observe loads and commits without changing persistent state. */
+/* Windows x64 C17 or C++17. Observe loads, commits and deletions without changing persistent state. */
 #define VODKA_ENABLE_HOST
 #include "vodka_mod_api.h"
 #include <string.h>
@@ -22,11 +22,17 @@ static void WINAPI on_save_event(void *user, const VodkaGameEventV1 *event) {
         return;
     }
 
+    if (event->kind == VODKA_SAVE_DELETED && event->slot_state == VODKA_SLOT_UNKNOWN) {
+        report(host, "save history incomplete");
+        return;
+    }
     const char *prefix;
     if (event->kind == VODKA_LOAD_OBSERVED && event->slot_state == VODKA_SLOT_INFERRED)
         prefix = "inferred ";
     else if (event->kind == VODKA_SAVE_COMMITTED && event->slot_state == VODKA_SLOT_COMMITTED)
         prefix = "committed ";
+    else if (event->kind == VODKA_SAVE_DELETED && event->slot_state == VODKA_SLOT_DELETED)
+        prefix = "deleted ";
     else
         return;
     if (!event->scope || !event->generation) return;
@@ -49,7 +55,7 @@ static void WINAPI on_ready(void *user, uint32_t event) {
                     sizeof(VodkaGameEventsV1), &table) == VODKA_OK &&
         compatible(table, sizeof(VodkaGameEventsV1))) {
         const VodkaGameEventsV1 *events = (const VodkaGameEventsV1 *)table;
-        const uint32_t mask = VODKA_LOAD_OBSERVED | VODKA_SAVE_COMMITTED;
+        const uint32_t mask = VODKA_LOAD_OBSERVED | VODKA_SAVE_COMMITTED | VODKA_SAVE_DELETED;
         uint64_t token;
         /* This sample subscribes for the process lifetime. */
         if ((events->capabilities & mask) == mask &&

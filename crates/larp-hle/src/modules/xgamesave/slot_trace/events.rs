@@ -7,12 +7,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const CAPACITY: usize = 32;
 static LATEST: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mutation {
+    Committed(Slot),
+    Deleted(Slot),
+}
+
 #[derive(Clone, Copy)]
 pub struct Change {
     pub generation: u64,
     pub loaded: Option<Slot>,
-    // Present only on the actual data commit, never on replay.
-    pub destination: Option<Slot>,
+    // Only present on an actual mutation, never on load replay.
+    pub mutation: Option<Mutation>,
 }
 
 #[derive(Clone, Copy)]
@@ -26,7 +32,7 @@ impl Default for History {
         let unknown = Change {
             generation: 1,
             loaded: None,
-            destination: None,
+            mutation: None,
         };
         Self {
             entries: [unknown; CAPACITY],
@@ -57,18 +63,26 @@ impl History {
     // A profile change and a commit can share a storage observation.
     // Always invalidate the old load before announcing the destination.
     pub fn record(&mut self, generation: u64, loaded: Option<Slot>, destination: Option<Slot>) {
+        self.observe(generation, loaded, destination.map(Mutation::Committed));
+    }
+
+    pub fn deleted(&mut self, generation: u64, loaded: Option<Slot>, slot: Slot) {
+        self.observe(generation, loaded, Some(Mutation::Deleted(slot)));
+    }
+
+    fn observe(&mut self, generation: u64, loaded: Option<Slot>, mutation: Option<Mutation>) {
         if self.entries[self.last as usize % CAPACITY].generation != generation {
             self.push(Change {
                 generation,
                 loaded,
-                destination: None,
+                mutation: None,
             });
         }
-        if destination.is_some() {
+        if mutation.is_some() {
             self.push(Change {
                 generation,
                 loaded,
-                destination,
+                mutation,
             });
         }
     }

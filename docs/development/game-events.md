@@ -25,7 +25,7 @@ Use the [host v1](../mod-host.md#call-the-host) calling convention, size and ver
 
 | Table member | Semantics |
 | --- | --- |
-| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. The default capability is `TICK = 1`. Reserve `SLOT = 2` for verified identity. The [experimental switch](#experimental-save-event-delivery) adds `LOAD_OBSERVED = 4` and `SAVE_COMMITTED = 8`. |
+| `size, abi_version, capabilities, reserved` | Four unsigned 32-bit fields with reserved set to zero. The default capability is `TICK = 1`. Reserve `SLOT = 2` for verified identity. The [experimental switch](#experimental-save-event-delivery) adds `LOAD_OBSERVED = 4`, `SAVE_COMMITTED = 8` and `SAVE_DELETED = 16`. |
 | `subscribe(context, mask, callback, user, token_out)` | On `OK` write a nonzero `u64` token scoped to this plugin and service. Clear a valid output on failure. Reject null callbacks or token outputs with `INVALID`. Reject empty or unknown bits with `INVALID` and unavailable bits with `UNAVAILABLE`. Never silently downgrade a combined request. |
 | `unsubscribe(context, token)` | Remove a live subscription and return `OK`, or return `UNAVAILABLE`. Already captured callbacks may still run. Keep user data and code valid across threads through exit. |
 
@@ -91,6 +91,8 @@ Play one session and exit both the game and launcher. The runtime replaces the l
 | --- | --- |
 | `sync_read`, `async_read` | The runtime delivered a nonempty blob layout for an exact `SARC` plus four ASCII digits. The async label stays with the original result through retries and handle reuse. A size query, short buffer or failed count write produces no read event. |
 | `commit` | A container update committed. An autosave can target a different slot from the last manual load. |
+| `delete` | An existing SARC container was removed. A failed request, missing container or individual blob removal produces no deletion notification. |
+| `stale_read` | A read crossed a successful SARC deletion. Its bytes still reach the game. It clears pending load evidence and cannot identify a load. |
 | `clock_installed`, `clock_unavailable` | Six Core reported success or failure installing its clock hooks. The startup line `Core clock observer registered=true` alone only confirms callback registration. |
 | `before_load`, `after_load`, `after_save` | The existing clock hook owner (`core` or `vodka`) observed the operation. A matching `entry` joins the load entry and return on the same thread. The hook itself supplies no slot ID. |
 
@@ -119,17 +121,18 @@ Subscribe at `READY` using [the SDK](../modding-api.md#experimental-save-events)
 
 | Moment | Delivery rule |
 | --- | --- |
-| Subscription | Each load token starts with its own snapshot, initially unknown. A late subscriber gets the load at its subscription boundary, even when the latest event was a commit. A commit token skips all prior writes. |
+| Subscription | Each load token starts with its own snapshot, initially unknown. A late subscriber gets the load at its subscription boundary, even when the latest event was a commit. Commit and deletion tokens skip all prior mutations. |
 | Load entry or provider change | Advance the generation and report unknown. Clear cached identity and invalidate pending work. |
 | Matched clock return | Advance the generation again and report the inferred scope and slot. A failed, expired or interrupted match stays unknown. A clock callback cannot establish whether the title accepted the world. |
 | Successful nonempty game-data write | Deliver the destination once per observed commit, including repeated writes to the same slot. Preserve the load generation. On a scope change the invalidation precedes the commit. |
+| Successful container deletion | Announce the removed slot once after the versioned container is renamed away or a legacy-only save is quarantined. Deleting the inferred load or changing provider first advances the generation and announces unknown. Clear a matching cached destination and any in-flight read inference. |
 | Eligible update | Capture one listener list and one retained batch. Process observations in source order, with plugin and subscription order inside each entry, before delivering ticks. Every callback in that update shares its update sequence. Changes from callbacks wait until a later update. |
 
-The [history](../../crates/larp-hle/src/modules/xgamesave/slot_trace/events.rs) retains 32 changes in memory. The [dispatcher](../../apps/larp/src/mods/host/game_events/saves.rs) never blocks on a busy producer. Ticks continue and pending notifications wait for the next eligible update. Loading screens can delay callbacks. An overrun logs a warning and skips the incomplete history for affected tokens. A load subscription needs its initial snapshot to remain in history through first delivery. After an overrun, load listeners resynchronize to the current snapshot. Commit-only listeners receive future writes without a gap callback. Closing the service can discard undelivered events.
+The [history](../../crates/larp-hle/src/modules/xgamesave/slot_trace/events.rs) retains 32 changes in memory. The [dispatcher](../../apps/larp/src/mods/host/game_events/saves.rs) never blocks on a busy producer. Ticks continue and pending notifications wait for the next eligible update. Loading screens can delay callbacks. An overrun logs a warning and skips the incomplete history for affected tokens. A load subscription needs its initial snapshot to remain in history through first delivery. After an overrun, deletion listeners receive `SAVE_DELETED` with `SLOT_UNKNOWN`, scope zero and eight zero bytes. This gap signal precedes any load replay and must never trigger cleanup. Load listeners resynchronize to the current snapshot. Commit-only listeners receive future writes without a gap callback. Closing the service can discard undelivered events.
 
 This interface is for observation. Do not persist sidecars from inferred loads, treat commits as a durable journal, use an update sequence as a write ID, or use a process-local scope as a cross-session profile key. Never run file I/O or game natives in a callback. The verified `SLOT` bit stays unavailable.
 
-To check the gate, run the [native sample tests](testing.md) with a Windows x64 developer shell. The harness builds C and C++ listeners and exercises both switch values. For a disposable game test enable tracing as well, load A, save to B, reload A and inspect the trace next to the listener messages. Expect a commit for B while A remains the inferred load. Repeat with a cancelled save and an autosave when possible. A save callback without a data commit must produce no destination event.
+To check the gate, run the [native sample tests](testing.md) with a Windows x64 developer shell. The harness builds C and C++ listeners and exercises both switch values. For a disposable game test enable tracing as well, load A, save to B, reload A and inspect the trace next to the listener messages. Expect a commit for B while A remains the inferred load. Repeat with a cancelled save and an autosave when possible. A save callback without a data commit must produce no destination event. Delete a disposable inactive slot and then the loaded slot. Confirm that only the latter clears the load, and a repeated delete produces no second event.
 
 ## Six Core migration gates
 

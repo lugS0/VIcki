@@ -185,6 +185,18 @@ impl Detector {
         self.pending = None;
     }
 
+    pub fn deleted(&mut self, slot: Slot) {
+        self.select_scope(slot);
+        self.after_save();
+        if self.state.loaded == Some(slot) {
+            self.invalidate();
+        }
+        if self.state.destination == Some(slot) {
+            self.state.destination = None;
+            self.state.commit_seq = None;
+        }
+    }
+
     pub fn commit(&mut self, sequence: u64, slot: Slot, writes_data: bool) {
         self.select_scope(slot);
         self.after_save();
@@ -214,6 +226,30 @@ mod tests {
         other: false,
     };
     const BOTH: Parts = Parts { data: true, ..H };
+
+    #[test]
+    fn deletion_cancels_pending_reads_and_invalidates_only_the_matching_load() {
+        let mut d = Detector::default();
+        let t = Instant::now();
+        read(&mut d, 1, t, A);
+        d.before_load(4, t);
+        d.after_load(Some(4), t);
+        d.commit(6, B, true);
+        d.deleted(B);
+        assert_eq!(d.state.loaded, Some(A));
+        assert_eq!(d.state.generation, 3);
+        assert!(d.state.destination.is_none() && d.state.commit_seq.is_none());
+        d.deleted(A);
+        assert_eq!(d.state.generation, 4);
+        assert!(d.state.loaded.is_none());
+        read(&mut d, 9, t, A);
+        d.before_load(12, t);
+        d.deleted(A);
+        d.after_load(Some(12), t);
+        assert!(d.state.loaded.is_none());
+        d.deleted(OTHER);
+        assert_eq!(d.state.generation, 6);
+    }
 
     fn read(d: &mut Detector, n: u64, t: Instant, slot: Slot) {
         for (i, parts) in [H, H, BOTH].into_iter().enumerate() {

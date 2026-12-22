@@ -1020,12 +1020,12 @@ fn legacy_dir(root: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
 /// become the live save again when the versioned slot is deleted. Keep the
 /// whole old folder recoverable under a name ignored by both save scanners.
 /// This happens first: a failed rename cannot lose the committed version.
-fn quarantine_legacy(root: &Path, name: &str, dir: &Path) -> std::io::Result<()> {
+fn quarantine_legacy(root: &Path, name: &str, dir: &Path) -> std::io::Result<bool> {
     use std::fs;
     use std::io::ErrorKind;
 
     let Some(old) = legacy_dir(root, name)? else {
-        return Ok(());
+        return Ok(false);
     };
     let mut has_blob = false;
     for child in fs::read_dir(&old)? {
@@ -1035,7 +1035,7 @@ fn quarantine_legacy(root: &Path, name: &str, dir: &Path) -> std::io::Result<()>
         }
     }
     if !has_blob {
-        return Ok(()); // Leave a folder with only unrelated files in place.
+        return Ok(false); // Leave a folder with only unrelated files in place.
     }
     let mut backup = dir.with_extension("legacy");
     let mut suffix = 0_u64;
@@ -1050,30 +1050,39 @@ fn quarantine_legacy(root: &Path, name: &str, dir: &Path) -> std::io::Result<()>
         }
     }
     fs::rename(&old, &backup)?;
-    Ok(())
+    Ok(true)
 }
 
 /// Deletes a container: renamed away (one step), then removed.
 fn delete(root: &Path, name: &str) -> HRESULT {
-    let _saves = saves_lock();
+    let turn = saves_lock();
     let dir = container_dir(root, name);
     let committed = match current_named(&dir, name) {
         Ok(version) => version.is_some(),
         Err(e) => return io_error!("load_delete_base", e),
     };
     // A legacy-only slot may have failed to migrate at provider open.
-    if let Err(e) = quarantine_legacy(root, name, &dir) {
-        return io_error!("quarantine_legacy", e);
-    }
-    if !committed {
+    let legacy = match quarantine_legacy(root, name, &dir) {
+        Ok(removed) => removed,
+        Err(e) => return io_error!("quarantine_legacy", e),
+    };
+    if committed {
+        let gone = dir.with_extension("gone");
+        let _ = std::fs::remove_dir_all(&gone);
+        if let Err(e) = std::fs::rename(&dir, &gone) {
+            return io_error!("delete_container", e);
+        }
+        let _ = std::fs::remove_dir_all(&gone);
+    } else if !legacy {
         return S_OK;
     }
-    let gone = dir.with_extension("gone");
-    let _ = std::fs::remove_dir_all(&gone);
-    if let Err(e) = std::fs::rename(&dir, &gone) {
-        return io_error!("delete_container", e);
+    // Order removal against subsequent writes while the save lock is held.
+    // Release the lock before logging, just as for successful updates.
+    let trace = slot_trace::slot(name, &dir).and_then(|slot| slot.deleted());
+    drop(turn);
+    if let Some(trace) = trace {
+        trace.record();
     }
-    let _ = std::fs::remove_dir_all(&gone);
     S_OK
 }
 
@@ -1429,6 +1438,7 @@ extern "system" fn read_blobs(
     };
     // SAFETY: the title passes its count.
     let wanted = unsafe { count.as_ref() }.copied().unwrap_or(0);
+    let epoch = slot_trace::deletion_epoch();
     let blobs = match read(c, names(blob_names, wanted)) {
         Ok(blobs) => blobs,
         Err(hr) => return hr,
@@ -1444,7 +1454,7 @@ extern "system" fn read_blobs(
     unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
     let hr = put(count, blobs.len() as u32);
     if hr == S_OK && !bytes.is_empty() && let Some(slot) = slot_trace::slot(&c.name, &c.dir) {
-        slot.transfer(&blobs).record(false);
+        slot.transfer(epoch, &blobs).record(false);
     }
     hr
 }
@@ -1460,9 +1470,10 @@ extern "system" fn read_async(
 ) -> HRESULT {
     let identity = (&raw const READ).cast();
     let result = get(container).ok_or(E_INVALIDARG).and_then(|c| {
+        let epoch = slot_trace::deletion_epoch();
         let blobs = read(c, names(blob_names, count))?;
         let bytes = layout(&blobs, 0)?;
-        let trace = slot_trace::slot(&c.name, &c.dir).map(|slot| slot.transfer(&blobs));
+        let trace = slot_trace::slot(&c.name, &c.dir).map(|slot| slot.transfer(epoch, &blobs));
         Ok((bytes, trace))
     });
     match result {

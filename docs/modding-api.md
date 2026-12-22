@@ -15,7 +15,7 @@ Use this guide to build a native plugin that uses host services or supplies repl
 | Edit an existing decoded archive request | `vodka_assets_v1` | [Decoded blocks](asset-mods.md#decoded-blocks) |
 | Supply named metadata | `vodka_loose_v1` | [PSIN and path rules](asset-mods.md#named-metadata-files) |
 | Observe completed game updates | [`game_events` at ready](mod-host.md#game-updates) | [C and C++](examples/tick_plugin.c) and [Rust](examples/tick_plugin.rs) |
-| Compare observed loads with save destinations | [Experimental save events](#experimental-save-events) | [Ordering and validation](development/game-events.md) |
+| Track loads, writes and container deletions | [Experimental save events](#experimental-save-events) | [Ordering and validation](development/game-events.md) |
 | Use the Six clock snapshot, player state, wallets or interior ownership | [Six SDK and Six Core](https://github.com/lugS0/six-mods/blob/main/crates/six-sdk/src/abi.rs) | Separate optional dependency with its own ABI |
 | Declare downloads or prepare data for installation | [Launcher package format](mod-manifest.md) | Reviewed Six Mods recipes only for managed installation |
 
@@ -43,9 +43,9 @@ For a real plugin, supply a verified key and original wording for each intended 
 
 ## Experimental save events
 
-Set `VODKA_EXPERIMENTAL_SAVE_EVENTS=1` before starting the runtime to test these read-only notifications. They default to off. The separate `VODKA_TRACE_SAVE_SLOTS` logging switch works independently. Check the [game event service](mod-host.md#game-updates) at `READY` and request only supported bits. Leave unrelated plugin features running if the service or either bit is missing.
+Set `VODKA_EXPERIMENTAL_SAVE_EVENTS=1` before starting the runtime to test these read-only notifications. They default to off. The separate `VODKA_TRACE_SAVE_SLOTS` logging switch works independently. Check the [game event service](mod-host.md#game-updates) at `READY` and request only supported bits. Leave unrelated plugin features running if the service or a required bit is missing.
 
-The [C and C++ sample](examples/save_events.c) subscribes to both event kinds and logs the distinction between a load and a write. Load inference needs a clock source from Six Core or VODKA’s weather hooks. Without one, expect unknown load identity even when writes are observable.
+The [C and C++ sample](examples/save_events.c) subscribes to all three event kinds and logs loads, writes and deletions separately. Load inference needs a clock source from Six Core or VODKA’s weather hooks. Without one, expect unknown load identity even when writes are observable.
 
 Check `event->size` before reading the borrowed payload. Dispatch on `kind` first, then inspect `slot_state`. The table uses the Rust names. Add the `VODKA_` prefix in C and C++.
 
@@ -54,10 +54,12 @@ Check `event->size` before reading the borrowed payload. Dispatch on `kind` firs
 | `LOAD_OBSERVED` | `SLOT_UNKNOWN` | Clear any cached load identity. Scope and all eight slot bytes are zero. |
 | `LOAD_OBSERVED` | `SLOT_INFERRED` | A read pattern matched a clock load. The game can still reject that load. |
 | `SAVE_COMMITTED` | `SLOT_COMMITTED` | A successful update wrote nonempty game data to this destination. Loading A and saving to B produces a commit for B. |
+| `SAVE_DELETED` (16) | `SLOT_DELETED` (4) | The provider removed an existing save container. The slot and scope identify the removed container. |
+| `SAVE_DELETED` (16) | `SLOT_UNKNOWN` (0) | History overflowed. Stop relying on earlier slot associations. No deletion can be inferred from this signal. |
 
-Load subscriptions receive an initial snapshot and changes. Commit subscriptions receive new writes only. Process notifications in order before the tick. One update can deliver unknown and inferred states with the same `sequence`. The load `generation` starts at one and changes even on a same-slot reload. Commits carry the load revision at the write. Several writes can share a revision.
+Load subscriptions receive an initial snapshot and changes. Commit and deletion subscriptions receive new mutations only. Process notifications in order before the tick. One update can deliver unknown and inferred states with the same `sequence`. The load `generation` starts at one and changes even on a same-slot reload. Commits carry the load revision at the write. Several writes can share a revision.
 
-An identified slot is eight ASCII bytes such as `SARC0000` without a terminator. Compare it together with `scope`, a provider label valid only within this process. Never use the label as a persistent profile ID or select a mod save file from an inference. The verified `SLOT` capability stays unavailable and ticks retain zero slot fields. Keep callbacks brief and avoid disk access. Delivery is best effort. A busy producer can defer observations past a tick. The last 32 changes are retained and an overrun can drop commits without a callback. See the [ordering, recovery and validation rules](development/game-events.md#experimental-save-event-delivery).
+An identified slot is eight ASCII bytes such as `SARC0000` without a terminator. Compare it together with `scope`, a provider label valid only within this process. Never use the label as a persistent profile ID or select a mod save file from an inference. The verified `SLOT` capability stays unavailable and ticks retain zero slot fields. Keep callbacks brief and avoid disk access. Delivery is best effort. Deleting the inferred source sends an unknown load first. Deleting another slot leaves the inferred source unchanged within the same scope. A busy producer can defer observations past a tick. The last 32 changes are retained and an overrun can drop commits without a callback. See the [ordering, recovery and validation rules](development/game-events.md#experimental-save-event-delivery).
 
 ## Runtime contract
 

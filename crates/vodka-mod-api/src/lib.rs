@@ -28,6 +28,9 @@ pub const SLOT: u32 = 2;
 pub const LOAD_OBSERVED: u32 = 4;
 /// Experimental destination of a successful game-data write. No history replay.
 pub const SAVE_COMMITTED: u32 = 8;
+/// Successful removal of a save container. No historical replay.
+/// [SLOT_UNKNOWN] on this channel signals a history gap, never a deletion.
+pub const SAVE_DELETED: u32 = 16;
 
 /// No load identity. Suspend work tied to any previous observation.
 pub const SLOT_UNKNOWN: u32 = 0;
@@ -36,6 +39,8 @@ pub const SLOT_UNKNOWN: u32 = 0;
 pub const SLOT_INFERRED: u32 = 2;
 /// The destination of a write, independent of the inferred load.
 pub const SLOT_COMMITTED: u32 = 3;
+/// A previously present save container was removed.
+pub const SLOT_DELETED: u32 = 4;
 
 pub const LOG_INFO: u32 = 1;
 pub const LOG_WARN: u32 = 2;
@@ -105,7 +110,7 @@ pub struct GameEventV1 {
     pub generation: u64,
     /// Process-local provider label. Zero for unknown identity.
     pub scope: u64,
-    /// [SLOT_UNKNOWN], [SLOT_INFERRED] or [SLOT_COMMITTED] on save events.
+    /// [SLOT_UNKNOWN], [SLOT_INFERRED], [SLOT_COMMITTED] or [SLOT_DELETED] on save events.
     pub slot_state: u32,
     pub reserved: u32,
     /// Eight ASCII bytes (SARC and four digits), or all zero for unknown.
@@ -381,12 +386,20 @@ mod tests {
 
     #[test]
     fn experimental_save_events_use_the_v1_prefix() {
-        assert_eq!([TICK, SLOT, LOAD_OBSERVED, SAVE_COMMITTED], [1, 2, 4, 8]);
-        assert_eq!([SLOT_UNKNOWN, SLOT_INFERRED, SLOT_COMMITTED], [0, 2, 3]);
+        assert_eq!(
+            [TICK, SLOT, LOAD_OBSERVED, SAVE_COMMITTED, SAVE_DELETED],
+            [1, 2, 4, 8, 16]
+        );
+        assert_eq!(
+            [SLOT_UNKNOWN, SLOT_INFERRED, SLOT_COMMITTED, SLOT_DELETED],
+            [0, 2, 3, 4]
+        );
         for (kind, state, slot) in [
             (LOAD_OBSERVED, SLOT_UNKNOWN, [0; 8]),
             (LOAD_OBSERVED, SLOT_INFERRED, *b"SARC0000"),
             (SAVE_COMMITTED, SLOT_COMMITTED, *b"SARC0003"),
+            (SAVE_DELETED, SLOT_DELETED, *b"SARC0003"),
+            (SAVE_DELETED, SLOT_UNKNOWN, [0; 8]),
         ] {
             let raw = GameEventV1 {
                 size: 48,

@@ -1,8 +1,8 @@
 //! Experimental observations never populate the authoritative SLOT / TICK fields.
 use super::*;
-use larp_hle::modules::xgamesave::slot_trace::events::{self, Change, History};
+use larp_hle::modules::xgamesave::slot_trace::events::{self, Change, History, Mutation};
 
-pub(super) const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED;
+pub(super) const MASK: u32 = LOAD_OBSERVED | SAVE_COMMITTED | SAVE_DELETED;
 
 // Shared across listener-list edits, but never across subscription tokens.
 // Only the update thread advances this cursor.
@@ -72,6 +72,23 @@ impl Scheduler {
                     continue;
                 }
                 cursor.next.store(index + 1, Relaxed);
+                // A missed deletion cannot be inferred from the current load.
+                // Signal uncertainty before replay, even for a brand-new token.
+                if gap && cursor.mask & SAVE_DELETED != 0 {
+                    let lost = GameEventV1 {
+                        size: size_of::<GameEventV1>() as u32,
+                        kind: SAVE_DELETED,
+                        slot_state: SLOT_UNKNOWN,
+                        generation: change.generation,
+                        sequence,
+                        scope: 0,
+                        slot: [0; 8],
+                        reserved: 0,
+                    };
+                    if !self.invoke(listener, &lost) {
+                        return;
+                    }
+                }
                 let event = notification(change, sequence, gap || index == cursor.first);
                 if cursor.mask & event.kind != 0 && !self.invoke(listener, &event) {
                     return;
@@ -82,8 +99,9 @@ impl Scheduler {
 }
 
 fn notification(change: Change, sequence: u64, replay: bool) -> GameEventV1 {
-    let (kind, slot_state, identity) = match change.destination {
-        Some(slot) if !replay => (SAVE_COMMITTED, SLOT_COMMITTED, Some(slot)),
+    let (kind, slot_state, identity) = match change.mutation {
+        Some(Mutation::Committed(slot)) if !replay => (SAVE_COMMITTED, SLOT_COMMITTED, Some(slot)),
+        Some(Mutation::Deleted(slot)) if !replay => (SAVE_DELETED, SLOT_DELETED, Some(slot)),
         _ => (
             LOAD_OBSERVED,
             if change.loaded.is_some() {
@@ -121,7 +139,7 @@ fn late_subscription_at_a_commit_replays_the_load_only() {
     let change = Change {
         generation: 5,
         loaded: Some(source),
-        destination: Some(destination),
+        mutation: Some(Mutation::Committed(destination)),
     };
     let replay = notification(change, 11, true);
     assert_eq!(replay.kind, LOAD_OBSERVED);
@@ -132,4 +150,15 @@ fn late_subscription_at_a_commit_replays_the_load_only() {
     assert_eq!(write.kind, SAVE_COMMITTED);
     assert_eq!(write.slot, destination.name);
     assert_eq!(write.generation, replay.generation);
+    let deletion = Change {
+        mutation: Some(Mutation::Deleted(destination)),
+        ..change
+    };
+    let replay = notification(deletion, 12, true);
+    assert_eq!((replay.kind, replay.slot), (LOAD_OBSERVED, source.name));
+    let removed = notification(deletion, 12, false);
+    assert_eq!(
+        (removed.kind, removed.slot_state, removed.slot),
+        (SAVE_DELETED, SLOT_DELETED, destination.name)
+    );
 }

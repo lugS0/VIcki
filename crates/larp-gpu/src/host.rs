@@ -2595,11 +2595,41 @@ fn retired_desc(resource: &ID3D12Resource) -> D3D12_RESOURCE_DESC {
     unsafe { resource.GetDesc() }
 }
 
+static HELD: Mutex<crate::retire_hold::HoldQueue<Retired>> =
+    Mutex::new(crate::retire_hold::HoldQueue::new());
+
+pub(crate) fn retire_hold_now() -> u64 {
+    crate::retire_hold::hold()
+}
+
+pub(crate) fn drain_held() {
+    if crate::retire_hold::hold() > 0 {
+        HELD.lock().unwrap_or_else(|e| e.into_inner()).request_drain();
+    }
+}
+
+fn hold_now_us() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+}
+
 /// Drops `object` once every submission running now has finished: at once
-/// if none is.
+/// if none is (or later if `LARP_RETIRE_HOLD` is set and called outside `Host::submit`).
 pub(crate) fn retire<T: 'static>(object: T) {
     let Some(object) = sweepfree::capture(object) else { return };
+    let hold = crate::retire_hold::hold();
     let started = started();
+    if hold > 0 && !crate::retire_hold::in_own_submission() {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        held.push(crate::retire_hold::HoldEntry {
+            floor: started,
+            due: started.saturating_add(hold),
+            at_us: hold_now_us(),
+            bytes: 0,
+            object: Retired(Box::new(object)),
+        });
+        return;
+    }
     if started > finished() {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
         // The last flight can finish between the first check and the lock.
@@ -2625,7 +2655,18 @@ pub(crate) fn retire<T: 'static>(object: T) {
 
 /// Drops what waited for submissions up to `finished`.
 fn bury(finished: u64) {
+    let _outside = crate::retire_hold::outside_submission();
     sweepfree::bury(finished);
+    let held_done = if crate::retire_hold::hold() > 0 {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        held.take_ready(finished, hold_now_us())
+    } else {
+        Vec::new()
+    };
+    if !held_done.is_empty() {
+        let _drain = crate::retire_hold::enter_drain();
+        drop_retired(held_done);
+    }
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
         if retired.is_empty() {
@@ -17057,6 +17098,7 @@ impl Host {
         // The title's freed view slots whose lists have finished go back to its pool.
         crate::slotfree::send();
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
+        let _own = crate::retire_hold::own_submission();
         // The graphics queue's work of this submission (its sends, and its
         // lists if they run there) goes behind a compute flight the title's
         // value waits before it wait for. Otherwise it waits for compute

@@ -5238,6 +5238,79 @@ const LEASE_LIST: usize = 0;
 const LEASE_BEHIND: usize = 1;
 
 const GPU_EMPTY: u8 = 0;
+
+fn empty_list_fast() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !cfg!(feature = "diagnostics")
+            && !matches!(
+                std::env::var("LARP_EMPTY_LIST_FAST")
+                    .ok()
+                    .as_deref()
+                    .map(|v| v.trim().to_ascii_lowercase())
+                    .as_deref(),
+                Some("0" | "off" | "false" | "no")
+            )
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ListFacts {
+    gpu_work: u8,
+    steps: bool,
+    card_notes: bool,
+    repeat_sync: bool,
+    fill_wait: bool,
+    own: bool,
+}
+
+#[inline]
+fn short_path(facts: ListFacts) -> bool {
+    facts.gpu_work == GPU_EMPTY
+        && !facts.steps
+        && !facts.card_notes
+        && !facts.repeat_sync
+        && !facts.fill_wait
+        && !facts.own
+}
+
+#[cfg(test)]
+mod short_path_tests {
+    use super::*;
+
+    #[test]
+    fn short_path_requires_all_empty_and_no_side_effects() {
+        for gpu_work in [GPU_EMPTY, 1u8, 2u8] {
+            for steps in [false, true] {
+                for card_notes in [false, true] {
+                    for repeat_sync in [false, true] {
+                        for fill_wait in [false, true] {
+                            for own in [false, true] {
+                                let expected = gpu_work == GPU_EMPTY
+                                    && !steps
+                                    && !card_notes
+                                    && !repeat_sync
+                                    && !fill_wait
+                                    && !own;
+                                assert_eq!(
+                                    short_path(ListFacts {
+                                        gpu_work,
+                                        steps,
+                                        card_notes,
+                                        repeat_sync,
+                                        fill_wait,
+                                        own,
+                                    }),
+                                    expected
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 const GPU_BARRIERS: u8 = 1;
 const GPU_COMMANDS: u8 = 2;
 const GPU_TWIN_SYNCED: u8 = 3;
@@ -17157,8 +17230,19 @@ impl Host {
         // Where groups of `lists` end ([`Host::send_groups`]).
         let mut ends = SUBMIT_ENDS.take();
         ends.clear();
+        let short_paths = empty_list_fast();
         let (fill_waits, has_plans) = PLANNED.with_borrow(replay_plans);
         for (i, list) in runs.iter().enumerate() {
+            if short_paths && list.short_path(own, fill_waits.contains_key(&i)) {
+                sendprep::prepared();
+                crate::submitzones::to(crate::submitzones::Place::Preludes);
+                if i == 0 {
+                    crate::cardzones::layers_before(i, queue);
+                }
+                crate::allocators::skipped();
+                list.close_parked_async();
+                continue;
+            }
             crate::submitzones::to(crate::submitzones::Place::Steps);
             // Fills of this list to be done on the CPU once the flights
             // that write their bytes have landed ([`fill_late`]): waited
@@ -18718,6 +18802,35 @@ impl HostList {
     #[inline(always)]
     pub(crate) fn has_gpu_work(&self) -> bool {
         self.gpu_work.load(Ordering::Relaxed) != GPU_EMPTY
+    }
+
+    fn steps_free(&self) -> bool {
+        let deferred = self.deferred();
+        deferred.copies.is_empty() && deferred.at_close.is_empty() && !deferred.ends_at_write
+    }
+
+    fn short_path(&self, own: bool, fill_wait: bool) -> bool {
+        if own || fill_wait {
+            return false;
+        }
+        if self.gpu_work.load(Ordering::Relaxed) != GPU_EMPTY {
+            return false;
+        }
+        let repeat = self.repeat();
+        if repeat.again && repeat.syncs {
+            return false;
+        }
+        if self.has_dirty(DIRTY_CARD_FILLS | DIRTY_CARD_DECLARED | DIRTY_CARD_CLOSED) {
+            return false;
+        }
+        short_path(ListFacts {
+            gpu_work: GPU_EMPTY,
+            steps: !self.steps_free(),
+            card_notes: false,
+            repeat_sync: false,
+            fill_wait: false,
+            own: false,
+        })
     }
 
     /// Keep native recordings for diagnostic command traces and for lists

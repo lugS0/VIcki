@@ -14073,12 +14073,12 @@ impl<'a> Lower<'a> {
                     // and G-buffer passes (causing `DepthFunc = EQUAL` Z-fighting spots
                     // on skinned characters below the neck).
                     "v_mac_f32" => {
-                        let m = self.s.m.bin(c, Bin::Mul, a, bb);
-                        self.s.m.bin(c, Bin::Add, m, acc)
+                        let m = self.s.m.bin(c, Bin::ExactMul, a, bb);
+                        self.s.m.bin(c, Bin::ExactAdd, m, acc)
                     }
                     _ => {
                         let m = self.legacy_mul(inst, a, bb);
-                        self.s.m.bin(c, Bin::Add, m, acc)
+                        self.s.m.bin(c, Bin::ExactAdd, m, acc)
                     }
                 };
                 float(self, r)
@@ -14086,14 +14086,15 @@ impl<'a> Lower<'a> {
             "v_mad_f32" | "v_madak_f32" | "v_madmk_f32" | "v_mad_legacy_f32" => {
                 let (a, bb, cc) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
                 let legacy = name == "v_mad_legacy_f32";
-                // Keep unfused RDNA2 `v_mad_*` as separate `fmul` + `fadd` to preserve
-                // bit-exact `SV_Position` invariance across depth prepass / G-buffer passes.
+                // Keep unfused RDNA2 `v_mad_*` as separate `fmul` + `fadd` without
+                // `fast` flags so `contract_non_strict_fmad` and host drivers cannot
+                // fuse them into hardware FFMA (prevents skin/cloth NaN black patches).
                 let m = if legacy {
                     self.legacy_mul(inst, a, bb)
                 } else {
-                    self.s.m.bin(c, Bin::Mul, a, bb)
+                    self.s.m.bin(c, Bin::ExactMul, a, bb)
                 };
-                let r = self.s.m.bin(c, Bin::Add, m, cc);
+                let r = self.s.m.bin(c, Bin::ExactAdd, m, cc);
                 float(self, r)
             }
             "v_max3_f32" | "v_min3_f32" | "v_med3_f32" => {

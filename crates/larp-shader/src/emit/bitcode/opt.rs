@@ -17017,7 +17017,7 @@ mod pr3145_tests {
                             None => {
                                 let (x, y) = (float(x), float(y));
                                 let r = match op {
-                                    Bin::Add => x + y,
+                                    Bin::Add | Bin::ExactAdd => x + y,
                                     Bin::Sub => x - y,
                                     _ => x * y,
                                 };

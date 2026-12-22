@@ -202,7 +202,7 @@ fn update_snapshot_and_order() {
         ]
     );
     assert_eq!(thread::spawn(|| update(|| 42)).join().unwrap(), 42);
-    assert!(!available(a));
+    assert!(super::service(a).is_none());
     update(|| ());
     assert_eq!(RECORD.lock().unwrap().len(), 6);
 }
@@ -273,7 +273,7 @@ fn reentrant_exit_does_not_deadlock_or_resume_ticks() {
     assert!(start.elapsed() < Duration::from_secs(2));
     assert_eq!(update(|| 2), 2);
     assert_eq!(CALLS.load(Relaxed), 1);
-    assert!(!available(a));
+    assert!(super::service(a).is_none());
 }
 
 #[test]
@@ -289,7 +289,7 @@ fn first_update_binds_even_without_listeners() {
     assert_eq!(events.sequence.load(Relaxed), 0);
     subscribe_tick(a, noop);
     assert_eq!(thread::spawn(|| update(|| 11)).join().unwrap(), 11);
-    assert!(!available(a));
+    assert!(super::service(a).is_none());
     assert_eq!(events.sequence.load(Relaxed), 0);
 }
 
@@ -315,4 +315,151 @@ fn concurrent_edits_keep_every_listener() {
         assert_eq!(unsafe { (TABLE.unsubscribe)(a.table().context, token) }, OK);
     }
     assert!(SCHEDULER.get().unwrap().listeners.load().is_empty());
+}
+
+#[test]
+fn scoped_snapshots_replay_per_token_before_ticks_and_coalesce_while_paused() {
+    if !child("scoped_snapshots_replay_per_token_before_ticks_and_coalesce_while_paused") {
+        return;
+    }
+    #[derive(Debug, PartialEq)]
+    struct Seen(usize, u32, u64, u64, u64, u32, [u8; 8]);
+    static LOG: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+    unsafe extern "system" fn record(user: *mut c_void, event: *const GameEventV1) {
+        let e = unsafe { &*event };
+        LOG.lock().unwrap().push(Seen(
+            user as usize,
+            e.kind,
+            e.sequence,
+            e.generation,
+            e.scope,
+            e.slot_state,
+            e.slot,
+        ));
+    }
+    let (a, b) = (plugin("a.dll"), plugin("b.dll"));
+    let (mut source, reader) = slots::source::Source::new();
+    SCHEDULER.get_or_init(|| Scheduler::new(&[a, b], Some(reader)));
+    let raw = a.table();
+    let api = unsafe { Host::from_raw(&raw) }
+        .unwrap()
+        .game_events()
+        .unwrap();
+    assert_eq!(api.capabilities, SLOT | TICK);
+    let add = |plugin: &Context, id: usize, mask| {
+        let mut token = 0;
+        assert_eq!(
+            unsafe {
+                (api.subscribe)(
+                    plugin.table().context,
+                    mask,
+                    Some(record),
+                    id as *mut c_void,
+                    &mut token,
+                )
+            },
+            OK
+        );
+        token
+    };
+    let next = || {
+        update(|| ());
+        std::mem::take(&mut *LOG.lock().unwrap())
+    };
+    add(b, 3, TICK | SLOT);
+    add(a, 1, TICK);
+    add(a, 2, SLOT);
+    start();
+    let unknown = |id, kind, seq, generation| Seen(id, kind, seq, generation, 0, 0, [0; 8]);
+    assert_eq!(
+        next(),
+        [
+            unknown(2, SLOT, 1, 1),
+            unknown(3, SLOT, 1, 1),
+            unknown(1, TICK, 1, 1),
+            unknown(3, TICK, 1, 1),
+        ]
+    );
+    let load = source.begin(41, b"SARC0000").unwrap();
+    assert_eq!(
+        next(),
+        [
+            unknown(2, SLOT, 2, 2),
+            unknown(3, SLOT, 2, 2),
+            unknown(1, TICK, 2, 2),
+            unknown(3, TICK, 2, 2),
+        ]
+    );
+    source.finish(&load, Some((41, b"SARC0000")));
+    let known = |id, kind, seq, generation| Seen(id, kind, seq, generation, 41, 1, *b"SARC0000");
+    assert_eq!(
+        next(),
+        [
+            known(2, SLOT, 3, 3),
+            known(3, SLOT, 3, 3),
+            known(1, TICK, 3, 3),
+            known(3, TICK, 3, 3),
+        ]
+    );
+    let late = add(b, 4, SLOT);
+    assert_eq!(
+        next(),
+        [
+            known(4, SLOT, 4, 3),
+            known(1, TICK, 4, 3),
+            known(3, TICK, 4, 3)
+        ]
+    );
+    assert_eq!(unsafe { (api.unsubscribe)(b.table().context, late) }, OK);
+    assert_eq!(next(), [known(1, TICK, 5, 3), known(3, TICK, 5, 3)]);
+    // Reload, then A -> B -> A without updates. Never replay intermediate worlds.
+    for name in [b"SARC0000", b"SARC0001", b"SARC0000"] {
+        let attempt = source.begin(41, name).unwrap();
+        source.finish(&attempt, Some((41, name)));
+    }
+    assert_eq!(
+        next(),
+        [
+            known(2, SLOT, 6, 9),
+            known(3, SLOT, 6, 9),
+            known(1, TICK, 6, 9),
+            known(3, TICK, 6, 9),
+        ]
+    );
+    source.invalidate();
+    close();
+    assert!(next().is_empty());
+}
+
+#[test]
+fn slot_callback_changes_are_deferred_until_next_update() {
+    if !child("slot_callback_changes_are_deferred_until_next_update") {
+        return;
+    }
+    static SOURCE: Mutex<Option<slots::source::Source>> = Mutex::new(None);
+    static TOKEN: AtomicU64 = AtomicU64::new(0);
+    static LOG: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
+    unsafe extern "system" fn edit(user: *mut c_void, raw: *const GameEventV1) {
+        let event = unsafe { &*raw };
+        LOG.lock().unwrap().push((event.kind, event.generation));
+        if event.kind == SLOT && event.sequence == 1 {
+            SOURCE.lock().unwrap().as_mut().unwrap().invalidate();
+            unsafe { (TABLE.unsubscribe)(user, TOKEN.load(Relaxed)) };
+        }
+    }
+    let a = plugin("a.dll");
+    let (source, reader) = slots::source::Source::new();
+    *SOURCE.lock().unwrap() = Some(source);
+    SCHEDULER.get_or_init(|| Scheduler::new(&[a], Some(reader)));
+    let ctx = a.table().context;
+    let mut token = 0;
+    assert_eq!(
+        unsafe { (TABLE.subscribe)(ctx, SLOT, Some(edit), ctx, &mut token) },
+        OK
+    );
+    TOKEN.store(subscribe_tick(a, edit), Relaxed);
+    start();
+    update(|| ());
+    update(|| ());
+    assert_eq!(*LOG.lock().unwrap(), [(SLOT, 1), (TICK, 1), (SLOT, 2)]);
 }

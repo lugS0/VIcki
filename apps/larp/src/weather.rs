@@ -19,6 +19,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use larp_game::hooks::{Function, Weather};
+use larp_hle::modules::xgamesave::slot_trace::{self, Clock};
 
 mod clock;
 
@@ -857,6 +858,7 @@ extern "system" fn hook_weather_clock_save(save_buf: usize) -> i64 {
         unsafe { std::mem::transmute(ORIG_WEATHER_CLOCK_SAVE.load(Ordering::Acquire)) };
     at().clock.save(|| {
         let ret = orig(save_buf);
+        slot_trace::clock(Clock::AfterSave);
         if let Ok(mut wd) = watchdog().lock() {
             wd.last_save_at = Some(Instant::now());
         }
@@ -868,7 +870,9 @@ extern "system" fn hook_weather_clock_load(save_buf: usize) -> u64 {
     let orig: extern "system" fn(usize) -> u64 =
         unsafe { std::mem::transmute(ORIG_WEATHER_CLOCK_LOAD.load(Ordering::Acquire)) };
     at().clock.load(|| {
+        slot_trace::clock(Clock::BeforeLoad);
         let ret = orig(save_buf);
+        slot_trace::clock(Clock::AfterLoad);
         PENDING_SEASON_SYNC.store(true, Ordering::Release);
         if let Ok(mut wd) = watchdog().lock() {
             wd.lock_accum_sec = 0.0;

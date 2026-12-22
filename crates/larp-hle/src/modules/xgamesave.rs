@@ -33,6 +33,7 @@ use crate::runtime;
 
 mod layout;
 mod order;
+pub mod slot_trace;
 #[cfg(test)]
 mod async_tests;
 #[cfg(test)]
@@ -490,7 +491,7 @@ impl Update {
 
     /// Apply as one new version. Returning releases the turn before
     /// publishing status, which can run title code immediately.
-    fn apply(&self, _turn: order::Turn<'_>) -> HRESULT {
+    fn apply(&self, turn: order::Turn<'_>) -> HRESULT {
         let mut current = match current(&self.dir) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -559,6 +560,10 @@ impl Update {
         // The old version is garbage now; a crash here leaves it for later.
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
+        }
+        drop(turn);
+        if let Some(slot) = slot_trace::slot(&self.name, &self.dir) {
+            slot.record("commit");
         }
         S_OK
     }
@@ -649,7 +654,7 @@ mod legacy_tests {
 
     // Capture the actual fields on this test thread without installing a global logger.
     #[derive(Clone, Default)]
-    struct Warnings(std::sync::Arc<Mutex<Vec<String>>>);
+    pub(super) struct Warnings(pub(super) std::sync::Arc<Mutex<Vec<String>>>);
 
     impl tracing::Subscriber for Warnings {
         fn enabled(&self, _: &tracing::Metadata<'_>) -> bool { true }
@@ -1435,7 +1440,11 @@ extern "system" fn read_blobs(
     }
     // SAFETY: the buffer holds `size` bytes, checked above.
     unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-    put(count, blobs.len() as u32)
+    let hr = put(count, blobs.len() as u32);
+    if hr == S_OK && !bytes.is_empty() && let Some(slot) = slot_trace::slot(&c.name, &c.dir) {
+        slot.record("sync_read");
+    }
+    hr
 }
 
 /// Read at once; the result holds the layout with pointers relative to the
@@ -1447,10 +1456,17 @@ extern "system" fn read_async(
     count: u32,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    let result = match get(container) {
+    let container = get(container);
+    let result = match container {
         Some(c) => read(c, names(blob_names, count)).and_then(|blobs| layout(&blobs, 0)),
         None => Err(E_INVALIDARG),
     };
+    if let Some(c) = container
+        && result.as_ref().is_ok_and(|bytes| !bytes.is_empty())
+        && let Some(slot) = slot_trace::slot(&c.name, &c.dir)
+    {
+        return xasync::finished_with_copy(block, (&raw const READ).cast(), result, move || slot.copied());
+    }
     xasync::finished_with(block, (&raw const READ).cast(), result)
 }
 extern "system" fn read_result(
@@ -1461,7 +1477,9 @@ extern "system" fn read_result(
     count: *mut u32,
 ) -> HRESULT {
     let mut used = 0;
-    let hr = xasync::XAsyncGetResult(block, (&raw const READ).cast(), size, out.cast(), &mut used);
+    let (hr, slot) = slot_trace::capture(|| {
+        xasync::XAsyncGetResult(block, (&raw const READ).cast(), size, out.cast(), &mut used)
+    });
     // The documented error for a small buffer; the result stays for a
     // retry with a larger one.
     if hr == xasync::E_NOT_SUFFICIENT_BUFFER {
@@ -1486,7 +1504,11 @@ extern "system" fn read_result(
             }
         }
     }
-    put(count, blobs as u32)
+    let hr = put(count, blobs as u32);
+    if hr == S_OK && let Some(slot) = slot {
+        slot.record("async_read");
+    }
+    hr
 }
 
 extern "system" fn create_update(

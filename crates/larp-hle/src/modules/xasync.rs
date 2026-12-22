@@ -1385,18 +1385,29 @@ pub fn finished_with(
     identity: *const c_void,
     result: Result<Vec<u8>, HRESULT>,
 ) -> HRESULT {
-    type Data = Result<Vec<u8>, HRESULT>;
-    extern "system" fn provider(op: u32, data: *const ProviderData) -> HRESULT {
+    finished_with_copy(block, identity, result, || {})
+}
+
+/// Keep a host-only copy notification with this exact result generation.
+/// Size probes, short buffers, refused registrations and cleanup never invoke it.
+pub(super) fn finished_with_copy<F: Fn() + Send + Sync + 'static>(
+    block: *mut AsyncBlock,
+    identity: *const c_void,
+    result: Result<Vec<u8>, HRESULT>,
+    copied: F,
+) -> HRESULT {
+    type Data<F> = (Result<Vec<u8>, HRESULT>, F);
+    extern "system" fn provider<F: Fn()>(op: u32, data: *const ProviderData) -> HRESULT {
         // SAFETY: the runtime passes valid provider data; the context is the
         // boxed result until cleanup frees it.
         let data = unsafe { &*data };
-        let result = data.context.cast::<Data>();
+        let result = data.context.cast::<Data<F>>();
         match op {
-            // SAFETY: boxed in `finished_with`; nothing runs after cleanup.
+            // SAFETY: boxed in `finished_with_copy`; nothing runs after cleanup.
             OP_CLEANUP => drop(unsafe { Box::from_raw(result) }),
             OP_BEGIN => {
                 // SAFETY: as above. Copied out: completing may clean up.
-                let (hr, len) = match unsafe { &*result } {
+                let (hr, len) = match unsafe { &(*result).0 } {
                     Ok(bytes) => (S_OK, bytes.len()),
                     Err(hr) => (*hr, 0),
                 };
@@ -1404,23 +1415,24 @@ pub fn finished_with(
             }
             // SAFETY: as above; the runtime checked the buffer's size.
             OP_GET_RESULT => unsafe {
-                if let Ok(bytes) = &*result {
+                if let (Ok(bytes), copied) = &*result {
                     data.buffer
                         .cast::<u8>()
                         .copy_from(bytes.as_ptr(), bytes.len());
+                    copied();
                 }
             },
             _ => {}
         }
         S_OK
     }
-    let context = Box::into_raw(Box::new(result));
+    let context = Box::into_raw(Box::new((result, copied)));
     let hr = XAsyncBegin(
         block,
         context.cast(),
         identity,
         std::ptr::null(),
-        Some(provider),
+        Some(provider::<F>),
     );
     if hr < 0 {
         // Refused before the call existed, so no cleanup will come.

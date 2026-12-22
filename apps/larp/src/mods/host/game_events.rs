@@ -1,5 +1,6 @@
 //! Read-only observations after the title update. The load order and plugin
 //! contexts live for the process. Only edits allocate new listener lists.
+mod slots;
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +12,7 @@ use std::sync::{
 };
 use std::thread;
 
-pub(super) static TABLE: GameEventsV1 = GameEventsV1 {
+const TABLE: GameEventsV1 = GameEventsV1 {
     size: size_of::<GameEventsV1>() as u32,
     abi_version: ABI_VERSION,
     capabilities: TICK,
@@ -27,12 +28,15 @@ const TOTAL: usize = 64;
 const CLOSED: usize = 1 << (usize::BITS - 1);
 static SCHEDULER: OnceLock<Scheduler> = OnceLock::new();
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Listener {
     plugin: usize,
     token: u64,
     callback: GameEventCallback,
     user: *mut c_void,
+    ticks: bool,
+    // Shared across listener-list snapshots. A new token gets its own replay.
+    slot_seen: Option<Arc<AtomicU64>>,
 }
 
 // SAFETY: the subscriber guarantees thread-safe, process-lifetime code and
@@ -46,6 +50,8 @@ struct Plugin {
 }
 
 struct Scheduler {
+    table: GameEventsV1,
+    slots: Option<slots::Reader>,
     plugins: Vec<Plugin>,
     listeners: ArcSwap<Vec<Listener>>,
     running: AtomicBool,
@@ -56,8 +62,13 @@ struct Scheduler {
 }
 
 impl Scheduler {
-    fn new(active: &[&'static Context]) -> Self {
+    fn new(active: &[&'static Context], slots: Option<slots::Reader>) -> Self {
         Self {
+            table: GameEventsV1 {
+                capabilities: if slots.is_some() { TICK | SLOT } else { TICK },
+                ..TABLE
+            },
+            slots,
             plugins: active
                 .iter()
                 .map(|context| Plugin {
@@ -148,7 +159,7 @@ impl Scheduler {
     }
 
     fn dispatch(&self, snapshot: &[Listener], sequence: u64) {
-        let event = GameEventV1 {
+        let mut event = GameEventV1 {
             size: size_of::<GameEventV1>() as u32,
             kind: TICK,
             sequence,
@@ -158,7 +169,29 @@ impl Scheduler {
             reserved: 0,
             slot: [0; 8],
         };
+        // One immutable slot snapshot for both passes, even when a callback
+        // starts another transition or changes subscriptions.
+        if let Some(slots) = &self.slots {
+            slots.fill(&mut event);
+            event.kind = SLOT;
+            self.deliver(snapshot, &event);
+            event.kind = TICK;
+        }
+        self.deliver(snapshot, &event);
+    }
+
+    fn deliver(&self, snapshot: &[Listener], event: &GameEventV1) {
         for listener in snapshot {
+            if event.kind == SLOT {
+                let Some(seen) = &listener.slot_seen else {
+                    continue;
+                };
+                if seen.swap(event.generation, Relaxed) == event.generation {
+                    continue;
+                }
+            } else if !listener.ticks {
+                continue;
+            }
             // Either claim this callback before close, or skip the rest of
             // the batch. No separate check-then-call window at shutdown.
             if self
@@ -171,20 +204,22 @@ impl Scheduler {
             let before = Instant::now();
             // SAFETY: the module is resident, event lives through this call
             // and user was supplied by this listener for the process lifetime.
-            unsafe { (listener.callback)(listener.user, &event) };
+            unsafe { (listener.callback)(listener.user, event) };
             self.admission.fetch_and(CLOSED, Release);
             let elapsed = before.elapsed();
             let plugin = &self.plugins[listener.plugin];
             if elapsed >= Duration::from_millis(2) && !plugin.slow_reported.swap(true, Relaxed) {
                 tracing::warn!(plugin = %plugin.context.id, elapsed_us = elapsed.as_micros() as u64,
-                    "slow game tick callback (reported once per plugin)");
+                    "slow game event callback (reported once per plugin)");
             }
         }
     }
 }
 
 pub(super) fn publish(active: &[&'static Context]) {
-    SCHEDULER.get_or_init(|| Scheduler::new(active));
+    // No supported build supplies an authoritative transition source yet.
+    // Storage diagnostics and the weather clock must never enable SLOT.
+    SCHEDULER.get_or_init(|| Scheduler::new(active, None));
 }
 
 pub(super) fn start() {
@@ -193,10 +228,10 @@ pub(super) fn start() {
     }
 }
 
-pub(super) fn available(plugin: &Context) -> bool {
-    SCHEDULER
-        .get()
-        .is_some_and(|events| events.index(plugin).is_ok())
+pub(super) fn service(plugin: &Context) -> Option<&'static GameEventsV1> {
+    let events = SCHEDULER.get()?;
+    events.index(plugin).ok()?;
+    Some(&events.table)
 }
 
 pub(crate) fn update<R>(original: impl FnOnce() -> R) -> R {
@@ -248,11 +283,12 @@ unsafe extern "system" fn subscribe(
         if mask == 0 || mask & !(TICK | SLOT) != 0 {
             return Err(INVALID);
         }
-        if mask & !TABLE.capabilities != 0 {
+        let events = SCHEDULER.get().ok_or(UNAVAILABLE)?;
+        if mask & !events.table.capabilities != 0 {
             return Err(UNAVAILABLE);
         }
-        let events = SCHEDULER.get().ok_or(UNAVAILABLE)?;
         let id = next_token()?;
+        let slot_seen = (mask & SLOT != 0).then(|| Arc::new(AtomicU64::new(0)));
         events.edit(plugin, |list, index| {
             let end = list.partition_point(|item| item.plugin <= index);
             let first = list.partition_point(|item| item.plugin < index);
@@ -266,6 +302,8 @@ unsafe extern "system" fn subscribe(
                     token: id,
                     callback,
                     user,
+                    ticks: mask & TICK != 0,
+                    slot_seen: slot_seen.clone(),
                 },
             );
             Ok(())

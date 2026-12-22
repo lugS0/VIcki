@@ -260,10 +260,10 @@ unsafe extern "system" fn query(
             return Err(INVALID);
         }
         let (address, size) = match name {
-            "game_events" if game_events::available(plugin) => (
-                ptr::addr_of!(game_events::TABLE).cast::<c_void>(),
-                game_events::TABLE.size,
-            ),
+            "game_events" => {
+                let service = game_events::service(plugin).ok_or(UNAVAILABLE)?;
+                (ptr::from_ref(service).cast::<c_void>(), service.size)
+            }
             "paths" => (ptr::addr_of!(PATHS).cast::<c_void>(), PATHS.size),
             "settings" => (ptr::addr_of!(SETTINGS).cast(), SETTINGS.size),
             "lifecycle" => (

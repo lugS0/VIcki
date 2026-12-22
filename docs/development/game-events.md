@@ -1,6 +1,6 @@
 # Game-thread events and save slots
 
-**Implementation status.** The [host API](../mod-host.md#game-updates) implements the tick portion of this design. The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with Six Core. Public save-slot events and the migration of Core ticks to the host dispatcher remain proposals.
+**Implementation status.** The [host API](../mod-host.md#game-updates) implements the tick portion of this design. The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with Six Core. [Slot dispatch](#testing-slot-transitions) runs with a synthetic source in tests. No supported build advertises active slots. Six Core still dispatches its own plugin ticks.
 
 Use VODKA's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
 
@@ -67,6 +67,36 @@ On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDK
 
 Keep the load attempt ID separate from the public revision. Capture both scope and attempt at the source. A late completion for A must never undo B. Update the snapshot under synchronization and release it before invoking any listener. Save-dependent plugins must suspend while identity is unknown. Workers may stage results only. Publish them at a later eligible update with a confirmed matching scope and generation. A cached event gives no authority to publish while updates are suspended.
 
+### Testing slot transitions
+
+The [slot reader and test source](../../apps/larp/src/mods/host/game_events/slots.rs) separate the consumer contract from the missing title signals. The only producer is compiled under `cfg(test)`. It starts unknown at generation 1. Beginning a load publishes a new unknown generation and returns a unique attempt. Only acceptance of that exact attempt, profile scope and eight-byte name can publish a confirmed generation. Cancellation consumes the attempt. Losing the profile invalidates any pending completion.
+
+The [scheduler](../../apps/larp/src/mods/host/game_events.rs) takes one slot snapshot per observed update when a source is present. A new subscription receives the current generation once. Each change reaches all slot listeners before any tick for that update. Tick listeners see the same revision. The runtime passes no source, so tick fields remain zero and both `SLOT` and `TICK | SLOT` return `UNAVAILABLE`. Enabling the trace below leaves this behavior unchanged.
+
+### Collect save observations
+
+The optional [storage trace](../../crates/larp-hle/src/modules/xgamesave/slot_trace.rs) helps distinguish browsing, reading, writing and restoring the clock. It cannot confirm the active world. It is off by default. For a Windows run, use a disposable installation with a **separate data directory** and copies of test saves. Close other launchers first. From a fresh PowerShell session beside the test launcher, run the following commands.
+
+```powershell
+$env:VODKA_TRACE_SAVE_SLOTS = '1'
+$env:LARP_LOG_FILE = Join-Path $env:TEMP ("vodka-save-" + [guid]::NewGuid() + ".log")
+Start-Process -FilePath .\vodka-launcher.exe -Wait
+Select-String -LiteralPath $env:LARP_LOG_FILE -SimpleMatch 'save-slot trace' |
+    ForEach-Object { $_.Line }
+```
+
+Play one session and exit both the game and launcher. The runtime replaces the log on each start. Close the PowerShell session to discard the overrides. Share only reviewed trace lines. Other log entries can contain private information.
+
+| Observation | Evidence |
+| --- | --- |
+| `sync_read`, `async_read` | The runtime delivered a nonempty blob layout for an exact `SARC` plus four ASCII digits. The async label stays with the original result through retries and handle reuse. A size query, short buffer or failed count write produces no read event. |
+| `commit` | A container update committed. An autosave can target a different slot from the last manual load. |
+| `before_load`, `after_load`, `after_save` | VODKA entered or returned from the corresponding weather clock operation. These rows require the optional weather fix to be installed. They carry no inferred slot. |
+
+The trace stops at 4,096 observations per process. `sequence` orders observations across threads. Save operations release the storage lock before logging, so other work may intervene. A gap can also mean dropped log lines. Storage rows contain a logical slot name and a randomized scope label for comparing provider roots within this run only. Trace rows omit paths, account identifiers, blob names and contents.
+
+Compare browsing without loading, cancelling, loading an older manual save after an autosave, reloading the same slot and switching A → B → A. Repeat with an identically named slot under a different test profile. Record the player action and the world that actually appeared separately. A read close to a clock callback remains circumstantial. Before enabling the capability, identify a title signal for the start of a specific attempt and a matching acceptance signal that survives those controls.
+
 ## Six Core migration gates
 
 ### Shared hook ownership
@@ -110,14 +140,14 @@ These notifications are private. They cannot establish which save the title acce
 | Disposable save profiles | Older manual save after newer autosave, cancelled load, same-slot reload, A → B → A and identical names under different profiles never select a slot from timestamps. |
 | In-game validation | Compare update order and timing with zero and two listeners, Reflex on and off where supported, weather on and off, menus, pause, loading and exit. Verify Windows and Linux through Proton separately. |
 
-Run the existing baseline checks in their respective checkouts. The [scheduler tests](../../apps/larp/src/mods/host/game_events/tests.rs) use isolated processes. The slot tests and in-game comparisons above remain future work.
+Run the existing baseline checks in their respective checkouts. The [scheduler tests](../../apps/larp/src/mods/host/game_events/tests.rs) use isolated processes. The [storage fixtures](../../crates/larp-hle/src/modules/xgamesave/slot_trace.rs) exercise tracing on and off. The in-game comparisons remain future work.
 
 ```powershell
 # Six VODKA
 python -I -B scripts/test_mod_host.py
 cargo test --locked -p larp-game --lib hooks::tests
 cargo test --locked -p larp --bin vodka -- mods::host:: weather::
-cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::lifecycle::
+cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::xasync:: modules::lifecycle::
 
 # Six Mods
 cargo test --locked -p six-core -p six-sdk --lib

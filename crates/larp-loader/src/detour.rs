@@ -279,6 +279,59 @@ pub unsafe fn call_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(),
     unsafe { patch(target, old, &new) }
 }
 
+/// Makes the direct jump at `target` (the five bytes `old`: `E9` and a 32-bit
+/// displacement) jump to `hook` in place of its destination. On an error the
+/// code is as it was.
+///
+/// # Safety
+/// `target` is a direct jump in mapped code whose bytes are `old`, reached as
+/// a tail jump; `hook` lives as long as the process; no thread is executing
+/// those bytes.
+pub unsafe fn jmp_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), DetourError> {
+    if old[0] != 0xE9 {
+        return Err(DetourError::OtherCode(target));
+    }
+    // SAFETY: mapped code, by contract.
+    if unsafe { std::slice::from_raw_parts(target as *const u8, 5) } != old {
+        return Err(DetourError::OtherCode(target));
+    }
+    let to = reach(target, hook)?;
+    let mut new = [0xE9u8; 5];
+    new[1..].copy_from_slice(&to.to_le_bytes());
+    // SAFETY: as this function's contract.
+    unsafe { patch(target, old, &new) }
+}
+
+/// Replaces `old` (`>= 5` bytes) at `target` with `E9 rel32` + `0xCC` padding
+/// jumping to `stub` (`<= 256` bytes) placed in near executable memory.
+///
+/// # Safety
+/// `target` is mapped code whose bytes are `old`; `stub` is valid x86-64 code
+/// safe to run at that site; no thread is executing those bytes.
+pub unsafe fn jump_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), DetourError> {
+    if old.len() < 5 || stub.is_empty() || stub.len() > 256 {
+        return Err(DetourError::OtherCode(target));
+    }
+    // SAFETY: mapped code, by contract.
+    if unsafe { std::slice::from_raw_parts(target as *const u8, old.len()) } != old {
+        return Err(DetourError::OtherCode(target));
+    }
+    let mem = crate::tls::near(target, stub.len()).map_err(|_| DetourError::NoRoom(target))?;
+    // SAFETY: `mem` is newly allocated RWX near memory of at least `stub.len()` bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(stub.as_ptr(), mem, stub.len());
+    }
+    let rel = isize::try_from(mem as isize - (target as isize + 5))
+        .ok()
+        .and_then(|d| i32::try_from(d).ok())
+        .ok_or(DetourError::NoRoom(target))?;
+    let mut new = vec![0xCCu8; old.len()];
+    new[0] = 0xE9;
+    new[1..5].copy_from_slice(&rel.to_le_bytes());
+    // SAFETY: as this function's contract.
+    unsafe { patch(target, old, &new) }
+}
+
 /// `len` zeroed, writable bytes of ours that a 32-bit displacement in code
 /// near `target` reaches, for a table of the title's moved out of its
 /// image ([`patch`] then aims the instructions that address it). Never

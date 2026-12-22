@@ -433,6 +433,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_SWAPCHAIN_RETRY_MAX",
     "LARP_HIRES_SLEEP",
     "LARP_JOIN_WAKE",
+    "LARP_WATER_DISTURBER_ORDER",
     // Custom-pack GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",

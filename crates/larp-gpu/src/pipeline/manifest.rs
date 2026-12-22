@@ -1770,6 +1770,11 @@ mod tests {
         for knob in RUNTIME_ONLY {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
         }
+        // Descriptor/PSO-affecting switches must stay out of RUNTIME_ONLY.
+        for input in ["LARP_D16_BIAS", "LARP_MIP_BIAS_SANITIZE"] {
+            assert!(affects_blobs(OsStr::new(input)), "{input} must affect blob identity");
+            assert!(!RUNTIME_ONLY.contains(&input), "{input} must not be runtime-only");
+        }
     }
 
     fn name(n: u8) -> [u8; 16] {

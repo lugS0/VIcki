@@ -32,6 +32,8 @@ pub(crate) struct GraphicsState {
     blend: D3D12_BLEND_DESC,
     sample_mask: u32,
     rasterizer: D3D12_RASTERIZER_DESC,
+    title_bias: i32,
+    d16: bool,
     depth: D3D12_DEPTH_STENCIL_DESC,
     depth_bounds: bool,
     /// Input elements, their names pointing into `names`.
@@ -76,6 +78,8 @@ impl Default for GraphicsState {
                 DepthClipEnable: true.into(),
                 ..Default::default()
             },
+            title_bias: 0,
+            d16: false,
             depth: D3D12_DEPTH_STENCIL_DESC {
                 DepthEnable: true.into(),
                 DepthWriteMask: D3D12_DEPTH_WRITE_MASK_ALL,
@@ -195,7 +199,39 @@ fn host_blend(blend: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D1
     host
 }
 
+/// The title's 16-bit depth with stencil is hosted as `D24_UNORM_S8_UINT`.
+const D16_S8: u32 = 118;
+
+/// A 16-bit depth bias step is 256 host steps when hosted as 24-bit depth.
+fn d16_bias(bias: i32) -> i32 {
+    bias.saturating_mul(256)
+}
+
+fn d16_bias_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !matches!(
+            std::env::var("LARP_D16_BIAS")
+                .ok()
+                .as_deref()
+                .map(|v| v.trim().to_ascii_lowercase())
+                .as_deref(),
+            Some("0" | "off" | "false" | "no")
+        );
+        if !on {
+            tracing::info!("LARP_D16_BIAS=0: leaving D16_S8 DepthBias unscaled");
+        }
+        on
+    })
+}
+
 impl GraphicsState {
+    /// Either the rasterizer or the depth format may appear first in the stream.
+    fn scale_bias(&mut self) {
+        self.rasterizer.DepthBias =
+            if self.d16 && d16_bias_on() { d16_bias(self.title_bias) } else { self.title_bias };
+    }
+
     /// Takes in one subobject of a stream: its type, then its data at +4
     /// (+8 for those holding pointers). Whether it took anything from it.
     ///
@@ -211,7 +247,11 @@ impl GraphicsState {
             match kind {
                 8 => self.blend = data.cast::<D3D12_BLEND_DESC>().read_unaligned(),
                 9 => self.sample_mask = data.cast::<u32>().read_unaligned(),
-                10 => self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned(),
+                10 => {
+                    self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned();
+                    self.title_bias = self.rasterizer.DepthBias;
+                    self.scale_bias();
+                }
                 11 => {
                     self.depth = data.cast::<D3D12_DEPTH_STENCIL_DESC>().read_unaligned();
                     self.depth_bounds = false;
@@ -274,6 +314,8 @@ impl GraphicsState {
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
                     self.depth_format = DXGI_FORMAT(crate::resource::pc_format(f) as i32);
+                    self.d16 = f == D16_S8;
+                    self.scale_bias();
                 }
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
                 _ => return false,
@@ -3896,5 +3938,62 @@ pub(super) mod tests {
             vis: D3D12_SHADER_VISIBILITY_ALL.0,
         };
         assert_ne!(k1, k14);
+    }
+
+    #[test]
+    fn a_16_bit_depth_bias_counts_24_bit_steps() {
+        assert_eq!(d16_bias(0), 0);
+        assert_eq!(d16_bias(2), 512);
+        assert_eq!(d16_bias(-4), -1024);
+        assert_eq!(d16_bias(i32::MAX), i32::MAX);
+        assert_eq!(d16_bias(i32::MIN), i32::MIN);
+    }
+
+    #[test]
+    fn d16_bias_uses_the_title_format_in_either_stream_order() {
+        #[repr(C)]
+        struct RasterObj {
+            kind: u32,
+            desc: D3D12_RASTERIZER_DESC,
+        }
+        #[repr(C)]
+        struct DsvObj {
+            kind: u32,
+            format: u32,
+        }
+        let raster = RasterObj {
+            kind: 10,
+            desc: D3D12_RASTERIZER_DESC {
+                DepthBias: -4,
+                DepthBiasClamp: 0.25,
+                SlopeScaledDepthBias: 1.5,
+                ..Default::default()
+            },
+        };
+        let d16 = DsvObj { kind: 16, format: D16_S8 };
+        let d24 = DsvObj { kind: 16, format: 45 };
+
+        // Order (10, 16)
+        let mut a = GraphicsState::default();
+        unsafe {
+            assert!(a.read(10, std::ptr::from_ref(&raster).cast()));
+            assert_eq!(a.rasterizer.DepthBias, -4);
+            let before = a.describe().to_owned();
+            assert!(a.read(16, std::ptr::from_ref(&d16).cast()));
+            assert_eq!(a.rasterizer.DepthBias, -1024);
+            assert_ne!(a.describe(), before.as_str());
+            assert_eq!(a.rasterizer.DepthBiasClamp, 0.25);
+            assert_eq!(a.rasterizer.SlopeScaledDepthBias, 1.5);
+            assert!(a.read(16, std::ptr::from_ref(&d24).cast()));
+            assert_eq!(a.rasterizer.DepthBias, -4);
+        }
+
+        // Order (16, 10)
+        let mut b = GraphicsState::default();
+        unsafe {
+            assert!(b.read(16, std::ptr::from_ref(&d16).cast()));
+            assert!(b.read(10, std::ptr::from_ref(&raster).cast()));
+            assert_eq!(b.rasterizer.DepthBias, -1024);
+        }
     }
 }

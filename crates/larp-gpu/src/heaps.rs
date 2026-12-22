@@ -603,6 +603,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     if ahead && upload_growth_allowed() {
         request_growth(device);
     }
+    if kind == Kind::Card && card_ahead_on() {
+        request_card_ahead(device);
+    }
     Some(piece)
 }
 
@@ -1540,4 +1543,132 @@ pub(crate) fn counts() -> [u64; 5] {
         heaps,
         COUNT[2].load(Ordering::Relaxed),
     ]
+}
+
+// ---------------------------------------------------------------------------
+// `LARP_CARD_HEAP_AHEAD` (all-vendor opt-in, off by default).
+//
+// Pre-allocate the next empty card buffer heap on a below-normal background
+// thread while card usage + heap size stays under `cardmem::figures().target()`.
+
+const AHEAD_EVERY_MS: u64 = 100;
+const AHEAD_MADE: usize = 0;
+const AHEAD_NO_ROOM: usize = 1;
+const AHEAD_FAILED: usize = 2;
+static AHEAD: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+fn parse_card_ahead(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
+    })
+}
+
+fn card_ahead_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_card_ahead(std::env::var("LARP_CARD_HEAP_AHEAD").ok().as_deref());
+        if on {
+            tracing::info!(
+                "memory: the next card buffer heap is made ahead on a thread of its own while it fits under the target (LARP_CARD_HEAP_AHEAD, opt-in)"
+            );
+        }
+        on
+    })
+}
+
+fn card_needs_ahead(pool: &Pool) -> bool {
+    let heaps = || pool.heaps.iter().flatten();
+    needs_ahead_of(
+        pool.growth == Growth::Ready,
+        heaps().any(Heap::empty),
+        heaps().flat_map(|h| h.free.values().copied()),
+    )
+}
+
+fn needs_ahead_of(ready: bool, any_empty: bool, free: impl Iterator<Item = u64>) -> bool {
+    ready && !any_empty && free.map(|n| n / MOST).sum::<u64>() < 2
+}
+
+fn request_card_ahead(device: &ID3D12Device) {
+    use std::sync::{OnceLock, mpsc};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static WORKER: OnceLock<Option<mpsc::SyncSender<()>>> = OnceLock::new();
+    let now = crate::host::now_ms();
+    let last = LAST.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < AHEAD_EVERY_MS
+        || LAST
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
+    }
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<()>(1);
+        let device = device.clone();
+        let work = move || {
+            use windows::Win32::System::Threading::{
+                GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+            };
+            // SAFETY: this thread's pseudo-handle, used at once.
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+            while rx.recv().is_ok() {
+                make_card_ahead(&device);
+            }
+        };
+        std::thread::Builder::new()
+            .name("larp-card-heap-ahead".into())
+            .spawn(work)
+            .ok()
+            .map(|_| tx)
+    });
+    if let Some(tx) = worker {
+        let _ = tx.try_send(());
+    }
+}
+
+fn make_card_ahead(device: &ID3D12Device) {
+    let _turn = crate::perf_flags::heap_grow_one()
+        .then(|| GROWTH[Kind::Card as usize].lock().unwrap_or_else(|e| e.into_inner()));
+    if !card_needs_ahead(&pool(Kind::Card)) {
+        return;
+    }
+    let size = heap_size_of(Kind::Card);
+    if !crate::cardmem::figures().is_some_and(|f| f.used.saturating_add(size) <= f.target()) {
+        AHEAD[AHEAD_NO_ROOM].fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let made = if grow(device, Kind::Card, 0).is_some() {
+        AHEAD_MADE
+    } else {
+        AHEAD_FAILED
+    };
+    AHEAD[made].fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod card_ahead_tests {
+    use super::*;
+
+    #[test]
+    fn parse_card_ahead_is_opt_in() {
+        assert!(!parse_card_ahead(None));
+        assert!(!parse_card_ahead(Some("")));
+        assert!(!parse_card_ahead(Some("0")));
+        assert!(!parse_card_ahead(Some("off")));
+        assert!(parse_card_ahead(Some("1")));
+        assert!(parse_card_ahead(Some("on")));
+        assert!(parse_card_ahead(Some("TRUE")));
+        assert!(parse_card_ahead(Some(" yes ")));
+    }
+
+    #[test]
+    fn needs_ahead_checks_growth_empty_and_free_pieces() {
+        assert!(!needs_ahead_of(false, false, [0].into_iter()));
+        assert!(!needs_ahead_of(true, true, [0].into_iter()));
+        assert!(needs_ahead_of(true, false, [MOST].into_iter()));
+        assert!(!needs_ahead_of(true, false, [MOST, MOST].into_iter()));
+        assert!(needs_ahead_of(true, false, [MOST - 1, MOST - 1].into_iter()));
+    }
 }

@@ -524,7 +524,7 @@ mod tests {
             menu: Default::default(),
             manager: None,
             live: false,
-            applied: false,
+            applied: None,
         }
     }
 

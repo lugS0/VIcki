@@ -1,7 +1,7 @@
 # Portwatch Port Decisions (Dropped, Deferred, and Scoped Items)
 
 - **Branch:** `feat/portwatch-perf-fidelity` (inside worktree `D:\Projects\Six\vodka-merge-v0.9.0`)
-- **Base:** `merge/v0.9.0` (`5d17fc3`, Six VODKA `custom-pack` + upstream `skuza-oss/vodka` `v0.9.0`)
+- **Base:** `merge/v0.9.0` (`5d17fc3`, Six VODKA `custom-pack` + upstream `skuza-oss/vodka` `v0.9.0`), plus upstream `vodka v0.9.1` (`b97d1a94`) merged into `feat/portwatch-perf-fidelity`
 - **Reference distros evaluated:**
   - `PengVIn 0.3.1` (`rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b` — Linux + AMD Vulkan/RADV)
   - `larp-more-better v0.8.1` (`github.com/larp-more-better/larp-more-better` — Windows D3D12)
@@ -25,6 +25,8 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 | Feature / Module | Source | Reason |
 |---|---|---|
 | `LARP_RT_FAST_READ` | `larp-more-better` | VEH fast reads are already present in `v0.9.0`. Only the tightened `< 0x1_0000` low-address guards and batched `post_asks` read were ported (`88d6f1b`). |
+| Beer Raw Reflections (`LARP_RR_RAW`, PR #5285) | `larp-more-better` / Upstream | **Included natively via upstream `vodka v0.9.1` (`b97d1a94`).** |
+| `cardwait.rs` `Stopwatch` suspend/resume tolerance | `larp-more-better` | Superseded by `v0.9.1`'s native `Stood::GAP` + queue hang diagnostics (`Awaited`/`Place`/`report`). |
 | `LARP_BARRIERS_SORTED_RT` | `larp-more-better` | Superseded by `v0.9.0`'s barrier range tracking. |
 | `LARP_V2_BIND_DEDUP` (`list/v2_bind.rs`) | `larp-more-better` | Superseded by `v0.9.0`'s native `Sent` (inline 64-slot arrays, bitmask `valid`/`dirty`, 4-tuple epochs, partial-span root-constant diffing, `host_topology` dedup, `same_target_views` OM dedup). |
 | `LARP_DESC_BATCH_32` | `larp-more-better` | Superseded — `v0.9.0` already calls `read_records_table_batch[_uninit]` and `read_records_handles[_uninit]` unconditionally across descriptor paths (plus `LARP_DESCRIPTOR_SINGLE_PASS` and `LARP_DESCRIPTOR_COARSE_STRIPES`). |
@@ -80,13 +82,9 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 
 ## 6. Future Quality / Architecture Tasks
 
-These items are **worth keeping as dedicated follow-up quality/architecture tasks** (too large or invasive for the Portwatch cherry-pick pass):
+This item is **worth keeping as a dedicated follow-up quality/architecture task** (too large or invasive for the Portwatch cherry-pick pass):
 
-1. **Beer Raw Reflections (`larp-more-better`, ~22,000+ LOC):**
-   - Tightly coupled to 7 hardcoded RVAs (`rrtitle.rs`), byte-offset shader rewrites across 5 compute shaders (`RR_RAW_TAG` cache busting), and `hot_swap` pipeline variants.
-   - The highest-ROI standalone piece (water RR guide `LARP_RR_WATER`) is already in `v0.9.0`.
-   - Revisit as a self-contained graphics fidelity project if raw RT reflection quality is prioritized over shader-cache stability.
-2. **DX12 `constant_heap` Overflow Redesign (`PengVIn` `constant_heap.rs`):**
+1. **DX12 `constant_heap` Overflow Redesign (`PengVIn` `constant_heap.rs`):**
    - Patching `+0x1e8645f` with an unmapped 256 MiB tail currently breaks `regions::in_graphics_heap()` (demoting the ~441 MiB constant buffer to `Plan::Mirrored`), triggers `titleviews::shown` refusal (`NOT_FED = true`), causes `heapfeed::fill` to zero region 3 on fault, adds +256 MiB committed VRAM in `Shadow::fed_copy`, and risks blowing `LOW4G_CUSHION` (`[512, 384, 256]` MiB).
    - A clean DX12 port needs an explicit virtual-reservation / region-aware overflow table that stays compatible with `regions`, `titleviews`, `heapfeed`, and `LOW4G_CUSHION`.
 

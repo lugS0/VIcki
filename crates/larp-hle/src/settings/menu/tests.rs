@@ -40,7 +40,7 @@ fn open_menu() -> State {
         menu: Menu { open: true, ..Menu::default() },
         manager: None,
         live: false,
-        applied: false,
+        applied: None,
     }
 }
 
@@ -1142,7 +1142,10 @@ fn f10_never_shows_unloaded_dlss_frame_generation_as_active() {
     assert!(act(&mut s, Action::Release, now));
     select(&mut s, Tab::Graphics, kind);
     let (value, tag, notice, applies, ..) = shown(&s);
-    assert_eq!((value.as_str(), tag, notice, applies.as_str()), ("Auto (FSR)", None, None, "Now"));
+    assert_eq!(
+        (value.as_str(), tag, notice, applies.as_str()),
+        ("Auto (FSR)", None, Some("Auto uses FSR this session. For DLSS, check the frame generation settings in the launcher and restart the game.".to_owned()), "Now")
+    );
 
     // DLSS warns as soon as it shows, before and after it is saved.
     assert!(act(&mut s, Action::Step(-1), now));

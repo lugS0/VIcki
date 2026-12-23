@@ -32,6 +32,7 @@ pub(crate) use environment::{LAUNCH_RT, is_managed_larp_env};
 use environment::*;
 mod evidence;
 use evidence::*;
+mod gpu_details;
 mod output;
 pub(crate) use output::Output;
 use output::read_lines;

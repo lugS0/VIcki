@@ -82,7 +82,7 @@ impl Steps {
 }
 
 fn previews(def: &Setting) -> bool {
-    matches!(def.target, Target::FirstPersonFov | Target::PanelScale | Target::PanelKey | Target::ColorFilter)
+    matches!(def.target, Target::FirstPersonFov | Target::PanelScale | Target::PanelKey(_) | Target::ColorFilter)
 }
 
 pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> bool {

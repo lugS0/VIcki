@@ -10,7 +10,7 @@ VIEWS = {
     "interactions": "Read submitted prompts, watched actions and native markers without consuming input.",
     "nearby": "Tracked objects and recent spawn requests, with independent presence evidence.",
     "camera": "Camera position and last sampled validation pad ticket.",
-    "world": "Placed loot, preview and nearby tracked interactions with relative bearings.",
+    "world": "Physical test props, placed loot, preview and tracked interactions with relative bearings.",
     "transactions": "Checking receipt, observed posting and merchant evidence.",
     "capabilities": "Session gates, available observations and supported actions.",
     "checks": "Run read-only assertions over one current snapshot.",
@@ -20,9 +20,18 @@ PAYMENTS = {f"{kind}{amount}": sign * amount
             for kind, sign in (("credit", 1), ("debit", -1)) for amount in (1, 5, 25)}
 UNITS = {"addunit": 1, "removeunit": -1}
 LOOK = ("lookleft", "lookright", "lookup", "lookdown")
+SPAWN = {"spawnprop": "loose", "spawnbag": "bag"}
+PHYSICAL = (*SPAWN, "inspectprop", "collectprop", "clearprop")
+LOOSE_ITEMS = {0xBEFB879F: "Weed", 0x0E75D177: "Marked Bills"}
+FILLABLE_BAG = 0x0F8B3AA4
 AUTOMATION = {
     **{k: f"Pulse the validation camera {k[4:]} for 220 ms." for k in LOOK},
     "collectsite": "Collect one temporary loose unit into a verified existing stack.",
+    "spawnprop": "Spawn a temporary physical loose item without collecting it.",
+    "spawnbag": "Spawn a physical test bag with a recorded contents manifest.",
+    "inspectprop": "Inspect the active prop manifest without changing inventory.",
+    "collectprop": "Remove a loose prop and request one unit on a verified route.",
+    "clearprop": "Remove the physical test prop without an inventory request.",
     "weedpreview": "Request a temporary Weed pickup preview.",
     "billspreview": "Request a temporary marked bills pickup preview.",
     "previewclear": "Request removal of the test preview.",
@@ -39,6 +48,8 @@ SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
           "approach": ["placeapproach", "approachsite", "inspectsite", "clearsite"],
           "interaction": ["placecase", "inspectsite", "clearsite"],
           "preview": ["bagpreview", "previewclear"],
+          "prop_pair": ["spawnprop", "collectprop", "removeunit"],
+          "bag_inspect": ["spawnbag", "inspectprop", "clearprop"],
           "collection_pair": ["placeloose", "collectsite", "clearsite", "removeunit"],
           "inventory_pair": ["addunit", "removeunit"],
           "payment_pair": ["credit1", "debit1"]}
@@ -48,6 +59,10 @@ ACKS = {"ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry 
         "inspectsite": ("Loot plan inspected", "Inspected. HUD unavailable"),
         "approachsite": ("Approach queued",),
         "collectsite": ("Site collection queued",),
+        **{k: ("Physical spawn queued",) for k in SPAWN},
+        "inspectprop": ("Physical contents inspected",),
+        "collectprop": ("Physical collection queued",),
+        "clearprop": ("Physical removal queued",),
         **{k: ("Camera gesture queued",) for k in LOOK},
         **{k: ("Test site placed",) for k in ("placecase", "placeloose", "placeapproach")},
         **{k: ("Native request queued. Stay back",) for k in PREVIEWS},
@@ -145,12 +160,15 @@ def inspect(state, name, idle, automation):
                        "scope": "Observed objects only. A request is not proof of presence."}
     if name == "world":
         return base | {"tracked": nearby(state), "world_loot": state.get("world_loot"),
+                       "physical": dig(state, "diagnostics", "physical"),
                        "preview": dig(state, "diagnostics", "visual"), "observation": state.get("loot_observation")}
     if name == "checks":
         return base | {"checks": checks(state)}
     actions = list(AUTOMATION) if automation else []
     if dig(state, "world_loot", "collection_enabled") is not True:
-        actions = [action for action in actions if action != "collectsite"]
+        actions = [action for action in actions if action not in ("collectsite", "collectprop")]
+    if dig(state, "diagnostics", "physical", "enabled") is not True:
+        actions = [action for action in actions if action not in PHYSICAL]
     if type(dig(state, "diagnostics", "camera", "ticket")) is not int:
         actions = [action for action in actions if action not in LOOK]
     suites = [suite for suite, steps in SUITES.items()
@@ -162,10 +180,89 @@ def inspect(state, name, idle, automation):
                    "scope": "Tracked Playground entities only. No general world enumeration."}
 
 
+def prop_record(state, stage):
+    """Match the manifest against the Core observation for the very same pickup."""
+    data = dig(state, "diagnostics", "physical") or {}
+    visual = dig(state, "diagnostics", "visual") or {}
+    resolved = visual.get("resolution") or {}
+    serial, item = data.get("serial"), data.get("item")
+    present = stage == "present"
+    if (data.get("enabled") is not True or data.get("stage") != stage
+            or type(serial) is not int or serial <= 0 or serial != resolved.get("serial")
+            or type(item) is not int or item != resolved.get("item")
+            or visual.get("active") is not present or resolved.get("status") != (6 if present else 8)
+            or type(data.get("bound")) is not bool or type(data.get("inspections")) is not int):
+        return None
+    if data["bound"] and (data.get("kind") != "bag" or data.get("inventory_probe") != 8
+                          or data.get("source") != "native_inventory"):
+        return None
+    if data.get("kind") == "loose" and item in LOOSE_ITEMS:
+        expected = {f"six.loot_{item:08x}": 1}
+    elif data.get("kind") == "bag" and item == FILLABLE_BAG:
+        expected = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2}
+    else:
+        return None
+    if (data.get("contents") == expected and type(data.get("quantity")) is int
+            and data["quantity"] == sum(expected.values())):
+        return data
+
+
+def eligible_prop_slots(state, item):
+    """A carried stack is a prerequisite. Core must still verify the native route."""
+    pickup = state.get("pickup") or {}
+    gear = pickup.get("equipment") or {}
+    if (pickup.get("receipts") != [None, None] or gear.get("spent") != 0
+            or dig(gear, "trial", "actor") != context(state)[1]
+            or dig(gear, "trial", "status") not in (2, 5, 6, 8)):
+        return []
+    return [i for i, row in enumerate(containers(state)["slots"])
+            if row["container"] and (dig(row, "items", LOOSE_ITEMS[item]) or 0) > 0]
+
+
+def prop_proof(step, before, after):
+    old = dig(before, "diagnostics", "physical") or {}
+    now = dig(after, "diagnostics", "physical") or {}
+    evidence = {"physical": now, "visual": dig(after, "diagnostics", "visual")}
+    if now.get("stage") in ("failed", "locked"):
+        return ("uncertain" if now["stage"] == "locked" else "fail"), evidence
+    expected = {"clearprop": "cleared", "collectprop": "confirmed"}.get(step, "present")
+    current = prop_record(after, expected)
+    if not current:
+        return None
+    if step in SPAWN:
+        if step == "spawnbag" and current.get("settling"):
+            return None
+        previous = dig(before, "diagnostics", "visual", "resolution", "serial") or 0
+        if current["kind"] == SPAWN[step] and current["serial"] > max(previous, old.get("serial", 0)):
+            return "pass", evidence
+        return None
+    if not prop_record(before, "present") or current["serial"] != old["serial"] or current["item"] != old["item"]:
+        return "uncertain", evidence
+    if step == "inspectprop" and current["inspections"] <= old["inspections"]:
+        return None
+    if step == "collectprop":
+        result = proof("addunit", before, after)
+        if not result:
+            return None
+        status, receipt = result
+        evidence["receipt"] = receipt
+        if status != "pass":
+            return status, evidence
+        positions = dig(before, "pickup", "positions")
+        if (old["kind"] != "loose" or dig(receipt, "trial", "item") != old["item"]
+                or positions != dig(after, "pickup", "positions")
+                or receipt.get("containers") != dig(before, "pickup", "equipment", "containers")
+                or positions.index(receipt["routed"]) not in eligible_prop_slots(before, old["item"])):
+            return "fail", evidence
+    return "pass", evidence
+
+
 def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
         return None
+    if step in PHYSICAL:
+        return prop_proof(step, before, after)
     if step in LOOK:
         previous = dig(before, "diagnostics", "camera") or {}
         now = dig(after, "diagnostics", "camera") or {}
@@ -306,6 +403,8 @@ def run(steps, first, read, send, idle, unavailable):
     report = {"session": first["session"], "from": first["seq"], "steps": [], "status": "pass"}
     seen = first["seq"]
     start = time.monotonic()
+    prop_serial = None
+    collected = None
 
     def observe():
         # A Windows reader can race atomic replacement. Retry only reads.
@@ -351,6 +450,30 @@ def run(steps, first, read, send, idle, unavailable):
                         raise unavailable("Waiting for same-slot save after payment. Next request not sent")
                     time.sleep(0.15)
             before = current()
+            if step in PHYSICAL:
+                physical = dig(before, "diagnostics", "physical") or {}
+                if physical.get("enabled") is not True:
+                    raise unavailable("Physical tests disabled or unavailable")
+                if step in SPAWN:
+                    if (dig(before, "diagnostics", "visual", "active") is not False
+                            or physical.get("stage") not in ("idle", "cleared", "confirmed", "failed")):
+                        raise unavailable("Previous pickup still active or unresolved")
+                else:
+                    current_prop = prop_record(before, "present")
+                    if not current_prop or (prop_serial and prop_serial != current_prop["serial"]):
+                        raise unavailable("Missing or changed physical pickup")
+                if step == "collectprop" or (step == "spawnprop" and "collectprop" in steps[index:]):
+                    if dig(before, "world_loot", "collection_enabled") is not True:
+                        raise unavailable("Physical collection disabled")
+                    if sum(s in ("addunit", "collectsite", "collectprop") for s in steps) > 1:
+                        raise unavailable("Only one inventory addition allowed")
+                    if step == "collectprop" and physical.get("kind") != "loose":
+                        raise unavailable("Only a loose item can be collected")
+                    items = LOOSE_ITEMS if step == "spawnprop" else (physical["item"],)
+                    if not any(eligible_prop_slots(before, item) for item in items):
+                        raise unavailable("Need an existing eligible stack and unused inventory trials")
+            if step == "removeunit" and collected and dig(before, "pickup", "receipts", 0) != collected:
+                raise unavailable("Physical collection receipt changed before reversal")
             if step in PAYMENTS and type(dig(before, "balances", 1)) is not int:
                 raise unavailable("No current checking observation")
             if time.monotonic() - start > 30:
@@ -372,11 +495,15 @@ def run(steps, first, read, send, idle, unavailable):
                 else:
                     if step in LOOK:
                         time.sleep(0.54)
-                    deadline = time.monotonic() + (9 if step in PREVIEWS else 5)
+                    deadline = time.monotonic() + (9 if step in (*PREVIEWS, *PHYSICAL) else 5)
                     while time.monotonic() < deadline:
                         outcome = proof(step, before, current())
                         if outcome:
                             row.update(status=outcome[0], evidence=outcome[1])
+                            if step in PHYSICAL and outcome[0] == "pass":
+                                prop_serial = outcome[1]["physical"]["serial"]
+                                if step == "collectprop":
+                                    collected = outcome[1]["receipt"]
                             break
                         time.sleep(0.12)
         except unavailable as exc:

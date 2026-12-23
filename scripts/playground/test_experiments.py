@@ -37,6 +37,8 @@ class Tests(unittest.TestCase):
 
     def test_closed_grammar(self):
         for steps in [[], ["ping"] * 13, ["exec"], ["credit1", "credit25"],
+                      ["addunit", "collectprop"], ["collectprop", "collectsite"],
+                      ["collectprop", "removeunit", "collectprop"], ["collectprop", "removeunit", "removeunit"],
                       ["debit1", "debit1"], [{"op": "ping"}], "ping", [None]]:
             self.assertFalse(b.valid_args("experiment", dict(session=self.sid, steps=steps)))
         for arg in [{"steps": ["credit1"]}, {"suite": "invalid", "session": self.sid},
@@ -46,6 +48,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(b.valid_args("capture", dict(interval_ms=99)))
         self.assertFalse(b.valid_args("session", dict(action="stop")))
         self.assertTrue(b.valid_args("experiment", dict(steps=["credit1", "debit1"], session=self.sid)))
+        self.assertTrue(b.valid_args("experiment", dict(steps=["collectprop", "removeunit"], session=self.sid)))
 
     def test_capture_transport(self):
         class Stub:
@@ -109,6 +112,123 @@ class Tests(unittest.TestCase):
         self.state["diagnostics"]["visual"] = dict(active=False, status="No unique pickup match. Nothing spawned")
         after = self.state | dict(seq=3, ack={"id": "abc", "result": e.ACKS["billspreview"][0]})
         self.assertEqual(e.proof("billspreview", self.state, after)[0], "fail")
+
+    def prop_state(self, stage, seq, bag=False, inspected=0, serial=12):
+        item = e.FILLABLE_BAG if bag else 0xBEFB879F
+        contents = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2} if bag else {"six.loot_befb879f": 1}
+        physical = dict(enabled=True, stage=stage, kind="bag" if bag else "loose", item=item,
+                        quantity=sum(contents.values()), contents=contents, inspections=inspected,
+                        serial=serial, bound=False, description="Manifest", reason="")
+        visual = dict(active=stage == "present", resolution=dict(
+            status=6 if stage == "present" else 8, item=item, serial=serial))
+        pickup = dict(positions=[123, 456], receipts=[None, None], item_order=["Weed", "Marked Bills"],
+                      equipment=dict(containers=[5, 6], counts=[[2, 0], [4, 1]], spent=0,
+                                     trial=dict(actor=0, status=2)))
+        return self.state | dict(seq=seq, pickup=pickup, world_loot=dict(collection_enabled=True),
+                                 diagnostics=self.state["diagnostics"] | dict(physical=physical, visual=visual))
+
+    def test_physical_must_be_available_and_enabled(self):
+        self.assertNotIn("bag_inspect", self.client.call("capabilities")["suites"])
+        with patch.object(self.client, "send_step") as send:
+            self.assertEqual(self.client.call("spawnprop", session=self.sid)["status"], "blocked")
+            send.assert_not_called()
+        self.state = self.prop_state("idle", 3, serial=0)
+        self.state["world_loot"]["collection_enabled"] = False
+        self.write()
+        caps = self.client.call("capabilities")
+        self.assertIn("bag_inspect", caps["suites"])
+        self.assertNotIn("prop_pair", caps["suites"])
+        self.assertEqual(self.client.call("world")["physical"], self.state["diagnostics"]["physical"])
+        self.assertFalse(b.valid_args("spawnprop", dict(session=self.sid, item=0xBEFB879F)))
+
+    def test_bag_inspect_tracks_one_visible_pickup_and_removal(self):
+        old = self.prop_state("idle", 2, serial=0)
+        live = self.prop_state("present", 3, bag=True)
+        inspected = self.prop_state("present", 4, bag=True, inspected=1)
+        removed = self.prop_state("cleared", 5, bag=True, inspected=1)
+        states = iter([old, live, live, inspected, inspected, removed])
+        sent = []
+        def submit(action, state):
+            sent.append(action)
+            return {"id": str(state["seq"]), "result": e.ACKS[action][0]}
+        report = e.run(e.SUITES["bag_inspect"], old, lambda: next(states), submit, b.idle, b.Unavailable)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(sent, ["spawnbag", "inspectprop", "clearprop"])
+        self.assertFalse(report["steps"][1]["evidence"]["physical"]["bound"])
+        self.assertIsNone(e.proof("inspectprop", live, live | dict(seq=4)))
+        self.assertIsNone(e.proof("spawnbag", old | dict(seq=1), old))
+        removed["diagnostics"]["visual"]["resolution"]["status"] = 12
+        self.assertIsNone(e.proof("clearprop", inspected, removed))
+        live["diagnostics"]["physical"]["contents"]["six.loot_befb879f"] = 4
+        self.assertIsNone(e.proof("spawnbag", old, live))
+
+    def test_native_fill_needs_bound_inventory_and_matching_source(self):
+        old = self.prop_state("idle", 2, serial=0)
+        live = self.prop_state("present", 3, bag=True)
+        obj = live["diagnostics"]["physical"]
+        obj.update(settling=True)
+        self.assertIsNone(e.proof("spawnbag", old, live))
+        obj.update(settling=False, bound=True, inventory_probe=8)
+        self.assertIsNone(e.proof("spawnbag", old, live))
+        obj.update(source="native_inventory")
+        self.assertEqual(e.proof("spawnbag", old, live)[0], "pass")
+        obj.update(inventory_probe=4)
+        self.assertIsNone(e.proof("spawnbag", old, live))
+
+    def test_prop_pair_requires_removed_pickup_and_verified_receipt(self):
+        old = self.prop_state("idle", 2, serial=0)
+        live = self.prop_state("present", 3)
+        plus = self.prop_state("confirmed", 4)
+        minus = self.prop_state("confirmed", 5)
+        trial = dict(transaction=1, report=2, actor=0, before=2, after=3, item=0xBEFB879F, status=5)
+        add = dict(routed=123, delta=1, trial=trial, before=[2, 4], observed=[3, 4], containers=[5, 6])
+        remove = add | dict(delta=-1, trial=trial | dict(transaction=3, before=3, after=2),
+                            before=[3, 4], observed=[2, 4])
+        self.assertIsNone(e.proof("collectprop", live, plus))
+        plus["pickup"]["receipts"] = [add, None]
+        minus["pickup"]["receipts"] = [add, remove]
+        states = iter([old, live, live, plus, plus, minus])
+        sent = []
+        def submit(action, state):
+            sent.append(action)
+            return {"id": str(state["seq"]), "result": e.ACKS[action][0]}
+        report = e.run(e.SUITES["prop_pair"], old, lambda: next(states), submit, b.idle, b.Unavailable)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(sent, ["spawnprop", "collectprop", "removeunit"])
+        trial["item"] = 0x0E75D177
+        self.assertEqual(e.proof("collectprop", live, plus)[0], "fail")
+        plus["diagnostics"]["visual"]["active"] = True
+        self.assertIsNone(e.proof("collectprop", live, plus))
+        self.assertEqual(e.proof("collectprop", live, self.prop_state("locked", 4))[0], "uncertain")
+
+    def test_prop_inspector_timeout_never_retries_or_clears(self):
+        live = self.prop_state("present", 4, bag=True)
+        # The pickup is still visible after the ACK, but the inspection counter never advanced.
+        snapshots = iter([live, live | dict(seq=5)])
+        ack = dict(id="a", result="Physical contents inspected")
+        with (patch.object(time, "monotonic", side_effect=[0, 0, 0, 1, 11]),
+              patch.object(time, "sleep"),
+              patch.object(self.client, "send_step", return_value=ack) as sent):
+            report = e.run(["inspectprop", "clearprop"], live, lambda: next(snapshots),
+                           self.client.send_step, b.idle, b.Unavailable)
+        sent.assert_called_once_with("inspectprop", live)
+        self.assertEqual(report["status"], "uncertain")
+        self.assertEqual(report["remaining"], ["clearprop"])
+
+    def test_no_collection_on_missing_stack_bag_or_changed_pickup(self):
+        old = self.prop_state("idle", 2, serial=0)
+        live = self.prop_state("present", 3)
+        for state in (self.prop_state("present", 3, bag=True), self.prop_state("present", 3)):
+            state["pickup"]["equipment"]["counts"] = [[0, 0], [0, 0]]
+            report = e.run(["collectprop"], state, lambda: state, lambda *_: self.fail("Unsafe collection"),
+                           b.idle, b.Unavailable)
+            self.assertEqual(report["status"], "blocked")
+        states = iter([old, live, self.prop_state("present", 4, serial=13)])
+        with patch.object(self.client, "send_step", return_value=dict(id="a", result="Physical spawn queued")) as sent:
+            report = e.run(e.SUITES["prop_pair"], old, lambda: next(states), self.client.send_step, b.idle, b.Unavailable)
+        self.assertEqual(sent.call_count, 1)
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(report["remaining"], ["removeunit"])
 
     def test_payment_pair_waits_for_a_single_proven_commit(self):
         load = {"generation": 3, "sequence": 11, "slot": "SARC0015"}

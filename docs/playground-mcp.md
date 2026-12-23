@@ -99,7 +99,7 @@ Use the `playground_` prefix in MCP.
 | `save` | Latest inferred load, committed destination and deletion. |
 | `containers`, `inventory` | Equipped counts, route, raw tree and optional `names` dictionary indexed by decimal item ID. |
 | `interactions` | Submitted Six prompts, watched actions, projected markers and renderer status without consuming any input. These submissions do not prove a frame was displayed. |
-| `world` | Tracked Playground objects, distances, relative bearings and preview status. |
+| `world` | Tracked objects, distances, relative bearings, preview resolution and the physical pickup manifest. |
 | `nearby` | Up to eight observed objects, including equipped objects, monitored previews and recent spawn requests within 30 m. Only `present: true` confirms a sampled object. |
 | `camera` | Gameplay director translation in local coordinates and latest sampled right-stick ticket. This is independent of view direction or visibility. |
 | `fixtures` | Offline read of archived observations for each actor. Filter with `actor` or `session`. |
@@ -150,8 +150,9 @@ This is offline evidence only. No save is restored and no action is replayed.
 ### Running experiments
 
 Call `playground_experiment` with the active session from `playground_state`
-and exactly one of `suite` or `steps`. Choose `smoke`, `interaction`,
-`preview`, `collection_pair`, `inventory_pair` or `payment_pair`. A custom sequence uses
+and exactly one of `suite` or `steps`. Choose `smoke`, `interaction`, `approach`,
+`preview`, `bag_inspect`, `prop_pair`, `collection_pair`, `inventory_pair` or
+`payment_pair`. A custom sequence uses
 at most twelve fixed steps. Substitute the actual session ID.
 
 ```json
@@ -161,6 +162,16 @@ at most twelve fixed steps. Substitute the actual session ID.
 - `approach` places a temporary case 3.5 m ahead and requests a short
   horizontal move. Use only with clear, level ground. Verify the same site
   comes into range before inspection. One move per launch is allowed.
+- `bag_inspect` runs `spawnbag`, `inspectprop` and `clearprop`. It checks a
+  physical bag with a manifest of three Weed and two Marked Bills. The
+  inspection counter must advance for that pickup before cleanup. This
+  suite spends no inventory allowance.
+- `prop_pair` runs `spawnprop`, `collectprop` and `removeunit`. Equip a bag
+  containing Weed or Marked Bills beforehand. Collection requires an eligible
+  existing stack, verified removal of the loose pickup and a matching
+  one-unit receipt. The reversal must restore the original counts in both
+  slots. Use this suite, `collection_pair` or `inventory_pair` once per
+  launch because they share the same inventory allowances.
 - `collection_pair` uses a temporary loose site, `collectsite`, cleanup and
   a verified one-unit removal. Set `SIX_SITE_COLLECTION_TEST=1` in the
   managed wrapper. The addition shares its session allowance with `addunit`.
@@ -366,3 +377,28 @@ marked bills preview establishes neither an inventory grant nor a filled
 container. Check presence, capture and request `previewclear` before
 walking toward the preview. Use `collection_pair` separately with a
 compatible carried stack and check both receipts.
+
+### Verifying physical pickups
+
+Check `playground_capabilities` first. Stand still outdoors with open space
+ahead. To capture the model before cleanup, run `playground_spawnbag` or
+`playground_spawnprop` separately with the current session ID. Check
+`playground_world` while `physical.stage` is `present`. The bridge checks
+that `preview.active` is true and that the item and serial match
+`preview.resolution`. Keep your distance and use `playground_capture`
+promptly. The pickup is temporary.
+
+Use `playground_inspectprop` with either kind. When `physical.bound` is
+false, `physical.contents` describes only the attached test manifest.
+With both `SIX_PHYSICAL_BAG_PROBE=1` and `SIX_PHYSICAL_BAG_FILL=1`, the
+validation plugin can try filling a newly created bag. Check for
+`physical.bound: true` and `physical.source: native_inventory` while the
+same serial is present. The `bag_inspect` suite also works in manifest-only
+mode. A passing inspection by itself says nothing about native contents.
+Whole-bag carry and resale are separate checks. The `in_range` value in
+`playground_interactions` refers to the regular site. For a temporary
+pickup check its prompt, serial and distance in `playground_nearby`.
+Use `playground_clearprop` for cleanup. Only a loose prop is eligible for
+`playground_collectprop`, which also requires the site collection gate.
+After a failed or locked step, inspect the reported reason and receipts.
+Never repeat an uncertain collection or attempt a speculative reversal.

@@ -127,7 +127,7 @@ def valid_args(name, args):
         if ("suite" in args) == ("steps" in args):
             return False
         steps = args.get("steps") or experiments.SUITES[args["suite"]]
-        for group in (["addunit", "collectsite"], ["removeunit"], ["credit1", "credit5", "credit25"],
+        for group in (["addunit", "collectsite", "collectprop"], ["removeunit"], ["credit1", "credit5", "credit25"],
                       ["debit1", "debit5", "debit25"]):
             if sum(step in group for step in steps) > 1:
                 return False

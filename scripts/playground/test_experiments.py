@@ -160,6 +160,78 @@ class Tests(unittest.TestCase):
         r["observed"] = [3, 4]
         self.assertEqual(e.proof("addunit", self.state, new)[0], "fail")
 
+    def test_camera_and_nearby_evidence(self):
+        before = self.state
+        before["diagnostics"].update(camera={"ticket": 2, "position": dict(x=1, y=2, z=3)},
+                                    nearby=[{"source": "pickup_request", "present": None}])
+        self.write()
+        self.assertIsNone(self.client.call("nearby")["objects"][0]["present"])
+        self.assertIn("lookleft", self.client.call("capabilities")["actions"])
+        same = before | dict(seq=3)
+        self.assertIsNone(e.proof("lookleft", before, same))
+        newer = same | dict(diagnostics=dict(camera=dict(ticket=3, position=dict(x=1, y=2, z=3))))
+        self.assertEqual(e.proof("lookleft", before, newer)[1]["movement_m"], 0)
+        newer["diagnostics"]["camera"]["position"]["x"] = 3
+        self.assertEqual(e.proof("lookleft", before, newer)[1]["movement_m"], 2)
+        self.assertFalse(b.valid_args("lookleft", {"session": self.sid, "angle": 10}))
+
+    def test_collectsite_requires_confirmation_and_matching_unit(self):
+        self.assertFalse(b.valid_args("experiment", dict(session=self.sid, steps=["collectsite", "addunit"])))
+        self.assertNotIn("collection_pair", self.client.call("capabilities")["suites"])
+        loc = dict(x=1, y=2, z=3)
+        site = dict(temporary=True, collection_enabled=True, site=dict(position=loc))
+        old = self.state | dict(world_loot=site)
+        new = old | dict(seq=3, world_loot=site | dict(collection_result="confirmed",
+                                                       site=dict(position=loc, collected_at=0)))
+        self.assertIsNone(e.proof("collectsite", old, new))
+        r = dict(routed=123, delta=1, trial=dict(transaction=1, report=2, actor=0, before=2, after=3,
+                                                status=5), before=[2, 6], observed=[3, 6])
+        new["pickup"] = dict(positions=[123, 456], receipts=[r, None])
+        self.assertEqual(e.proof("collectsite", old, new)[0], "pass")
+        r["observed"][1] = 4
+        self.assertEqual(e.proof("collectsite", old, new)[0], "fail")
+        new["world_loot"]["collection_result"] = "locked"
+        self.assertEqual(e.proof("collectsite", old, new)[0], "uncertain")
+
+    def test_fixture_replays_only_archived_observations(self):
+        logs = self.root.parent / "logs"
+        logs.mkdir()
+        old = self.state | dict(bag=[[42, 2]], pickup=dict(positions=[1, 2], equipment=dict(containers=[5, 7])))
+        new = old | dict(seq=10, bag=[[42, 3]], ack=dict(result="command"))
+        (logs / "20261223-123456-123456-history.jsonl").write_bytes(
+            b.encode(old) + b"\n" + b.encode(new) + b"\nmalformed")
+        (logs / "20261223-123457-123456-previous-history.jsonl").write_bytes(b.encode(old))
+        view = self.client.call("fixtures", session=self.sid)
+        self.assertTrue(view["truncated"])
+        self.assertEqual({r["kind"] for r in view["fixtures"]}, {"two_bags", "bag_contents"})
+        self.assertTrue(all(r["seq"] == 10 and "ack" not in r for r in view["fixtures"]))
+        self.assertFalse(self.client.call("fixtures", actor=1)["fixtures"])
+        self.assertFalse((self.root / "command.json").exists())
+
+    def test_approach_needs_same_marker_and_player_movement(self):
+        target = dict(x=0, y=3.5, z=1)
+        plan = dict(marker=True, temporary=True, site=dict(position=target), in_range=False, distance_m=3.5)
+        old = self.state | dict(seq=3, world_loot=plan)
+        self.assertEqual(e.proof("placeapproach", self.state, old)[0], "pass")
+        near = old | dict(seq=4, world_loot=plan | dict(in_range=True, approach_used=True, distance_m=1.8))
+        self.assertIsNone(e.proof("approachsite", old, near))
+        near["frame"] = old["frame"] | dict(position=dict(x=0, y=1.7, z=1))
+        self.assertEqual(e.proof("approachsite", old, near)[0], "pass")
+        near["world_loot"]["site"] = dict(position=dict(x=0, y=4, z=1))
+        self.assertIsNone(e.proof("approachsite", old, near))
+
+    def test_removal_must_reverse_same_item(self):
+        trial = dict(status=5, actor=0, transaction=32, report=1, item=71)
+        add = dict(routed=123, delta=1, trial=trial | dict(before=2, after=3),
+                   containers=[5, 6], before=[2, 4], observed=[3, 4])
+        remove = dict(routed=123, delta=-1, trial=trial | dict(transaction=33, before=3, after=2),
+                      containers=[5, 6], before=[3, 4], observed=[2, 4])
+        before = self.state | dict(pickup=dict(positions=[123, 456], receipts=[add, None]))
+        after = before | dict(seq=3, pickup=dict(positions=[123, 456], receipts=[add, remove]))
+        self.assertEqual(e.proof("removeunit", before, after)[0], "pass")
+        remove["trial"]["item"] = 72
+        self.assertEqual(e.proof("removeunit", before, after)[0], "fail")
+
     def test_views(self):
         self.state.update(station=dict(x=3, y=4, z=1), pickup=dict(positions=[1, 2],
                           item_order=["Weed"], equipment=dict(containers=[5, 0], counts=[[0], [0]])))

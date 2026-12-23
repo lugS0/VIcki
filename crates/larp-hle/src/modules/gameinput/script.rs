@@ -319,6 +319,10 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
     };
     match parse(&text) {
         Ok(steps) => {
+            #[cfg(feature = "playground-camera")]
+            if !steps.is_empty() {
+                super::playground::script_ready();
+            }
             let started = process_start();
             tracing::info!(
                 path = %path.display(),

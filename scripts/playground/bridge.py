@@ -24,7 +24,9 @@ experiments = sibling("experiments")
 READS = {**experiments.VIEWS,
          "capture": "Capture 1 to 5 PNG frames from the managed game client only.",
          "report": "Read the latest automatic regression report in this session.",
-         "results": "Summarize recent experiment steps for this or an archived session.","diagnostics": "Inspect merchants, native previews and inventory checks.",
+         "fixtures": "Inspect archived validation observations. No game or save changes.",
+         "results": "Summarize recent experiment steps for this or an archived session.",
+         "diagnostics": "Inspect merchants, native previews and inventory checks.",
          "registry": "Page through pickup keys and load states for this validation session.",
          "state": "Read the current validation snapshot and last acknowledgement.",
          "events": "Read recent events or follow a session cursor in chronological order.",
@@ -67,7 +69,7 @@ QUERY = {
 WATCH = QUERY | {"timeout_ms": {"type": "integer", "minimum": 0, "maximum": 10000}}
 REGISTRY = {"offset": {"type": "integer", "minimum": 0, "maximum": 8192},
             "limit": QUERY["limit"], "session": QUERY["session"]}
-OPTIONS = {"events": QUERY, "watch": WATCH, "registry": REGISTRY}
+OPTIONS = {"fixtures": {"session": QUERY["session"], "actor": QUERY["actor"]}, "events": QUERY, "watch": WATCH, "registry": REGISTRY}
 CAPTURE = {"count": {"type": "integer", "minimum": 1, "maximum": 5},
            "interval_ms": {"type": "integer", "minimum": 100, "maximum": 1000}}
 CONTROL_ACTIONS = ["status", "check", "backup", "start", "stop", "restart"]
@@ -125,7 +127,7 @@ def valid_args(name, args):
         if ("suite" in args) == ("steps" in args):
             return False
         steps = args.get("steps") or experiments.SUITES[args["suite"]]
-        for group in (["addunit"], ["removeunit"], ["credit1", "credit5", "credit25"],
+        for group in (["addunit", "collectsite"], ["removeunit"], ["credit1", "credit5", "credit25"],
                       ["debit1", "debit5", "debit25"]):
             if sum(step in group for step in steps) > 1:
                 return False
@@ -434,6 +436,75 @@ class Bridge:
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
             raise Unavailable("Cannot read or validate the Playground data") from None
 
+    def fixtures(self, session=None, actor=None):
+        """Keep one recent observation per fixture type and actor. Never replay commands."""
+        import heapq
+        if self.monitor_session is not None:
+            raise Unavailable("Archive outside monitor scope")
+        folder = self.root.parent / "logs"
+        validate_path(self.root.parent, directory=True)
+        validate_path(folder, directory=True)
+        paths = heapq.nlargest(33, (p for p in folder.glob("*-history.jsonl")
+                                  if re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}-history\.jsonl", p.name)))
+        budget = 32 * 1024 * 1024
+        partial = len(paths) > 32
+        found = {}
+        for path in paths[:32]:
+            validate_path(path)
+            with path.open("rb") as stream:
+                size = stream.seek(0, 2)
+                offset = max(0, size - min(budget, 4 * 1024 * 1024))
+                partial |= offset > 0
+                stream.seek(offset)
+                data = stream.read(size - offset)
+                budget -= len(data)
+            for line in reversed(data.splitlines()[int(bool(offset)):]):
+                if len(line) > MAX_BYTES:
+                    partial = True
+                    continue
+                try:
+                    sample = decode(line)
+                    if not isinstance(sample, dict):
+                        raise ValueError
+                    sid = sample.get("session")
+                    who = experiments.dig(sample, "frame", "actor")
+                    if (type(sid) is not str or not re.fullmatch("[a-fA-F0-9]{32}", sid)
+                            or type(sample.get("seq")) is not int or not 0 <= sample["seq"] < 2**64):
+                        raise ValueError
+                    if (sample.get("ready") is not True or type(who) is not int or who not in (0, 1)
+                            or actor not in (None, who) or session not in (None, sid)):
+                        continue
+                    # Exercise the same read-only parsers that handle a live sample.
+                    slots = experiments.containers(sample)["slots"]
+                    occupied = sum(bool(slot["container"]) for slot in slots)
+                    tags = []
+                    if len(slots) == 2 and experiments.dig(sample, "pickup", "equipment") is not None:
+                        tags.append(("no_bag", "one_bag", "two_bags")[occupied])
+                    if sample.get("bag"):
+                        tags.append("bag_contents")
+                    if experiments.dig(sample, "diagnostics", "visual", "active") is True:
+                        tags.append("preview")
+                    if experiments.dig(sample, "payment", "trial", "status") == 4:
+                        tags.append("payment")
+                    if experiments.dig(sample, "world_loot", "collection_result") == "confirmed":
+                        tags.append("collection")
+                    for tag in tags:
+                        if (tag, who) in found:
+                            continue
+                        row = dict(kind=tag, actor=who, session=sid, seq=sample["seq"],
+                                   checks=experiments.checks(sample), slots=slots, contents=sample.get("bag"),
+                                   load=experiments.dig(sample, "save", "load"))
+                        if len(encode(row)) <= 3500:
+                            found[tag, who] = row
+                        else:
+                            partial = True
+                except (AttributeError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+                    partial = True
+            if not budget:
+                partial = True
+                break
+        return {"archived": True, "truncated": partial, "fixtures": list(found.values())}
+
     def results(self, sid):
         # Only fixed local archive names. An archived report is evidence,
         # never an instruction to replay a missed step.
@@ -471,6 +542,8 @@ class Bridge:
         return {"session": sid, "truncated": len(files) > 32, "runs": rows}
 
     def _call(self, name, args):
+        if name == "fixtures":
+            return self.fixtures(**args)
         if name == "results":
             return self.results(args.get("session"))
         if name == "session":

@@ -8,6 +8,8 @@ VIEWS = {
     "save": "Last observed load, commit and deletion. Load identity is inferred.",
     "containers": "Equipped containers, named stack quantities and destination evidence.",
     "interactions": "Read submitted prompts, watched actions and native markers without consuming input.",
+    "nearby": "Tracked objects and recent spawn requests, with independent presence evidence.",
+    "camera": "Camera position and last sampled validation pad ticket.",
     "world": "Placed loot, preview and nearby tracked interactions with relative bearings.",
     "transactions": "Checking receipt, observed posting and merchant evidence.",
     "capabilities": "Session gates, available observations and supported actions.",
@@ -17,10 +19,14 @@ PREVIEWS = ("bagpreview", "weedpreview", "billspreview")
 PAYMENTS = {f"{kind}{amount}": sign * amount
             for kind, sign in (("credit", 1), ("debit", -1)) for amount in (1, 5, 25)}
 UNITS = {"addunit": 1, "removeunit": -1}
+LOOK = ("lookleft", "lookright", "lookup", "lookdown")
 AUTOMATION = {
+    **{k: f"Pulse the validation camera {k[4:]} for 220 ms." for k in LOOK},
+    "collectsite": "Collect one temporary loose unit into a verified existing stack.",
     "weedpreview": "Request a temporary Weed pickup preview.",
     "billspreview": "Request a temporary marked bills pickup preview.",
     "previewclear": "Request removal of the test preview.",
+    "placeapproach": "Place a temporary inspection case 3.5 m ahead for approach testing.",
     "placecase": "Place a temporary mixed case plan near the player.",
     "placeloose": "Place a temporary loose loot plan near the player.",
     "inspectsite": "Inspect the nearby plan. Awards nothing.",
@@ -30,8 +36,10 @@ AUTOMATION = {
     **{k: f"Request {v:+} unit of an eligible carried item." for k, v in UNITS.items()},
 }
 SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
+          "approach": ["placeapproach", "approachsite", "inspectsite", "clearsite"],
           "interaction": ["placecase", "inspectsite", "clearsite"],
           "preview": ["bagpreview", "previewclear"],
+          "collection_pair": ["placeloose", "collectsite", "clearsite", "removeunit"],
           "inventory_pair": ["addunit", "removeunit"],
           "payment_pair": ["credit1", "debit1"]}
 STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *AUTOMATION)
@@ -39,7 +47,9 @@ ACKS = {"ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry 
         "previewclear": ("Removal requested",), "clearsite": ("Test site cleared",),
         "inspectsite": ("Loot plan inspected", "Inspected. HUD unavailable"),
         "approachsite": ("Approach queued",),
-        **{k: ("Test site placed",) for k in ("placecase", "placeloose")},
+        "collectsite": ("Site collection queued",),
+        **{k: ("Camera gesture queued",) for k in LOOK},
+        **{k: ("Test site placed",) for k in ("placecase", "placeloose", "placeapproach")},
         **{k: ("Native request queued. Stay back",) for k in PREVIEWS},
         **{k: ("Payment trial queued",) for k in PAYMENTS},
         **{k: ("Inventory trial queued",) for k in UNITS}}
@@ -127,13 +137,25 @@ def inspect(state, name, idle, automation):
         return base | {"submissions": dig(state, "diagnostics", "interactions"),
                        "input_blocked": dig(state, "diagnostics", "input_blocked"),
                        "in_range": dig(state, "world_loot", "in_range")}
+    if name == "camera":
+        return base | {"camera": dig(state, "diagnostics", "camera"), "player": frame.get("position")}
+    if name == "nearby":
+        return base | {"objects": dig(state, "diagnostics", "nearby"), "tracked": nearby(state),
+                       "scope": "Observed objects only. A request is not proof of presence."}
     if name == "world":
         return base | {"tracked": nearby(state), "world_loot": state.get("world_loot"),
                        "preview": dig(state, "diagnostics", "visual"), "observation": state.get("loot_observation")}
     if name == "checks":
         return base | {"checks": checks(state)}
-    return base | {"automation": automation, "idle": idle, "suites": list(SUITES) if automation else ["smoke"],
-                   "actions": list(AUTOMATION) if automation else [],
+    actions = list(AUTOMATION) if automation else []
+    if dig(state, "world_loot", "collection_enabled") is not True:
+        actions = [action for action in actions if action != "collectsite"]
+    if type(dig(state, "diagnostics", "camera", "ticket")) is not int:
+        actions = [action for action in actions if action not in LOOK]
+    suites = [suite for suite, steps in SUITES.items()
+              if automation and all(s not in AUTOMATION or s in actions for s in steps)]
+    return base | {"automation": automation, "idle": idle, "suites": suites if automation else ["smoke"],
+                   "actions": actions,
                    "available": [k for k in ("host", "inventory_tree", "save", "payment", "bag",
                                               "balances", "pickup", "world_loot") if state.get(k) is not None],
                    "scope": "Tracked Playground entities only. No general world enumeration."}
@@ -142,6 +164,37 @@ def inspect(state, name, idle, automation):
 def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
+        return None
+    if step in LOOK:
+        previous = dig(before, "diagnostics", "camera") or {}
+        now = dig(after, "diagnostics", "camera") or {}
+        ticket, old = now.get("ticket"), previous.get("ticket")
+        if type(ticket) is not int or type(old) is not int or ticket <= old:
+            return None
+        evidence = {"sampled_ticket": ticket, "before": previous.get("position"),
+                    "after": now.get("position"), "movement_m": None}
+        if evidence["before"] and evidence["after"]:
+            evidence["movement_m"] = round(math.dist(
+                [evidence["before"][k] for k in "xyz"], [evidence["after"][k] for k in "xyz"]), 3)
+        # Pad sampling and title camera motion are separate facts.
+        return "pass", evidence
+    if step == "collectsite":
+        site = after.get("world_loot") or {}
+        prior = before.get("world_loot") or {}
+        result = site.get("collection_result")
+        if result in ("refused", "locked"):
+            return ("blocked" if result == "refused" else "uncertain"), site
+        if (result != "confirmed" or prior.get("collection_result") == result
+                or prior.get("temporary") is not True or site.get("temporary") is not True
+                or not dig(prior, "site", "position")
+                or dig(prior, "site", "position") != dig(site, "site", "position")
+                or dig(prior, "site", "collected_at") is not None
+                or type(dig(site, "site", "collected_at")) is not int):
+            return None
+        receipt = proof("addunit", before, after)
+        if receipt:
+            return receipt[0], {"site": site["site"], "receipt": receipt[1],
+                                "respawn_in_minutes": site.get("respawn_in_minutes")}
         return None
     if step in ("ping", "sample"):
         return "pass", {"seq": after["seq"]}
@@ -164,6 +217,10 @@ def proof(step, before, after):
         if status and visual.get("active") is False and (acknowledged or visual != dig(before, "diagnostics", "visual")):
             return "fail", visual
     site = after.get("world_loot") or {}
+    if (step == "placeapproach" and site.get("temporary") is True and site.get("site")
+            and site.get("marker") is True and site.get("in_range") is False
+            and 3.3 <= (site.get("distance_m") or 0) <= 3.7):
+        return "pass", site["site"]
     if (step in ("placecase", "placeloose") and site.get("temporary") and site.get("site")
             and site.get("in_range") is True):
         return "pass", site["site"]
@@ -172,7 +229,10 @@ def proof(step, before, after):
     if step == "inspectsite" and site.get("inspections", 0) > (dig(before, "world_loot", "inspections") or 0):
         return "pass", {"inspection": site.get("last_inspection")}
     if step == "approachsite" and site.get("in_range") and not dig(before, "world_loot", "in_range"):
-        return "pass", {"tracked": nearby(after)}
+        prior = dig(before, "world_loot", "site", "position")
+        if (prior and prior == dig(site, "site", "position") and site.get("approach_used") is True
+                and dig(before, "frame", "position") != dig(after, "frame", "position")):
+            return "pass", {"tracked": nearby(after)}
     if step in PAYMENTS:
         r = after.get("payment") or {}
         t = r.get("trial") or {}
@@ -208,6 +268,15 @@ def proof(step, before, after):
             ok = (t.get("transaction") and t.get("report") and t.get("actor") == context(before)[1]
                   and receipt.get("delta") == UNITS[step] and a[i] >= 0 and b[i] == a[i] + UNITS[step]
                   and a[1-i] == b[1-i] and t["before"] + UNITS[step] == t["after"])
+            added = dig(before, "pickup", "receipts", 0)
+            if slot == 1 and added:
+                # A paired removal must restore the same item in the same bag.
+                ok = (ok and dig(added, "trial", "status") == 5
+                      and added.get("delta") == 1 and added.get("routed") == route
+                      and added.get("containers") == receipt.get("containers")
+                      and dig(added, "trial", "actor") == t.get("actor")
+                      and dig(added, "trial", "item") == t.get("item")
+                      and added.get("before") == b and added.get("observed") == a)
             return ("pass" if ok else "fail"), receipt
     return None
 
@@ -300,6 +369,8 @@ def run(steps, first, read, send, idle, unavailable):
                 if ack["result"] not in ACKS[step]:
                     row["status"] = "blocked"
                 else:
+                    if step in LOOK:
+                        time.sleep(0.54)
                     deadline = time.monotonic() + (9 if step in PREVIEWS else 5)
                     while time.monotonic() < deadline:
                         outcome = proof(step, before, current())

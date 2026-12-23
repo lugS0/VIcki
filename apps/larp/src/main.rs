@@ -3,6 +3,12 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
+#[cfg(feature = "playground-camera")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vodka_playground_look_v1(direction: u32) -> u32 {
+    larp_hle::modules::gameinput::playground::pulse(direction)
+}
+
 mod agility;
 mod census;
 mod copyback;

@@ -100,6 +100,9 @@ Use the `playground_` prefix in MCP.
 | `containers`, `inventory` | Equipped counts, route, raw tree and optional `names` dictionary indexed by decimal item ID. |
 | `interactions` | Submitted Six prompts, watched actions and native markers without consuming any input. These submissions do not prove a frame was displayed. |
 | `world` | Tracked Playground objects, distances, relative bearings and preview status. |
+| `nearby` | Up to eight observed objects, including equipped objects, monitored previews and recent spawn requests within 30 m. Only `present: true` confirms a sampled object. |
+| `camera` | Gameplay director translation in local coordinates and latest sampled right-stick ticket. This is independent of view direction or visibility. |
+| `fixtures` | Offline read of archived observations for each actor. Filter with `actor` or `session`. |
 | `transactions` | Checking receipt, observed posting and merchant evidence. The phone may still display Unknown. |
 | `capabilities`, `checks`, `report` | Session gates, current assertions and latest automatic report. |
 | `capture` | Managed game client only. Set `count` 1-5 and `interval_ms` 100-1000. Returns PNG blocks in MCP and base64 in the CLI. |
@@ -108,17 +111,62 @@ Capture supports the picker before the first plugin tick. Stale snapshots,
 a minimized window, a solid frame or ambiguous process identity prevent
 capture. Separate overlays such as F11 are excluded.
 
+### Optional validation camera
+
+Build the separate Windows test executable with Cargo feature
+`playground-camera`. The normal release omits the camera export.
+Use the same toolchain, target CPU and shader inputs as the installed runtime.
+After testing the build, pass its lowercase SHA256 to the controller.
+The offline updater accepts only the fixed target shown here. It backs up
+the validation executable with the plugins and restores them on failure.
+
+```powershell
+cargo test --locked --offline --target x86_64-pc-windows-msvc -p larp-hle --features playground-camera --lib modules::gameinput
+cargo build --locked --offline --target x86_64-pc-windows-msvc --release -p larp --bin vodka --features playground-camera
+$hash = (Get-FileHash target/x86_64-pc-windows-msvc/release/vodka.exe).Hash.ToLowerInvariant()
+python -I -B scripts/playground/session.py --root $root update --camera-sha256 $hash
+```
+
+The managed wrapper must load a valid, nonempty startup pad script. Use
+`lookleft`, `lookright`, `lookup` or `lookdown` while stationary outdoors.
+Each step requests one 220 ms right-stick gesture through the input layer.
+There is a 500 ms cooldown and a 64-request limit per process. Menu filtering,
+a pipeline hold or active right-stick input cancels the pending gesture.
+No desktop input is sent. A passing ticket means an input poll sampled
+the gesture. Check the reported movement and compare captures to verify
+the result. The title may be using another camera.
+
+### Reusing evidence
+
+`playground_fixtures` works after shutdown. It selects the latest observations
+per character for empty equipment, one or two containers, item stacks,
+previews, confirmed station collections and payments. The same parsers
+used for live reads derive the checks and slots. The source session and
+sequence identify the original observation. Missing fields in older logs
+stay unavailable. The bridge examines up to 32 timestamped history journals,
+4 MiB per file and 32 MiB total. Check `truncated` for incomplete coverage.
+This is offline evidence only. No save is restored and no action is replayed.
+
 ### Running experiments
 
 Call `playground_experiment` with the active session from `playground_state`
 and exactly one of `suite` or `steps`. Choose `smoke`, `interaction`,
-`preview`, `inventory_pair` or `payment_pair`. A custom sequence uses
+`preview`, `collection_pair`, `inventory_pair` or `payment_pair`. A custom sequence uses
 at most twelve fixed steps. Substitute the actual session ID.
 
 ```json
 {"session":"0123456789abcdef0123456789abcdef","steps":["placecase","inspectsite","clearsite"]}
 ```
 
+- `approach` places a temporary case 3.5 m ahead and requests a short
+  horizontal move. Use only with clear, level ground. Verify the same site
+  comes into range before inspection. One move per launch is allowed.
+- `collection_pair` uses a temporary loose site, `collectsite`, cleanup and
+  a verified one-unit removal. Set `SIX_SITE_COLLECTION_TEST=1` in the
+  managed wrapper. The addition shares its session allowance with `addunit`.
+  It requires a matching equipped stack. Check the receipt, other bag,
+  collection time and respawn timer. A refusal stops the suite, leaving
+  the temporary plan available for inspection and `clearsite`.
 - `placecase` and `placeloose` temporarily shadow the saved plan.
   `inspectsite` exercises the HUD handler without awarding items.
   `clearsite` removes the temporary plan.

@@ -46,6 +46,8 @@ use feedback::{Feedback, Motors};
 pub(crate) fn f10_open() -> bool {
     crate::settings::is_open()
 }
+#[cfg(feature = "playground-camera")]
+pub mod playground;
 mod script;
 mod sdl;
 mod stats;
@@ -2163,7 +2165,10 @@ impl State {
             crate::mapmouse::on_key_press();
         }
         let typed = self.taps.poll(typed, retain_taps, now);
-        self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
+        let pad = with_keys(pad, &typed);
+        #[cfg(feature = "playground-camera")]
+        let pad = playground::apply(pad, holding || menu_open);
+        self.update(devices, PAD, Some(Value::Pad(pad)), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }

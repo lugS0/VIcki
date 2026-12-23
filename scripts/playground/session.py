@@ -21,6 +21,7 @@ import time
 WORKSPACE = Path(__file__).resolve().parents[3]
 PROFILE = "validation-7d"
 GAME = "vodka-runtime/vodka-playground.exe"
+CAMERA_BUILD = "vodka/target/x86_64-pc-windows-msvc/release/vodka.exe"
 WRAPPER = PROFILE + "/Playground.py"
 SCRIPTS = tuple("vodka/scripts/playground/" + name + ".py"
                 for name in ("bridge", "monitor", "experiments", "capture", "session"))
@@ -273,7 +274,7 @@ def build(workspace):
     return {"built": dict(zip(PLUGINS, hashes))}
 
 
-def update(profile):
+def update(profile, camera_sha256=None):
     ws = profile.parent
     target = safe(ws / "six-mods" / "target")
     manifest = safe(profile / "playground-build.json")
@@ -289,16 +290,37 @@ def update(profile):
     require([hashlib.sha256(b).hexdigest() for b in contents.values()] == hashes,
             "Release binaries do not match tested hashes")
     updated = dict(zip(PLUGINS, hashes))
+    game = ws / GAME
     updated[GAME] = old[GAME]
+    if camera_sha256 is not None:
+        source = safe(ws / CAMERA_BUILD)
+        require(source.stat().st_size < 256 * 1024 * 1024, "Oversized validation runtime")
+        runtime = source.read_bytes()
+        require(hashlib.sha256(runtime).hexdigest() == camera_sha256
+                and runtime.startswith(b"MZ") and b"vodka_playground_look_v1\0" in runtime,
+                "Expected the tested camera build and matching digest")
+        contents[game] = runtime
+        updated[GAME] = camera_sha256
     updated.update({rel: digest(ws / rel) for rel in (WRAPPER, *SCRIPTS)})
     contents[manifest] = (json.dumps(updated, indent=2) + "\n").encode()
     saved = backup(profile)
     backup_hashes = read_json(saved / "sha256.json")
+
+    def relative(dst):
+        return "vodka-playground.exe" if dst == game else dst.relative_to(profile).as_posix()
+
+    if game in contents:
+        previous = safe(game).read_bytes()
+        require(hashlib.sha256(previous).hexdigest() == old[GAME], "Runtime changed before backup")
+        atomic(saved / relative(game), previous)
+        require(digest(saved / relative(game)) == old[GAME], "Runtime backup mismatch")
+        backup_hashes[relative(game)] = old[GAME]
+        atomic(saved / "sha256.json", json.dumps(backup_hashes, indent=2).encode())
     idle()
     written = []
     try:
         for dst, data in contents.items():
-            require(digest(dst) == backup_hashes[dst.relative_to(profile).as_posix()],
+            require(digest(dst) == backup_hashes[relative(dst)],
                     "Validation components changed after backup")
             atomic(dst, data)
             written.append(dst)
@@ -307,20 +329,22 @@ def update(profile):
         verify(profile)
     except BaseException:
         for dst in reversed(written):
-            src = saved / dst.relative_to(profile)
-            require(digest(src) == backup_hashes[dst.relative_to(profile).as_posix()],
+            src = saved / relative(dst)
+            require(digest(src) == backup_hashes[relative(dst)],
                     "Rollback backup failed verification")
             atomic(dst, src.read_bytes())
         raise
     return {"updated": updated, "backup": saved.name}
 
 
-def control(root, action):
+def control(root, action, *, camera_sha256=None):
     root = Path(root).absolute()
     require(os.name == "nt" and root == WORKSPACE / PROFILE / "playground",
             "Only the dedicated Windows validation profile is supported")
     profile = safe(root).parent
     require(action in ACTIONS, "Invalid session action")
+    require(camera_sha256 is None or (action == "update" and re.fullmatch("[0-9a-f]{64}", camera_sha256)),
+            "A camera digest is only accepted for an offline update")
     if action == "status":
         return status(root)
     if action == "stop":
@@ -337,7 +361,7 @@ def control(root, action):
         if action == "backup":
             return {"backup": backup(profile).name}
         if action == "update":
-            return update(profile)
+            return update(profile, camera_sha256)
         verify(profile)
         check(profile)
         return {"verified": True}
@@ -347,8 +371,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("action", choices=ACTIONS)
+    parser.add_argument("--camera-sha256", help="Include the tested Windows playground-camera runtime in update")
     args = parser.parse_args()
     try:
-        print(json.dumps(control(args.root, args.action)))
+        print(json.dumps(control(args.root, args.action, camera_sha256=args.camera_sha256)))
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

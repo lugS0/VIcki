@@ -101,6 +101,28 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.save.read_bytes(), b"test save")
         self.assertEqual(s.read_json(self.manifest), result["updated"])
 
+    def test_optional_camera_host_is_pinned_and_rolled_back(self):
+        host = self.ws / s.GAME
+        old = host.read_bytes()
+        build = self.ws / s.CAMERA_BUILD
+        new = b"MZtest vodka_playground_look_v1\0"
+        write(build, new)
+        sha = s.digest(build)
+        with self.assertRaises(RuntimeError):
+            s.control(self.root, "start", camera_sha256=sha)
+        with self.assertRaisesRegex(RuntimeError, "matching digest"):
+            s.control(self.root, "update", camera_sha256="0"*64)
+        self.check.side_effect = RuntimeError("preflight")
+        with self.assertRaisesRegex(RuntimeError, "preflight"):
+            s.control(self.root, "update", camera_sha256=sha)
+        self.assertEqual(host.read_bytes(), old)
+        self.assert_unchanged()
+        self.check.side_effect = None
+        result = s.control(self.root, "update", camera_sha256=sha)
+        self.assertEqual(host.read_bytes(), new)
+        self.assertEqual((self.ws / "stash" / result["backup"] / host.name).read_bytes(), old)
+        s.verify(self.profile)
+
     def test_update_rolls_back_on_failed_preflight(self):
         self.check.side_effect = RuntimeError("preflight")
         with self.assertRaisesRegex(RuntimeError, "preflight"):

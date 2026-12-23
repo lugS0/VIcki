@@ -300,6 +300,25 @@ pub(crate) fn record(
     true
 }
 
+/// Records the draw of `plane` into an explicit RTV handle (`target`),
+/// used by the FSR frame generation swap chain present callback where
+/// AMD's thread owns its own RTV heap.
+pub(crate) fn record_to(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    target: D3D12_CPU_DESCRIPTOR_HANDLE,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    layer: Layer,
+) -> bool {
+    let Some(pass) = pass(&host.device) else { return false };
+    let Some(pipeline) = pass.pipeline(&host.device, format, layer.kind()) else { return false };
+    draw(pass, &host.device, list, &pipeline, target, size, plane, viewed, layer, crate::hdr::hdr_active());
+    true
+}
+
 fn draw(
     pass: &Pass,
     device: &ID3D12Device,

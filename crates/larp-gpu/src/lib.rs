@@ -69,6 +69,8 @@ pub mod fsr;
 pub mod xess;
 pub mod xefg;
 mod fsrfg;
+mod fsrfg_proxy;
+mod hudless;
 mod cache_gc;
 pub mod capture;
 pub mod color_filter;

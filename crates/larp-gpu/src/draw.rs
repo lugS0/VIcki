@@ -15444,6 +15444,39 @@ impl State {
         out
     }
 
+    /// With FSR's colour without the interface (`crate::hudless`), before a
+    /// draw into one colour target without depth: if the target is one the
+    /// title presents, copy it before the interface composite draw.
+    fn before_shown_target(&self, list: &HostList, triangle: bool) {
+        let (has_depth, target) = if self.pending_replay {
+            if !self.targets_set {
+                return;
+            }
+            let has_depth = self
+                .depth_view
+                .is_some_and(|r| crate::resource::host_resource(r.resource).is_some());
+            let &[record] = self.target_views.as_slice() else {
+                return;
+            };
+            (has_depth, record.resource)
+        } else {
+            let &[target] = self.targets.as_slice() else {
+                return;
+            };
+            (self.depth != 0, target as This)
+        };
+        if has_depth {
+            return;
+        }
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return;
+        };
+        if p.compute || p.mesh {
+            return;
+        }
+        crate::hudless::before_target_draw(list, target, p, triangle);
+    }
+
     pub(crate) fn draw(
         &mut self,
         list: &HostList,
@@ -15460,6 +15493,9 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         self.trace("draw", vertices, first);
+        if crate::hudless::wanted() {
+            self.before_shown_target(list, vertices == 3 && instances == 1);
+        }
         let prepared = self.prepare_for(list, false);
         let ready = prepared.is_some();
         // Zero-GS rectangle pipelines expand counts `3 -> 6` directly into a
@@ -15744,6 +15780,9 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
+        if crate::hudless::wanted() {
+            self.before_shown_target(list, indices == 3 && instances == 1);
+        }
         let draw = resolve_indexed(self.topology, || {
             Self::direct_pipeline(self.pipeline as This, false).map(|p| (p, p.rects))
         });

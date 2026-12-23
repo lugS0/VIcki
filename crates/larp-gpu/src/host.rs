@@ -5137,6 +5137,8 @@ pub(crate) struct HostList {
     pass_state: std::sync::atomic::AtomicU8,
     /// The main view heap's plane-pass ring currently bound on this list, if any.
     views_bound: Mutex<Option<std::sync::Arc<PlaneRing>>>,
+    /// The hudless copy this list recorded (`crate::hudless`), taken at its submission.
+    hudless: std::sync::atomic::AtomicU64,
     /// How often the last use of a texture the list names changed
     /// ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -13692,6 +13694,7 @@ impl Host {
                 used_lately: std::array::from_fn(|_| UsedSet::default()),
                 pass_state: std::sync::atomic::AtomicU8::new(PassLeft::Nothing as u8),
                 views_bound: Mutex::new(None),
+                hudless: std::sync::atomic::AtomicU64::new(0),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 behind: OnceLock::new(),
@@ -17615,6 +17618,7 @@ impl Host {
             // A released, empty, or folded native list is skipped here.
             // Its deferred work and the value-write group still count.
             if !send_title_list {
+                crate::hudless::cancel(list.take_hudless());
                 crate::allocators::skipped();
             } else {
                 #[cfg(feature = "diagnostics")]
@@ -17624,6 +17628,7 @@ impl Host {
                 // Its title barriers run, in this order: the layouts they
                 // leave are the textures' from here.
                 list.layouts_submitted();
+                crate::hudless::submitted(list.take_hudless());
                 lists.push(Some((*list.list).clone()));
                 carried::sent(list.segments());
             }
@@ -18800,6 +18805,22 @@ impl HostList {
     /// with nothing of its last recording kept. Only after the list's last
     /// submission finished (a host list is submitted again only after
     /// that), and with the list closed.
+    /// A hudless copy of the colour without the interface was recorded into the list
+    /// (`crate::hudless::before_target_draw`): its id, taken at submission.
+    pub(crate) fn mark_hudless(&self, id: u64) {
+        self.hudless.store(id, Ordering::Relaxed);
+    }
+
+    /// The hudless copy the list recorded, if any (0: none).
+    pub(crate) fn hudless(&self) -> u64 {
+        self.hudless.load(Ordering::Relaxed)
+    }
+
+    /// As [`HostList::hudless`], taken.
+    pub(crate) fn take_hudless(&self) -> u64 {
+        self.hudless.swap(0, Ordering::Relaxed)
+    }
+
     pub(crate) fn reset(&self) {
         self.reset_for_recording(false);
     }
@@ -18920,6 +18941,8 @@ impl HostList {
         if self.has_pending_barriers.swap(false, Ordering::Relaxed) {
             self.pending_barriers.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
+        // (`LARP_FSR_HUDLESS`: a copy of a list reset unsubmitted is let go at once.)
+        crate::hudless::cancel(self.hudless.swap(0, Ordering::Relaxed));
         self.indirect_epoch.store(0, Ordering::Relaxed);
         self.compute_run.store(0, Ordering::Relaxed);
         clear_deferred(&self.record, &self.held_lately);
@@ -21888,7 +21911,7 @@ impl Host {
 
 /// The swap chain formats a presented texture can be copied into: its own
 /// family's.
-fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     Some(match format.0 {
         27..=32 => DXGI_FORMAT_R8G8B8A8_UNORM,
         87 | 90 | 91 => DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -23330,9 +23353,16 @@ impl Host {
             {
                 intel
             } else {
-                factory
+                let plain_sc = factory
                     .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                    .cast::<IDXGISwapChain3>()?
+                    .cast::<IDXGISwapChain3>()?;
+                match crate::fsrfg_proxy::wrap(plain_sc, &self.queues[crate::queues::GRAPHICS]) {
+                    Ok(amd) => amd,
+                    Err(Some(back)) => back,
+                    Err(None) => factory
+                        .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                        .cast::<IDXGISwapChain3>()?,
+                }
             };
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen

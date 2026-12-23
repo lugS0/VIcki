@@ -26,7 +26,9 @@ mod run;
 mod shader;
 mod subrender;
 mod shader_manifest;
+mod spin_fixes;
 mod translate;
+mod tupdate;
 mod weather;
 
 use std::path::PathBuf;

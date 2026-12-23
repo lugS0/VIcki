@@ -71,6 +71,8 @@ fn runtime_only_has_no_duplicates_and_contains_all_tier_switches() {
         "LARP_JOB_WORKER_IDLE_FIX",
         "LARP_CULL_AREA_F64",
         "LARP_PHONE_EXPOSURE_FIX",
+        "LARP_TUPDATE_PATCHES",
+        "LARP_SPIN_FIXES",
     ];
     for &key in EXPECTED_RUNTIME_ONLY {
         assert!(

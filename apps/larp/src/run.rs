@@ -461,6 +461,8 @@ pub fn run(
             crate::job_workers::install(image.base(), size);
             crate::cull_area::install(image.base(), size);
             crate::phone_exposure::install(image.base(), size);
+            crate::tupdate::install(image.base(), size);
+            crate::spin_fixes::install(image.base(), size);
         }
     }
     crate::mods::host::ready(tick_installed);

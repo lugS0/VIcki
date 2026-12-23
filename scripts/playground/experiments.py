@@ -134,7 +134,8 @@ def inspect(state, name, idle, automation):
         return base | {k: state.get(k) for k in ("debit", "payment", "posting", "settlement")} | {
             "merchants": dig(state, "diagnostics", "merchants")}
     if name == "interactions":
-        return base | {"submissions": dig(state, "diagnostics", "interactions"),
+        return base | {"rendering": dig(state, "diagnostics", "rendering"),
+                       "submissions": dig(state, "diagnostics", "interactions"),
                        "input_blocked": dig(state, "diagnostics", "input_blocked"),
                        "in_range": dig(state, "world_loot", "in_range")}
     if name == "camera":

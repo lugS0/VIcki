@@ -246,6 +246,44 @@ static SETTINGS: SettingsV1 = SettingsV1 {
     set: settings_set,
 };
 
+// Experimental, single-provider service on the copied validation profile.
+// Every frame is copied synchronously. No guest pointers cross into present.
+#[repr(C)]
+struct Indicators {
+    size: u32,
+    version: u32,
+    submit: unsafe extern "system" fn(*mut c_void, *const larp_gpu::overlay::indicators::Anchor, usize, *const u8, usize) -> i32,
+}
+
+static INDICATORS: Indicators = Indicators {
+    size: size_of::<Indicators>() as u32,
+    version: ABI_VERSION,
+    submit: submit_indicators,
+};
+
+fn indicators_enabled(plugin: &Context) -> bool {
+    plugin.id == "plugin-six_core.dll"
+        && std::env::var("VODKA_WORLD_INDICATORS").as_deref() == Ok("1")
+        && std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+}
+
+unsafe extern "system" fn submit_indicators(
+    raw: *mut c_void, points: *const larp_gpu::overlay::indicators::Anchor,
+    count: usize, label: *const u8, bytes: usize,
+) -> i32 {
+    use larp_gpu::overlay::indicators;
+    status(|| {
+        // SAFETY: the trusted provider supplies its original context and
+        // readable input spans for the duration of this synchronous call.
+        if unsafe { context(raw)? }.id != "plugin-six_core.dll" { return Err(UNAVAILABLE); }
+        if count > indicators::LIMIT { return Err(LIMIT); }
+        if count > 0 && (points.is_null() || !points.is_aligned()) { return Err(INVALID); }
+        let anchors = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(points, count) } };
+        let label = if bytes == 0 { "" } else { unsafe { text(label, bytes, 96)? } };
+        indicators::submit(anchors, label).then_some(()).ok_or(INVALID)
+    })
+}
+
 unsafe extern "system" fn query(
     raw: *mut c_void,
     service: *const u8,
@@ -267,6 +305,9 @@ unsafe extern "system" fn query(
         let (address, size) = match name {
             "mod_saves" if mod_saves::enabled() => (
                 ptr::addr_of!(mod_saves::TABLE).cast::<c_void>(), mod_saves::TABLE.size,
+            ),
+            "world_indicators" if indicators_enabled(plugin) => (
+                ptr::addr_of!(INDICATORS).cast(), INDICATORS.size,
             ),
             "game_state" => {
                 let state = game_events::game_state(plugin, major, min_size)?;

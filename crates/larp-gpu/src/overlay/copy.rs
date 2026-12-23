@@ -156,6 +156,11 @@ pub(super) fn prepare(
 }
 
 impl Prepared {
+    pub(super) fn dimensions(&self) -> (u32, u32) {
+        let f = self.footprint.Footprint;
+        (f.Width, f.Height)
+    }
+
     fn intersects(&self, other: &Self) -> bool {
         let a = self.footprint.Footprint;
         let b = other.footprint.Footprint;
@@ -246,6 +251,20 @@ pub(crate) fn record(
     } else {
         None
     };
+    if !menu && super::indicators::shown() {
+        let output = Output::new(Place::Top, (width, height));
+        super::indicators::visit(host, output, |panel, fit| {
+            if !batch.panels.iter().any(|(other, _)| Arc::ptr_eq(other, &panel)) {
+                let Some(first) = panel.upload.begin() else { return };
+                if batch.panels.is_empty() {
+                    pass.begin(list, host.rtv(0, Some(back), None), &pipeline);
+                }
+                if first { panel.copy(list); }
+                batch.panels.push((panel.clone(), first));
+            }
+            panel.buffer.as_ref().unwrap().view.draw(list, fit, panel.dimensions(), format, white);
+        });
+    }
     for place in PLACES {
         if menu && matches!(place, Place::Top | Place::Alert) {
             continue;

@@ -23,6 +23,7 @@ fn distinct_namespaces_and_checked_queries() {
         ("settings", 1, u32::MAX, INCOMPATIBLE),
         ("Settings", 1, 8, UNAVAILABLE),
         ("game_state", 1, 8, UNAVAILABLE),
+        ("world_indicators", 1, 8, UNAVAILABLE),
         ("", 1, 8, INVALID),
         ("x\0", 1, 8, INVALID),
     ] {
@@ -357,4 +358,35 @@ fn stalled_shutdown_is_bounded() {
     shutdown();
     assert_eq!(CALLS.load(SeqCst), 1);
     assert!(before.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn station_service_checks_profile_owner_and_spans() {
+    use larp_gpu::overlay::indicators::{Anchor, LIMIT as MAX};
+    let core = plugin("six_core.dll");
+    let guest = plugin("six_playground.asi");
+    let host = core.table();
+    let mut out = ptr::null();
+    let name = b"world_indicators";
+    let result = unsafe {
+        (host.query)(host.context, name.as_ptr(), name.len(), ABI_VERSION, 16, &mut out)
+    };
+    if std::env::var("VODKA_WORLD_INDICATORS").as_deref() == Ok("1")
+        && std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+    {
+        assert_eq!(result, OK);
+        assert_eq!(out, ptr::addr_of!(INDICATORS).cast());
+    } else {
+        assert_eq!(result, UNAVAILABLE);
+        assert!(out.is_null());
+    }
+    assert_eq!(size_of::<Anchor>(), 16);
+    assert_eq!(size_of::<Indicators>(), 16);
+    let submit = |ctx, n| unsafe {
+        (INDICATORS.submit)(ctx, ptr::null(), n, ptr::null(), 0)
+    };
+    assert_eq!(submit(guest.table().context, 0), UNAVAILABLE);
+    assert_eq!(submit(host.context, MAX + 1), LIMIT);
+    assert_eq!(submit(host.context, 1), INVALID);
+    assert_eq!(submit(host.context, 0), OK);
 }

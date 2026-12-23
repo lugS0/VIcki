@@ -98,7 +98,7 @@ Use the `playground_` prefix in MCP.
 | `player`, `clock` | Position, heading, game conditions and host tick freshness. |
 | `save` | Latest inferred load, committed destination and deletion. |
 | `containers`, `inventory` | Equipped counts, route, raw tree and optional `names` dictionary indexed by decimal item ID. |
-| `interactions` | Submitted Six prompts, watched actions and native markers without consuming any input. These submissions do not prove a frame was displayed. |
+| `interactions` | Submitted Six prompts, watched actions, projected markers and renderer status without consuming any input. These submissions do not prove a frame was displayed. |
 | `world` | Tracked Playground objects, distances, relative bearings and preview status. |
 | `nearby` | Up to eight observed objects, including equipped objects, monitored previews and recent spawn requests within 30 m. Only `present: true` confirms a sampled object. |
 | `camera` | Gameplay director translation in local coordinates and latest sampled right-stick ticket. This is independent of view direction or visibility. |
@@ -341,3 +341,28 @@ tests launch the game.
 
 Run `test_experiments.py`, `test_session.py` and `test_capture.py` with the same
 interpreter flags for proof checks, controller guards, rollback and image tests.
+
+## Verifying a loot station
+
+Use `playground_interactions` before placement, in range and after
+`clearsite`. The optional `rendering` object distinguishes native prompt
+state, Direct3D 12 service availability, submitted marker count and
+rejected frames. A missing object means that the plugin cannot provide
+this evidence. The standalone interaction probe is opt-in. With the normal PAD binding,
+`native_prompt` reads `off` while a DX12 label may still appear. A
+granted interaction and an accepted frame still need a
+capture or an in-game visual check. `inspectsite` tests the inspection
+logic directly. It does not press the native button.
+
+The optional `world_indicators` host service accepts up to 16 normalized
+screen points and a short UTF-8 caption from Six Core in the 7d profile
+with `VODKA_WORLD_INDICATORS=1`. Empty submissions clear the pass and
+stale points expire after 250 ms. Playground submits at most three points. The marker is drawn in the game output
+without depth testing. No extra desktop window is involved.
+
+Use `playground_world` to inspect `preview.resolution`. A proxy uses the
+generic native pickup with an explicit model. A successful Weed or
+marked bills preview establishes neither an inventory grant nor a filled
+container. Check presence, capture and request `previewclear` before
+walking toward the preview. Use `collection_pair` separately with a
+compatible carried stack and check both receipts.

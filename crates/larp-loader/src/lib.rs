@@ -50,7 +50,7 @@ pub use crash::{
 pub use frame_batch_take::enable_frame_batch_take;
 pub use parachute_guard::enable_parachute_guard;
 pub use after::call_after;
-pub use detour::{DetourError, call_site, call_stub, detour, jmp_site, jump_stub, near_data, patch, replace};
+pub use detour::{DetourError, absolute_jump, call_site, call_stub, detour, jmp_site, jump_stub, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};

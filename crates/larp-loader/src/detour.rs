@@ -302,6 +302,14 @@ pub unsafe fn jmp_site(target: usize, old: &[u8; 5], hook: usize) -> Result<(), 
     unsafe { patch(target, old, &new) }
 }
 
+/// Returns a 14-byte x86-64 absolute indirect jump (`FF 25 00000000 <u64>`).
+pub fn absolute_jump(target: usize) -> [u8; 14] {
+    let mut out = [0u8; 14];
+    out[..6].copy_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]);
+    out[6..].copy_from_slice(&(target as u64).to_le_bytes());
+    out
+}
+
 /// Replaces `old` (`>= 5` bytes) at `target` with `E9 rel32` + `0xCC` padding
 /// jumping to `stub` (`<= 256` bytes) placed in near executable memory.
 ///
@@ -316,10 +324,15 @@ pub unsafe fn jump_stub(target: usize, old: &[u8], stub: &[u8]) -> Result<(), De
     if unsafe { std::slice::from_raw_parts(target as *const u8, old.len()) } != old {
         return Err(DetourError::OtherCode(target));
     }
-    let mem = crate::tls::near(target, stub.len()).map_err(|_| DetourError::NoRoom(target))?;
-    // SAFETY: `mem` is newly allocated RWX near memory of at least `stub.len()` bytes.
+    let mem = crate::tls::near(target, 0).map_err(|_| DetourError::NoRoom(target))?;
+    // SAFETY: `mem` is a newly allocated near RW page of size `PAGE` (>= 256).
     unsafe {
         std::ptr::copy_nonoverlapping(stub.as_ptr(), mem, stub.len());
+        let mut prior = 0u32;
+        if VirtualProtect(mem.cast(), PAGE, PAGE_EXECUTE_READ, &mut prior) == 0 {
+            return Err(DetourError::Protect(mem as usize));
+        }
+        FlushInstructionCache(GetCurrentProcess(), mem.cast(), stub.len());
     }
     let rel = isize::try_from(mem as isize - (target as isize + 5))
         .ok()

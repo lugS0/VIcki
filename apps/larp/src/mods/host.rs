@@ -3,6 +3,7 @@
 //! spans, aligned outputs and the original context on every call.
 pub(crate) mod game_events;
 mod lifecycle;
+mod mod_saves;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ struct Context {
     messages: Mutex<Vec<String>>,
     logs: Mutex<(Instant, u32)>,
     events: lifecycle::Events,
+    save_schema: Mutex<Option<u32>>,
 }
 
 fn namespace(path: &Path) -> String {
@@ -57,6 +59,7 @@ impl Context {
             messages: Mutex::default(),
             logs: Mutex::new((Instant::now(), 0)),
             events: lifecycle::Events::default(),
+            save_schema: Mutex::default(),
         }
     }
 
@@ -135,14 +138,16 @@ pub(crate) fn ready(tick_installed: bool) {
             larp_hle::modules::lifecycle::set_closing_observer(game_events::close);
         }
         larp_hle::modules::lifecycle::set_shutdown_observer(shutdown);
+        mod_saves::start();
         for plugin in active {
-            plugin.events.dispatch(READY);
+            mod_saves::during_ready(plugin, || plugin.events.dispatch(READY));
         }
         game_events::start();
     }
 }
 
 pub(crate) fn shutdown() {
+    mod_saves::stop();
     game_events::close();
     let deadline = Instant::now() + Duration::from_millis(250);
     let active = std::mem::take(&mut *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()));
@@ -260,6 +265,13 @@ unsafe extern "system" fn query(
             return Err(INVALID);
         }
         let (address, size) = match name {
+            "mod_saves" if mod_saves::enabled() => (
+                ptr::addr_of!(mod_saves::TABLE).cast::<c_void>(), mod_saves::TABLE.size,
+            ),
+            "game_state" => {
+                let state = game_events::game_state(plugin, major, min_size)?;
+                (ptr::from_ref(state).cast::<c_void>(), state.size)
+            }
             "game_events" => {
                 let service = game_events::service(plugin).ok_or(UNAVAILABLE)?;
                 (ptr::from_ref(service).cast::<c_void>(), service.size)

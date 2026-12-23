@@ -193,7 +193,7 @@ fn cancellation_during_registration_cannot_read_or_delete_ahead_of_the_save() {
                 assert_eq!(callback.recv_timeout(TIMEOUT).unwrap(), (E_ABORT, true));
                 Ok(finish)
             },
-            move |turn| snapshot.apply(turn),
+            move |turn| snapshot.apply(turn, crate::modules::xgamesave::slot_trace::world()),
         ),
         S_OK
     );

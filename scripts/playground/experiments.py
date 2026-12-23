@@ -1,0 +1,319 @@
+"""Bounded, data-only test sequences. Never infer success from a queued command."""
+import math
+import time
+
+VIEWS = {
+    "player": "Character, position, velocity and world conditions.",
+    "clock": "Title time, pause flag and host tick freshness.",
+    "save": "Last observed load, commit and deletion. Load identity is inferred.",
+    "containers": "Equipped containers, named stack quantities and destination evidence.",
+    "interactions": "Read submitted prompts, watched actions and native markers without consuming input.",
+    "world": "Placed loot, preview and nearby tracked interactions with relative bearings.",
+    "transactions": "Checking receipt, observed posting and merchant evidence.",
+    "capabilities": "Session gates, available observations and supported actions.",
+    "checks": "Run read-only assertions over one current snapshot.",
+}
+PREVIEWS = ("bagpreview", "weedpreview", "billspreview")
+PAYMENTS = {f"{kind}{amount}": sign * amount
+            for kind, sign in (("credit", 1), ("debit", -1)) for amount in (1, 5, 25)}
+UNITS = {"addunit": 1, "removeunit": -1}
+AUTOMATION = {
+    "weedpreview": "Request a temporary Weed pickup preview.",
+    "billspreview": "Request a temporary marked bills pickup preview.",
+    "previewclear": "Request removal of the test preview.",
+    "placecase": "Place a temporary mixed case plan near the player.",
+    "placeloose": "Place a temporary loose loot plan near the player.",
+    "inspectsite": "Inspect the nearby plan. Awards nothing.",
+    "clearsite": "Remove the temporary plan.",
+    "approachsite": "Request a bounded move closer to a nearby site.",
+    **{k: f"Request one checking trial of {v:+} dollars." for k, v in PAYMENTS.items()},
+    **{k: f"Request {v:+} unit of an eligible carried item." for k, v in UNITS.items()},
+}
+SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
+          "interaction": ["placecase", "inspectsite", "clearsite"],
+          "preview": ["bagpreview", "previewclear"],
+          "inventory_pair": ["addunit", "removeunit"],
+          "payment_pair": ["credit1", "debit1"]}
+STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *AUTOMATION)
+ACKS = {"ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry scan queued",),
+        "previewclear": ("Removal requested",), "clearsite": ("Test site cleared",),
+        "inspectsite": ("Loot plan inspected", "Inspected. HUD unavailable"),
+        "approachsite": ("Approach queued",),
+        **{k: ("Test site placed",) for k in ("placecase", "placeloose")},
+        **{k: ("Native request queued. Stay back",) for k in PREVIEWS},
+        **{k: ("Payment trial queued",) for k in PAYMENTS},
+        **{k: ("Inventory trial queued",) for k in UNITS}}
+
+
+def dig(node, *path):
+    for key in path:
+        if isinstance(node, dict):
+            node = node.get(key)
+        elif isinstance(node, list) and isinstance(key, int) and key < len(node):
+            node = node[key]
+        else:
+            return None
+    return node
+
+
+def context(state):
+    return state["session"], dig(state, "frame", "actor"), dig(state, "save", "revision")
+
+
+def checks(state):
+    frame = state.get("frame") or {}
+    tree = state.get("inventory_tree")
+    diag = state.get("diagnostics") or {}
+    checks = {"world": state.get("ready") and frame.get("actor") in (0, 1),
+              "clock": isinstance(frame.get("time"), list) and len(frame["time"]) == 3,
+              "inventory_owner": tree and tree.get("actor") == frame.get("actor"),
+              "balances": isinstance(state.get("balances"), list) and len(state["balances"]) == 3
+                          and all(type(x) is int and x >= 0 for x in state["balances"]),
+              "registry": dig(diag, "registry", "status") == "captured",
+              "journal_complete": state.get("history_truncated") is False}
+    return {key: ("pass" if ok else "fail" if key == "inventory_owner" and tree else "unavailable")
+            for key, ok in checks.items()}
+
+
+def nearby(state):
+    frame = state.get("frame") or {}
+    player = frame.get("position")
+    tracked = []
+    for name, pos in (("station", state.get("station")),
+                      ("loot_plan", dig(state, "world_loot", "site", "position")),
+                      ("pickup", dig(state, "pickup", "station"))):
+        if not isinstance(pos, dict) or not isinstance(player, dict):
+            continue
+        try:
+            x, y, z = (pos[k] - player[k] for k in "xyz")
+            angle = (math.degrees(math.atan2(-x, y)) - frame["heading"] + 180) % 360 - 180
+            tracked.append({"kind": name, "position": pos, "distance_m": round(math.hypot(x,y,z), 2),
+                            "left_degrees": round(angle, 1)})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return tracked
+
+
+def containers(state):
+    data = state.get("pickup") or {}
+    slots = []
+    for i, slot in enumerate((data.get("positions") or [])[:2]):
+        key = dig(data, "equipment", "containers", i)
+        counts = dig(data, "equipment", "counts", i)
+        order = data.get("item_order")
+        items = (dict(zip(order, counts)) if key and isinstance(counts, list)
+                 and isinstance(order, list) and len(order) == len(counts) else None)
+        slots.append({"slot": "AB"[i], "position": slot, "container": key or None, "items": items})
+    return {"slots": slots, "route": data.get("equipment"), "receipts": data.get("receipts"),
+            "reason": data.get("reason"), "partial": dig(state, "inventory_tree", "partial")}
+
+
+def inspect(state, name, idle, automation):
+    frame = state.get("frame") or {}
+    base = {key: state.get(key) for key in ("session", "seq", "utc_ms", "ready")}
+    base["actor"] = frame.get("actor")
+    if name == "clock":
+        return base | {"time": frame.get("time"), "paused": frame.get("clock_paused"), "host": state.get("host")}
+    if name == "save":
+        return base | {"save": state.get("save"), "load_is_inferred": True}
+    if name == "player":
+        return base | {"frame": frame, "idle": idle, "busy": dig(state, "diagnostics", "busy")}
+    if name == "containers":
+        return base | containers(state)
+    if name == "transactions":
+        return base | {k: state.get(k) for k in ("debit", "payment", "posting", "settlement")} | {
+            "merchants": dig(state, "diagnostics", "merchants")}
+    if name == "interactions":
+        return base | {"submissions": dig(state, "diagnostics", "interactions"),
+                       "input_blocked": dig(state, "diagnostics", "input_blocked"),
+                       "in_range": dig(state, "world_loot", "in_range")}
+    if name == "world":
+        return base | {"tracked": nearby(state), "world_loot": state.get("world_loot"),
+                       "preview": dig(state, "diagnostics", "visual"), "observation": state.get("loot_observation")}
+    if name == "checks":
+        return base | {"checks": checks(state)}
+    return base | {"automation": automation, "idle": idle, "suites": list(SUITES) if automation else ["smoke"],
+                   "actions": list(AUTOMATION) if automation else [],
+                   "available": [k for k in ("host", "inventory_tree", "save", "payment", "bag",
+                                              "balances", "pickup", "world_loot") if state.get(k) is not None],
+                   "scope": "Tracked Playground entities only. No general world enumeration."}
+
+
+def proof(step, before, after):
+    """Return status plus compact evidence. None means keep waiting."""
+    if after["seq"] <= before["seq"]:
+        return None
+    if step in ("ping", "sample"):
+        return "pass", {"seq": after["seq"]}
+    if step == "survey":
+        record = dig(after, "diagnostics", "registry") or {}
+        if record.get("seq", 0) > before["seq"] and record.get("status") != "pending":
+            return ("pass" if record.get("status") == "captured" else "fail"), record
+    if step in (*PREVIEWS, "previewclear"):
+        visual = dig(after, "diagnostics", "visual") or {}
+        status = visual.get("status")
+        if (step == "previewclear" and status == "Pickup removed" and visual.get("active") is False
+                and dig(before, "diagnostics", "visual", "active") is True):
+            return "pass", visual
+        if step in PREVIEWS and status == "Pickup object present - stay back" and visual.get("active") is True:
+            return "pass", visual
+        # Consecutive preview types can fail with identical text. The game
+        # puts the request in WAITING before acknowledging a fresh command.
+        acknowledged = (dig(after, "ack", "id") != dig(before, "ack", "id")
+                        and dig(after, "ack", "result") in ACKS[step])
+        if status and visual.get("active") is False and (acknowledged or visual != dig(before, "diagnostics", "visual")):
+            return "fail", visual
+    site = after.get("world_loot") or {}
+    if (step in ("placecase", "placeloose") and site.get("temporary") and site.get("site")
+            and site.get("in_range") is True):
+        return "pass", site["site"]
+    if step == "clearsite" and site.get("temporary") is False:
+        return "pass", {"temporary": False}
+    if step == "inspectsite" and site.get("inspections", 0) > (dig(before, "world_loot", "inspections") or 0):
+        return "pass", {"inspection": site.get("last_inspection")}
+    if step == "approachsite" and site.get("in_range") and not dig(before, "world_loot", "in_range"):
+        return "pass", {"tracked": nearby(after)}
+    if step in PAYMENTS:
+        r = after.get("payment") or {}
+        t = r.get("trial") or {}
+        if not r.get("token") or r["token"] == dig(before, "payment", "token"):
+            return None
+        if t.get("status") in (1, 5, 6):
+            return ("uncertain" if t["status"] == 5 else "blocked"), r
+        old = dig(before, "balances", 1)
+        if t.get("status") == 4 and type(old) is int and r.get("submitted") is True:
+            ok = (t.get("transaction") and r.get("report") and t.get("before") == old
+                  and r.get("actor") == t.get("actor") == context(before)[1]
+                  and t.get("delta") == r.get("delta") == PAYMENTS[step]
+                  and dig(after, "balances", 1) == old + PAYMENTS[step] == t.get("expected"))
+            if ok:
+                return "pass", r
+    if step in UNITS:
+        latest = dig(after, "pickup", "trial") or {}
+        if (latest.get("sequence") != dig(before, "pickup", "trial", "sequence")
+                and latest.get("status") in (6, 7, 8)):
+            return ("uncertain" if latest["status"] == 7 else "blocked"), latest
+        slot = int(UNITS[step] < 0)
+        receipt = dig(after, "pickup", "receipts", slot)
+        t = dig(receipt, "trial") or {}
+        if not receipt or dig(before, "pickup", "receipts", slot) is not None:
+            return None
+        if t.get("status") == 7:
+            return "uncertain", receipt
+        positions = dig(after, "pickup", "positions") or []
+        route = receipt.get("routed")
+        if t.get("status") == 5 and route in positions and len(positions) == 2:
+            i = positions.index(route)
+            a, b = receipt["before"], receipt["observed"]
+            ok = (t.get("transaction") and t.get("report") and t.get("actor") == context(before)[1]
+                  and receipt.get("delta") == UNITS[step] and a[i] >= 0 and b[i] == a[i] + UNITS[step]
+                  and a[1-i] == b[1-i] and t["before"] + UNITS[step] == t["after"])
+            return ("pass" if ok else "fail"), receipt
+    return None
+
+
+def same_payment_save(original, state, receipt):
+    """Accept one commit to the same slot after a completed payment only."""
+    old = original.get("save") or {}
+    new = state.get("save") or {}
+    load = old.get("load") or {}
+    commit = new.get("commit") or {}
+    return (context(original)[:2] == context(state)[:2] and state.get("ready") is True
+            and state["seq"] > original["seq"] and type(old.get("revision")) is int
+            and new.get("revision") == old["revision"] + 1
+            and new.get("load") == load and new.get("delete") == old.get("delete")
+            and load.get("slot") and commit.get("slot") == load["slot"]
+            and commit.get("generation") == load.get("generation")
+            and commit.get("sequence", 0) > max(load.get("sequence", 0),
+                                                  dig(old, "commit", "sequence") or 0)
+            and receipt.get("submitted") is True and dig(receipt, "trial", "status") == 4
+            and state.get("payment") == receipt
+            and dig(state, "balances", 1) == dig(receipt, "trial", "expected"))
+
+
+def run(steps, first, read, send, idle, unavailable):
+    """Pin a single world. Stop at the first refusal, ambiguity or change of context."""
+    report = {"session": first["session"], "from": first["seq"], "steps": [], "status": "pass"}
+    seen = first["seq"]
+    start = time.monotonic()
+
+    def observe():
+        # A Windows reader can race atomic replacement. Retry only reads.
+        for _ in range(3):
+            try:
+                return read()
+            except (PermissionError, FileNotFoundError):
+                time.sleep(0.03)
+        return read()
+
+    def current():
+        nonlocal seen
+        state = observe()
+        if context(state) != context(first) or not state["ready"] or state["seq"] < seen:
+            raise unavailable("World, actor or save changed")
+        seen = state["seq"]
+        return state
+
+    for index, step in enumerate(steps):
+        row = {"step": step, "status": "blocked"}
+        report["steps"].append(row)
+        try:
+            if index and steps[index - 1] in PAYMENTS and step in PAYMENTS:
+                # The game saves shortly after the credit receipt. Do not
+                # arm the next payment while that save can invalidate it.
+                receipt = report["steps"][-2]["evidence"]
+                deadline = time.monotonic() + 6
+                while True:
+                    state = observe()
+                    if (context(state)[:2] != context(first)[:2] or state["seq"] < seen
+                            or not state["ready"] or state.get("payment") != receipt
+                            or dig(state, "balances", 1) not in (None, receipt["trial"]["expected"])):
+                        raise unavailable("World or payment changed before next step")
+                    seen = state["seq"]
+                    if context(state) != context(first) and dig(state, "balances", 1) is not None:
+                        if not same_payment_save(first, state, receipt):
+                            raise unavailable("Unexpected save transition between payments")
+                        if idle(state):
+                            first = state
+                            row["after_commit"] = state["save"]["commit"]
+                            break
+                    if time.monotonic() >= deadline:
+                        raise unavailable("Waiting for same-slot save after payment. Next request not sent")
+                    time.sleep(0.15)
+            before = current()
+            if step in PAYMENTS and type(dig(before, "balances", 1)) is not int:
+                raise unavailable("No current checking observation")
+            if time.monotonic() - start > 30:
+                raise unavailable("Experiment time limit reached")
+            if step == "checks":
+                outcome = checks(before)
+                row.update(status="fail" if "fail" in outcome.values() else
+                           "incomplete" if "unavailable" in outcome.values() else "pass", evidence=outcome)
+            else:
+                if not idle(before) and step != "previewclear":
+                    raise unavailable("Wait for idle outdoor free roam")
+                if step in PREVIEWS and dig(before, "diagnostics", "visual", "active"):
+                    raise unavailable("Existing preview still active")
+                row["status"] = "uncertain"
+                ack = send(step, before)
+                row.update(id=ack["id"], result=ack["result"])
+                if ack["result"] not in ACKS[step]:
+                    row["status"] = "blocked"
+                else:
+                    deadline = time.monotonic() + (9 if step in PREVIEWS else 5)
+                    while time.monotonic() < deadline:
+                        outcome = proof(step, before, current())
+                        if outcome:
+                            row.update(status=outcome[0], evidence=outcome[1])
+                            break
+                        time.sleep(0.12)
+        except unavailable as exc:
+            row["reason"] = str(exc)
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError, OSError) as exc:
+            row["reason"] = f"Incomplete observation ({type(exc).__name__})"
+        row["seq"] = seen
+        if row["status"] != "pass":
+            report["status"] = row["status"]
+            break
+    report["remaining"] = steps[len(report["steps"]):]
+    return report

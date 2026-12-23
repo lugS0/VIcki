@@ -109,7 +109,7 @@ fi
 # Explicit optional runtime folders, bindings and logs use Windows paths
 # inside the CLI. Keep already translated Windows overrides intact.
 extra_paths=()
-for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE; do
+for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR VODKA_VALIDATION_MODS_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE; do
     value=${!key:-}
     [[ -n $value ]] || continue
     [[ $value != *$'\n'* && $value != *$'\r'* ]] || die "Invalid path for $key"

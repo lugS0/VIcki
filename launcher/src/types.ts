@@ -58,6 +58,8 @@ export interface LaunchOptions {
   gameLanguage: string
   ultrawide: boolean
   disableNativeMods: boolean
+  strictModSaves: boolean
+  modSaveNotifications: boolean
   allowTearing: boolean
   vsync: boolean
   asyncCompute: boolean

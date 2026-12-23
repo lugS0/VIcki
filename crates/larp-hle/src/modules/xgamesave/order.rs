@@ -446,7 +446,7 @@ mod tests {
                     started.send(hr).unwrap();
                     let _ = wait.recv_timeout(TIMEOUT);
                 })),
-                move |turn| update.apply(turn),
+                move |turn| update.apply(turn, crate::modules::xgamesave::slot_trace::world()),
             ),
             S_OK
         );

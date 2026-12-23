@@ -11,6 +11,39 @@ function fixture(names, app) {
   return app
 }
 
+test('blocked mod saves always surface after play, warnings follow the preference', () => {
+  const app = fixture(['showProcessResult'], {
+    config: { launch: { modSaveNotifications: true } }, t: String,
+    setNotice(text, error, actions) { app.notice = { text, error, actions } },
+  })
+  const exit = modSaveIssue => app.showProcessResult({ kind: 'play', failed: false, message: 'Game exited', modSaveIssue })
+  exit('warning')
+  assert.match(app.notice.text, /missing mod data/)
+  assert.equal(app.notice.actions[0].action, 'open-logs')
+  app.config.launch.modSaveNotifications = false
+  exit('warning')
+  assert.equal(app.notice.text, 'Game exited')
+  exit('blocked')
+  assert.match(app.notice.text, /save was blocked/)
+  assert.equal(app.notice.error, true)
+  exit(undefined)
+  assert.equal(app.notice.text, 'Game exited')
+})
+
+test('mod save switches keep their separate values and roll back on a failed write', async () => {
+  const launch = { strictModSaves: false, modSaveNotifications: true }
+  const app = fixture(['setMod'], {
+    config: { launch }, saveConfig: async () => {},
+  })
+  await app.setMod({ kind: 'strictModSaves' }, true)
+  await app.setMod({ kind: 'modSaveNotifications' }, false)
+  assert.deepEqual(launch, { strictModSaves: true, modSaveNotifications: false })
+  app.saveConfig = async () => { throw new Error('write failed') }
+  await assert.rejects(app.setMod({ kind: 'strictModSaves' }, false), /write failed/)
+  await assert.rejects(app.setMod({ kind: 'modSaveNotifications' }, true), /write failed/)
+  assert.deepEqual(launch, { strictModSaves: true, modSaveNotifications: false })
+})
+
 test('Ctrl/Cmd+F and K switch from Logs and focus search before ordinary row shortcuts', () => {
   const events = {}
   const search = { focus() { app.focused = true } }

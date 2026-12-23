@@ -16,6 +16,29 @@ pub const BUFFER_TOO_SMALL: i32 = 4;
 pub const IO_ERROR: i32 = 5;
 pub const LIMIT: i32 = 6;
 
+/// Synchronous byte sink. Its arguments remain valid only for the call.
+pub type SaveEmit = unsafe extern "system" fn(*mut c_void, *const u8, usize) -> bool;
+/// Called on a worker. The destination slot is exactly eight ASCII bytes.
+pub type SaveCapture =
+    unsafe extern "system" fn(*mut c_void, *const u8, SaveEmit, *mut c_void) -> bool;
+
+/// Experimental, opt-in save participants. See docs/mod-saves.md.
+#[repr(C)]
+pub struct ModSavesV1 {
+    pub size: u32,
+    pub abi_version: u32,
+    pub register:
+        unsafe extern "system" fn(*mut c_void, u32, Option<SaveCapture>, *mut c_void) -> i32,
+    pub read: unsafe extern "system" fn(
+        *mut c_void,
+        u64,
+        *const u8,
+        u64,
+        Option<SaveEmit>,
+        *mut c_void,
+    ) -> i32,
+}
+
 pub const PATH_PACKAGE: u32 = 1;
 pub const PATH_DATA: u32 = 2;
 pub const READY: u32 = 1;
@@ -41,6 +64,32 @@ pub const SLOT_INFERRED: u32 = 2;
 pub const SLOT_COMMITTED: u32 = 3;
 /// A previously present save container was removed.
 pub const SLOT_DELETED: u32 = 4;
+
+/// Last completed outer update is less than two seconds old.
+pub const STATE_FRESH: u32 = 1;
+/// There were two successive observations less than two seconds apart.
+pub const STATE_INTERVAL: u32 = 2;
+
+/// The host update clock. Read the flags before using a snapshot. A fresh
+/// update alone never proves that a game world, actor or save slot is ready.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GameStateSnapshotV1 {
+    pub size: u32,
+    pub flags: u32,
+    pub sequence: u64,
+    pub age_ms: u64,
+    pub interval_us: u64,
+}
+
+/// Read from any thread after [READY]. Pass the original plugin context,
+/// a writable aligned snapshot and its capacity in bytes.
+#[repr(C)]
+pub struct GameStateV1 {
+    pub size: u32,
+    pub abi_version: u32,
+    pub read: unsafe extern "system" fn(*mut c_void, *mut GameStateSnapshotV1, u32) -> i32,
+}
 
 pub const LOG_INFO: u32 = 1;
 pub const LOG_WARN: u32 = 2;
@@ -161,6 +210,15 @@ pub struct GameEventsV1 {
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     use core::mem::offset_of;
+    assert!(size_of::<ModSavesV1>() == 24);
+    assert!(offset_of!(ModSavesV1, read) == 16);
+    assert!(size_of::<GameStateV1>() == 16);
+    assert!(offset_of!(GameStateV1, read) == 8);
+    assert!(size_of::<GameStateSnapshotV1>() == 32);
+    assert!(offset_of!(GameStateSnapshotV1, flags) == 4);
+    assert!(offset_of!(GameStateSnapshotV1, sequence) == 8);
+    assert!(offset_of!(GameStateSnapshotV1, age_ms) == 16);
+    assert!(offset_of!(GameStateSnapshotV1, interval_us) == 24);
     assert!(size_of::<GameEventsV1>() == 32);
     assert!(offset_of!(GameEventsV1, size) == 0);
     assert!(offset_of!(GameEventsV1, abi_version) == 4);
@@ -245,10 +303,20 @@ impl<'a> Host<'a> {
         unsafe { self.query(b"lifecycle") }
     }
 
+    /// Available only with synchronized snapshots enabled. Register at [READY].
+    pub fn mod_saves(&self) -> Result<&'a ModSavesV1, i32> {
+        unsafe { self.query(b"mod_saves") }
+    }
+
     /// Query from [READY]. Unavailable before startup completes, on unsupported
     /// builds and after closing begins. See `docs/examples/tick_plugin.rs`.
     pub fn game_events(&self) -> Result<&'a GameEventsV1, i32> {
         unsafe { self.query(b"game_events") }
+    }
+
+    /// Query from [READY]. This opts into observation without a subscription.
+    pub fn game_state(&self) -> Result<&'a GameStateV1, i32> {
+        unsafe { self.query(b"game_state") }
     }
 }
 
@@ -310,6 +378,7 @@ mod tests {
         assert!(matches!(host.paths(), Err(INCOMPATIBLE)));
         assert!(matches!(host.settings(), Err(UNAVAILABLE)));
         assert!(matches!(host.game_events(), Err(UNAVAILABLE)));
+        assert!(matches!(host.game_state(), Err(UNAVAILABLE)));
 
         let wrong = PathsV1 {
             size: size_of::<PathsV1>() as u32,

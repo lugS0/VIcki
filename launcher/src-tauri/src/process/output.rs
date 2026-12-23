@@ -76,6 +76,12 @@ impl Output {
     pub(super) fn lines(&mut self, lines: &[Line]) {
         let lines = plain_logs(lines);
         for line in lines.iter() {
+            // Retain only the most serious problem for the exit notice, even
+            // if a subsequent save succeeds while the launcher is minimized.
+            self.status.mod_save_issue = self
+                .status
+                .mod_save_issue
+                .max(line.mod_save_issue(self.status.kind));
             let _ = writeln!(self.log, "[{}] {}", line.source, line.text);
         }
         let events: Vec<_> = lines
@@ -108,6 +114,22 @@ mod tests {
             source: "stderr",
             text: text.into(),
         }
+    }
+
+    #[test]
+    fn mod_save_markers_only_count_on_game_stderr_and_blocked_takes_priority() {
+        let warning = line("VODKA_MOD_SAVE_WARNING six.core");
+        let blocked = line("VODKA_MOD_SAVE_BLOCKED six.inventory");
+        let mut issue = None;
+        for entry in [&warning, &blocked, &warning] {
+            issue = issue.max(entry.mod_save_issue(Kind::Play));
+        }
+        assert_eq!(serde_json::to_value(issue).unwrap(), "blocked");
+        assert_eq!(warning.mod_save_issue(Kind::Play), Some(ModSaveIssue::Warning));
+        assert_eq!(blocked.mod_save_issue(Kind::Shaders), None);
+        assert_eq!(line("VODKA_MOD_SAVE_WARNING_OTHER").mod_save_issue(Kind::Play), None);
+        assert_eq!(line("noise VODKA_MOD_SAVE_BLOCKED").mod_save_issue(Kind::Play), None);
+        assert_eq!(Line { source: "stdout", ..blocked }.mod_save_issue(Kind::Play), None);
     }
 
     #[test]

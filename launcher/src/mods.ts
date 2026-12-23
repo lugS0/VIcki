@@ -1,3 +1,4 @@
+import type { LaunchOptions } from './types'
 import { icons } from './controls'
 import { t } from './i18n'
 import { esc, renderSwitch } from './ui'
@@ -19,11 +20,13 @@ export interface ModList {
 // Each row is bound to the exact file shown. A rescan or reordering never
 // retargets a click to another file at the same position.
 export type ModChange =
-  | { kind: 'native' | 'vise' }
+  | { kind: 'native' | 'vise' | 'strictModSaves' | 'modSaveNotifications' }
   | { kind: 'file'; path: string }
   | { kind: 'plugin' | 'script'; name: string }
 
-export function renderMods(list: ModList | undefined, extra: string, nativeOff: boolean, busy: boolean) {
+type ModOptions = Pick<LaunchOptions, 'disableNativeMods' | 'strictModSaves' | 'modSaveNotifications'>
+
+export function renderMods(list: ModList | undefined, extra: string, launch: ModOptions, busy: boolean) {
   const refresh = `<button type="button" class="btn" id="mods-refresh" data-action="mods-refresh">${icons.refresh}${esc(t('Refresh'))}</button>`
   if (!list) return refresh
   const openButton = (kind: string, label: string, style = '') =>
@@ -40,7 +43,7 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
     return `<label class="mod-row"${path ? ` title="${esc(path)}"` : ''}><span><bdi>${esc(label)}</bdi>${note ? `<small>${esc(note)}</small>` : ''}</span>
       ${renderSwitch('mod', key, label, checked, busy || locked)}</label>`
   }
-  const disabled = nativeOff || list.noMods
+  const disabled = launch.disableNativeMods || list.noMods
   const paused = t('Inactive')
   const conflict = t('File conflict')
   const native = list.folders.map(dir => {
@@ -84,6 +87,12 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
       ${list.folders.length ? native : `<p class="mod-note">${esc(t('Check the game folder and VODKA core in Settings → Launcher → Folders.'))}</p>`}
     </section>
     ${visePanel}
+    <section class="mod-group">
+      ${row(t('Block incomplete mod saves'), { kind: 'strictModSaves' }, launch.strictModSaves,
+        t('When mod save services are enabled, block a game save if a participating mod cannot prepare its data. Otherwise, allow the game to save.'))}
+      ${row(t('Show mod save warnings'), { kind: 'modSaveNotifications' }, launch.modSaveNotifications,
+        t('Show warnings in the launcher after play. Blocked saves are always reported.'))}
+    </section>
     <div class="mod-folder extra-folder">
       <div><strong>${esc(t('Extra mods folder'))}</strong>
         <p>${esc(t('Optional. Mods here load first.'))}</p>

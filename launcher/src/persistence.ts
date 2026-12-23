@@ -41,6 +41,8 @@ function saveConfig(flashLabel?: string, edit?: ConfigEdit, retryEdit?: () => Pr
     'viceCityPack',
     'gameLanguage',
     'disableNativeMods',
+    'strictModSaves',
+    'modSaveNotifications',
     'autoMinimize',
     'autoRuntimes',
     'gpuCrashDiagnostics',

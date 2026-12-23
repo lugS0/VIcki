@@ -14,6 +14,7 @@ export interface Crash {
 /** Payload of process-status. Only unsuccessful, uncancelled Play exits have a card. */
 export interface DiagnosticStatus extends ProcessStatus {
   crash: Crash | null
+  modSaveIssue?: 'warning' | 'blocked'
 }
 
 /** process-log emits batches. source remains stdout, stderr or launcher. */

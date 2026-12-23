@@ -115,7 +115,7 @@ pub(super) fn playtest_command(mut config: Config, kind: Kind, vendor: u32) -> R
     if kind == Kind::Shaders {
         config.launch.prepare_mode = "full".into();
     }
-    let ctx = LaunchContext::new(&mut config, kind)?;
+    let ctx = launch_context(&mut config, kind)?;
     let root = runtime_dir(&config.paths.larp_exe)?;
     configure_for_vendor(&mut config, kind, Some(vendor))?;
     planned_with_writes(&ctx, &config, &root, kind, false, false)

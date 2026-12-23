@@ -5,7 +5,7 @@ mod tests;
 
 use crate::{
     Config, Launcher, Reply, budget, hardware,
-    process::{self, Kind, Line, crash::Crash},
+    process::{self, Kind, Line, ModSaveIssue, crash::Crash},
     runtimes, settings, updater,
 };
 use redact::Redactor;
@@ -72,7 +72,9 @@ impl<'a> LogEvent<'a> {
             Category::Game
         };
         // Tracing sends informational messages to stderr as well.
+        let issue = line.mod_save_issue(kind);
         let level = if failed
+            || issue == Some(ModSaveIssue::Blocked)
             || first.eq_ignore_ascii_case("error")
             || first.eq_ignore_ascii_case("fatal")
             || text.contains("panicked at ")
@@ -84,7 +86,8 @@ impl<'a> LogEvent<'a> {
             || text.starts_with("larp: unimplemented import ")
         {
             Level::Error
-        } else if first.eq_ignore_ascii_case("warn")
+        } else if issue == Some(ModSaveIssue::Warning)
+            || first.eq_ignore_ascii_case("warn")
             || first.eq_ignore_ascii_case("warning")
             || text.starts_with("larp: first-chance exception ")
             || (line.source == "launcher"
@@ -293,6 +296,7 @@ fn report(
             "console": opt.console, "resolution": opt.resolution, "rt": opt.rt,
             "dlssPreset": opt.dlss_preset, "dlssInt8": opt.dlss_int8,
             "useMfgUnlocker": opt.use_mfg_unlocker, "asyncCompute": opt.async_compute,
+            "strictModSaves": opt.strict_mod_saves, "modSaveNotifications": opt.mod_save_notifications,
             "disableNativeMods": opt.disable_native_mods, "prepareMode": opt.prepare_mode,
             "lazyPipelines": opt.lazy_pipelines, "gpuCrashDiagnostics": opt.gpu_crash_diagnostics,
             "vsync": opt.vsync, "allowTearing": opt.allow_tearing, "ultrawide": opt.ultrawide,

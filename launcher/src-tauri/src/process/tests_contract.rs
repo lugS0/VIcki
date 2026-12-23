@@ -62,6 +62,8 @@ fn shared() -> Env {
 fn play() -> Env {
     let mut env = shared();
     env.extend([
+        ("VODKA_STRICT_MOD_SAVES", "0"),
+        ("VODKA_MOD_SAVE_NOTIFICATIONS", "1"),
         ("LARP_DS_TRIGGER_STRENGTH", "strong"),
         ("LARP_LAZY_PIPELINES", "0"),
         ("LARP_MNK_BINDINGS", "@/game $ 雪/bindings.ini"),
@@ -151,6 +153,8 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
         game_language: "pt-BR".into(),
         ultrawide: true,
         disable_native_mods: true,
+        strict_mod_saves: true,
+        mod_save_notifications: false,
         allow_tearing: false,
         vsync: true,
         async_compute: false,
@@ -227,6 +231,8 @@ fn configured_play_and_balanced_have_distinct_environment_contracts() {
     assert!(!root.join(MFG_UI_INI).exists());
 
     expected.extend([
+        ("VODKA_STRICT_MOD_SAVES", "1"),
+        ("VODKA_MOD_SAVE_NOTIFICATIONS", "0"),
         ("LARP_ASYNC_COMPUTE", "0"),
         ("LARP_DLSS_PRESET", "K"),
         ("LARP_DSTORAGE_CACHE_GB", "0"),
@@ -592,6 +598,7 @@ fn process_status_and_batched_log_payloads() {
         cancelled: false,
         startup_error: None,
         crash: None,
+        mod_save_issue: None,
     };
     assert_eq!(
         to_value(&status).unwrap(),

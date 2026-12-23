@@ -158,6 +158,12 @@ function showProcessResult(status: DiagnosticStatus): void {
     const refined = refineFailureNotice(status)
     setNotice(refined.text, true, refined.actions)
     if (status.kind === 'shaders' && state.shaderResult) state.shaderResult.notice = state.notice
+  } else if (status.modSaveIssue === 'blocked' ||
+      (status.modSaveIssue === 'warning' && state.config.launch.modSaveNotifications)) {
+    const message = status.modSaveIssue === 'blocked'
+      ? t('A game save was blocked because a mod could not prepare its data. Check the logs before continuing.')
+      : t('A mod reported a save problem. Your game save may be missing mod data. Check the logs before continuing.')
+    setNotice(message, true, [{ label: t('Open Logs Folder'), action: 'open-logs', primary: true }])
   } else {
     setNotice(status.message, status.failed)
   }

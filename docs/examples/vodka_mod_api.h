@@ -46,7 +46,7 @@ enum { VODKA_LOG_INFO = 1, VODKA_LOG_WARN = 2, VODKA_LOG_ERROR = 3 };
 /* Validate size in bytes and ABI major before using a table. The host owns
  * all tables and the plugin-specific context through shutdown. Pass that
  * context to every service call. Query "paths", "settings" or "lifecycle".
- * Query "game_events" from VODKA_READY when supported by the runtime. */
+ * Query "game_events" or "game_state" from VODKA_READY when supported by the runtime. */
 typedef struct {
     uint32_t size, abi_version;
     void *context;
@@ -100,6 +100,18 @@ typedef struct {
     uint8_t slot[8];
 } VodkaGameEventV1;
 
+/* Poll the last completed outer update. Capacity is in bytes.
+ * A fresh update alone does not establish that a player is loaded. */
+enum { VODKA_STATE_FRESH = 1, VODKA_STATE_INTERVAL = 2 };
+typedef struct {
+    uint32_t size, flags;
+    uint64_t sequence, age_ms, interval_us;
+} VodkaGameStateSnapshotV1;
+typedef struct {
+    uint32_t size, abi_version;
+    int32_t (WINAPI *read)(void *context, VodkaGameStateSnapshotV1 *out, uint32_t capacity);
+} VodkaGameStateV1;
+
 /* Keep update callbacks brief. The event is borrowed only for the call.
  * Callback and user data must be thread-safe and valid until process exit.
  * Use only advertised capability bits. Subscription changes apply on the
@@ -124,6 +136,13 @@ VODKA_CHECK_ABI(VODKA_TICK == 1 && VODKA_SLOT == 2);
 VODKA_CHECK_ABI(VODKA_LOAD_OBSERVED == 4 && VODKA_SAVE_COMMITTED == 8);
 VODKA_CHECK_ABI(VODKA_SAVE_DELETED == 16 && VODKA_SLOT_DELETED == 4);
 VODKA_CHECK_ABI(VODKA_SLOT_UNKNOWN == 0 && VODKA_SLOT_INFERRED == 2 && VODKA_SLOT_COMMITTED == 3);
+VODKA_CHECK_ABI(sizeof(VodkaGameStateV1) == 16);
+VODKA_CHECK_ABI(offsetof(VodkaGameStateV1, read) == 8);
+VODKA_CHECK_ABI(sizeof(VodkaGameStateSnapshotV1) == 32);
+VODKA_CHECK_ABI(offsetof(VodkaGameStateSnapshotV1, flags) == 4);
+VODKA_CHECK_ABI(offsetof(VodkaGameStateSnapshotV1, sequence) == 8);
+VODKA_CHECK_ABI(offsetof(VodkaGameStateSnapshotV1, age_ms) == 16);
+VODKA_CHECK_ABI(offsetof(VodkaGameStateSnapshotV1, interval_us) == 24);
 VODKA_CHECK_ABI(sizeof(VodkaGameEventsV1) == 32);
 VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, size) == 0);
 VODKA_CHECK_ABI(offsetof(VodkaGameEventsV1, abi_version) == 4);
@@ -152,6 +171,16 @@ __declspec(dllexport) bool WINAPI vodka_texture_ranges_v1(
     const uint8_t *name, size_t name_len, HANDLE source,
     void *context, vodka_emit_range_v1 emit);
 #endif
+
+/* Experimental "mod_saves" v1. Register at READY. Slot labels are 8 bytes,
+ * with no terminator. See ../mod-saves.md for deadlines and lifetime. */
+typedef bool (WINAPI *VodkaSaveEmit)(void *, const uint8_t *, size_t);
+typedef bool (WINAPI *VodkaSaveCapture)(void *, const uint8_t *, VodkaSaveEmit, void *);
+typedef struct VodkaModSavesV1 {
+    uint32_t size, abi_version;
+    int32_t (WINAPI *register_provider)(void *, uint32_t, VodkaSaveCapture, void *);
+    int32_t (WINAPI *read)(void *, uint64_t, const uint8_t *, uint64_t, VodkaSaveEmit, void *);
+} VodkaModSavesV1;
 
 /* The host retains a successful stream resolver for the process lifetime.
  * Return zero for stock. Otherwise return path bytes excluding the NUL. */

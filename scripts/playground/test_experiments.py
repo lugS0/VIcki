@@ -1,0 +1,217 @@
+"""Run with python -I -B. Fixtures never target a real game or profile."""
+from pathlib import Path
+import importlib.util
+import json
+import os
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("bridge", Path(__file__).with_name("bridge.py"))
+b = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(b)
+e = b.experiments
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "playground"
+        self.root.mkdir()
+        self.client = b.Bridge(self.root)
+        self.sid = "af" * 16
+        self.state = {"session": self.sid, "seq": 2, "utc_ms": b.now_ms(), "ready": True,
+                      "history_truncated": False, "frame": {
+                          "time": [12, 1, 3], "actor": 0, "clock_paused": False,
+                          "interior": False, "wanted": 0, "vehicle": None, "mission": False,
+                          "position": dict(x=0, y=0, z=1), "heading": 0, "velocity": dict(x=0, y=0, z=0)},
+                      "diagnostics": {"automation": True, "busy": False, "registry": {"status": "captured"}},
+                      "save": {"revision": 1}, "inventory_tree": {"actor": 0}, "balances": [0, 100, 99]}
+        self.write()
+        (self.root / "runtime.json").write_bytes(b.encode({"session": self.sid, "automation": True}))
+
+    def write(self):
+        (self.root / "state.json").write_bytes(b.encode(self.state))
+
+    def test_closed_grammar(self):
+        for steps in [[], ["ping"] * 13, ["exec"], ["credit1", "credit25"],
+                      ["debit1", "debit1"], [{"op": "ping"}], "ping", [None]]:
+            self.assertFalse(b.valid_args("experiment", dict(session=self.sid, steps=steps)))
+        for arg in [{"steps": ["credit1"]}, {"suite": "invalid", "session": self.sid},
+                    {"steps": ["ping"], "suite": "smoke", "session": self.sid}]:
+            self.assertFalse(b.valid_args("experiment", arg))
+        self.assertFalse(b.valid_args("capture", dict(count=True)))
+        self.assertFalse(b.valid_args("capture", dict(interval_ms=99)))
+        self.assertFalse(b.valid_args("session", dict(action="stop")))
+        self.assertTrue(b.valid_args("experiment", dict(steps=["credit1", "debit1"], session=self.sid)))
+
+    def test_capture_transport(self):
+        class Stub:
+            @staticmethod
+            def capture(*args, **kwargs):
+                return [b"frame"] * kwargs["count"]
+        with patch.object(b, "sibling", return_value=Stub):
+            server = b.Server(self.client)
+            server.negotiated = server.ready = True
+            msg = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "playground_capture", "arguments": {"count": 2}}})
+        self.assertEqual([part["type"] for part in msg["result"]["content"]], ["text", "image", "image"])
+        self.assertEqual(msg["result"]["content"][1]["mimeType"], "image/png")
+
+    def test_managed_and_monitor_separation(self):
+        with patch.dict(os.environ, SIX_MONITOR_SESSION=self.sid):
+            monitor = b.Bridge(self.root, manage=True)
+        for client in [monitor, self.client]:
+            with self.assertRaises(b.Unavailable):
+                client.call("session", action="start")
+        for action in ["credit5", "addunit", "placecase"]:
+            with self.assertRaises(b.Unavailable):
+                monitor.call(action, session=self.sid)
+            with self.assertRaises(b.Unavailable):
+                self.client.call(action, session="ab" * 16)
+        (self.root / "runtime.json").unlink()
+        for action in ["credit1", "approachsite", "addunit"]:
+            with self.assertRaises(b.Unavailable):
+                self.client.call(action, session=self.sid)
+        self.assertFalse((self.root / "command.json").exists())
+
+    def test_change_of_save_aborts_remaining_actions(self):
+        def submit(name, state):
+            self.state["seq"] += 1
+            self.state["save"]["revision"] += 1
+            self.write()
+            return {"id": "a", "result": "Payment trial queued"}
+        with patch.object(self.client, "send_step", side_effect=submit) as sent:
+            report = self.client.call("experiment", session=self.sid, suite="payment_pair")
+        self.assertEqual(sent.call_count, 1)
+        self.assertEqual(report["status"], "uncertain")
+        self.assertEqual(report["remaining"], ["debit1"])
+
+    def test_refusal_is_not_a_pass(self):
+        with patch.object(self.client, "send_step", return_value=dict(id="a", result="Wait for idle")):
+            report = self.client.call("experiment", session=self.sid, suite="interaction")
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(len(report["steps"]), 1)
+
+    def test_transaction_proof(self):
+        r = dict(token=4, actor=0, delta=5, submitted=True, report=42,
+                 trial=dict(status=4, transaction=14, actor=0, delta=5, before=100, expected=105))
+        new = self.state | dict(seq=3, balances=[0, 105, 99], payment=r)
+        self.assertEqual(e.proof("credit5", self.state, new)[0], "pass")
+        for change in [dict(actor=1), dict(report=0), dict(submitted=False), dict(delta=25)]:
+            self.assertIsNone(e.proof("credit5", self.state, new | {"payment": r | change}))
+        self.assertIsNone(e.proof("credit5", self.state | dict(payment=r), new))
+        self.assertIsNone(e.proof("credit5", self.state, new | dict(balances=[0, 104, 99])))
+
+    def test_identical_preview_rejection_is_a_result(self):
+        self.state["diagnostics"]["visual"] = dict(active=False, status="No unique pickup match. Nothing spawned")
+        after = self.state | dict(seq=3, ack={"id": "abc", "result": e.ACKS["billspreview"][0]})
+        self.assertEqual(e.proof("billspreview", self.state, after)[0], "fail")
+
+    def test_payment_pair_waits_for_a_single_proven_commit(self):
+        load = {"generation": 3, "sequence": 11, "slot": "SARC0015"}
+        old = self.state | {"save": dict(revision=3, load=load)}
+        receipt = dict(token=1, submitted=True, report=3, actor=0, delta=1,
+                       trial=dict(status=4, transaction=2, actor=0, delta=1, before=100, expected=101))
+        credit = old | dict(seq=3, balances=[0,101,99], payment=receipt)
+        commit = load | {"sequence": 12}
+        saved = credit | dict(seq=5, save=dict(revision=4, load=load, commit=commit))
+        debit = saved | dict(seq=6, balances=[0,100,99], payment=receipt | dict(
+            token=2, report=4, delta=-1, trial=receipt["trial"] | dict(
+                delta=-1, transaction=5, before=101, expected=100)))
+        for changed in (saved | dict(balances=[0,103,99]),
+                        saved | dict(save=saved["save"] | dict(revision=5)),
+                        saved | dict(save=saved["save"] | dict(commit=commit | dict(slot="SARC0003"))),
+                        saved | dict(frame=self.state["frame"] | dict(actor=1)),
+                        saved | dict(payment=None)):
+            self.assertFalse(e.same_payment_save(old, changed, receipt))
+        states = iter([old, credit, credit, saved | dict(balances=None), saved, saved, debit])
+        sent = []
+        def submit(action, state):
+            sent.append((action, state["seq"]))
+            return {"id":"ab", "result":"Payment trial queued"}
+        report = e.run(["credit1","debit1"], old, lambda:next(states), submit, b.idle, b.Unavailable)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(sent, [("credit1", 2), ("debit1", 5)])
+        self.assertEqual(report["steps"][1]["after_commit"], commit)
+
+    def test_replacing_snapshot_retries_read_only(self):
+        reads = iter([self.state, PermissionError(), self.state | dict(seq=9)])
+        def observe():
+            state = next(reads)
+            if isinstance(state, Exception):
+                raise state
+            return state
+        calls = []
+        def send(action, state):
+            calls.append(action)
+            return {"id":"01","result":"pong"}
+        report = e.run(["ping"], self.state, observe, send, b.idle, b.Unavailable)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(calls, ["ping"])
+
+    def test_inventory_proof(self):
+        r = dict(routed=123, delta=1, trial=dict(transaction=1, report=2, actor=0, before=2, after=3,
+                                                status=5), before=[2, 6], observed=[3, 6])
+        new = self.state | dict(seq=3, pickup=dict(positions=[123, 456], receipts=[r, None]))
+        self.assertEqual(e.proof("addunit", self.state, new)[0], "pass")
+        r["observed"] = [3, 4]
+        self.assertEqual(e.proof("addunit", self.state, new)[0], "fail")
+
+    def test_views(self):
+        self.state.update(station=dict(x=3, y=4, z=1), pickup=dict(positions=[1, 2],
+                          item_order=["Weed"], equipment=dict(containers=[5, 0], counts=[[0], [0]])))
+        self.write()
+        slots = self.client.call("containers")["slots"]
+        self.assertEqual(slots[0]["items"], {"Weed": 0})
+        self.assertIsNone(slots[1]["items"])
+        self.assertEqual(self.client.call("world")["tracked"][0]["distance_m"], 5)
+        self.assertEqual(set(self.client.call("checks")["checks"].values()), {"pass"})
+        self.assertTrue(self.client.call("capabilities")["automation"])
+        for name in e.VIEWS:
+            self.assertEqual(self.client.call(name)["session"], self.sid)
+
+    def test_report_identity(self):
+        path = self.root / "report.json"
+        path.write_text(json.dumps({"session": "ab" * 16}))
+        with self.assertRaises(b.Unavailable):
+            self.client.call("report")
+        path.write_text(json.dumps({"session": self.sid}))
+        self.assertEqual(self.client.call("report")["session"], self.sid)
+
+    def test_plan_against_real_submission_path(self):
+        logs = self.root.parent / "logs"
+        logs.mkdir()
+        sequence = []
+        def plugin(t):
+            cmd = self.root / "command.json"
+            if not cmd.exists():
+                self.fail("Unexpected poll after unverified change")
+            command = json.loads(cmd.read_text())
+            cmd.unlink()
+            action = command["action"]
+            sequence.append(action)
+            self.state["seq"] += 1
+            self.state["ack"] = dict(id=command["id"], result=e.ACKS[action][0])
+            self.state["world_loot"] = dict(site={"position": [1, 2, 3]}, in_range=True, temporary=action != "clearsite",
+                                            inspections=int(action == "inspectsite"))
+            self.write()
+        with patch.object(time, "sleep", side_effect=plugin):
+            report = self.client.call("experiment", session=self.sid, suite="interaction")
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(sequence, ["placecase", "inspectsite", "clearsite"])
+        archive, = logs.glob("experiment-*.json")
+        self.assertEqual(json.loads(archive.read_text()), report)
+        self.assertEqual(self.client.call("results")["runs"][0]["status"], "pass")
+        self.assertEqual(self.client.call("results", session="dd"*16)["runs"], [])
+        with self.assertRaises(b.Unavailable):
+            self.client.call("results", session="../logs")
+        archive.write_text(json.dumps(report | {"from": 99}))
+        with self.assertRaises(b.Unavailable):
+            self.client.call("results")
+
+
+if __name__ == "__main__":
+    unittest.main()

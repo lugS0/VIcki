@@ -1,0 +1,295 @@
+# Live playground diagnostics
+
+The [developer bridge](../scripts/playground/bridge.py) lets a local tool
+read validation snapshots and send fixed requests to Six Playground.
+Use it with a disposable validation profile. The plugin must be running
+for a live result. Ordinary installations do not provide this interface.
+
+## Try it from a terminal
+
+Run Python 3.14 from the VODKA repository. Set `$root` to the dedicated
+`playground` directory inside the validation profile. The example assumes
+the profile is a sibling of the repository.
+
+```powershell
+$root = '..\validation-7d\playground'
+python -I -B scripts/playground/bridge.py --root $root state
+python -I -B scripts/playground/bridge.py --root $root events
+python -I -B scripts/playground/bridge.py --root $root money
+python -I -B scripts/playground/bridge.py --root $root inventory
+python -I -B scripts/playground/bridge.py --root $root watch --actor 1 --change vehicle_exited --timeout-ms 5000
+python -I -B scripts/playground/bridge.py --root $root ping
+```
+
+The CLI and MCP modes use the same checks. The standard library is sufficient.
+The bridge requires no network listener, privileged debugger or background service.
+
+## Use an MCP client
+
+Add a **stdio** server to a trusted local MCP client. Use absolute paths to
+the Python executable, bridge and validation directory. An example for
+clients using TOML follows. Substitute the three paths with your own.
+
+```toml
+[mcp_servers.six_playground]
+command = "/absolute/path/to/python"
+args = ["-I", "-B", "/absolute/path/to/vodka/scripts/playground/bridge.py", "--root", "/absolute/path/to/validation-7d/playground", "stdio"]
+```
+
+The client launches the bridge. Start with `playground_state` and send
+`playground_ping` to test the round trip. The server uses the
+[MCP initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+and [stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+Check the advertised tool schemas before use. Standard MCP `ping` checks the bridge itself.
+
+| Tool | CLI | Effect |
+|---|---|---|
+| `playground_state` | `state` | Fetch a fresh snapshot and the last acknowledgement. |
+| `playground_events` | `events` | Read the latest events or resume a session from a sequence number. |
+| `playground_watch` | `watch` | Wait for the next matching event or resume from a cursor. |
+| `playground_money` | `money` | Read current cash, checking and savings with debit, posting, settlement, payment receipt and experiment evidence. |
+| `playground_inventory` | `inventory` | Read bag stacks, catalog entries, native loot observations, pickup status and experiment evidence. |
+| `playground_ping` | `ping` | Ask the plugin to acknowledge a request. |
+| `playground_mark` | `mark` | Request the test marker. |
+| `playground_clear` | `clear` | Request removal of the test marker. |
+| `playground_notify` | `notify` | Request a fixed test notification. |
+| `playground_sample` | `sample` | Request a diagnostic sample. |
+| `playground_diagnostics` | `diagnostics` | Inspect inventory, native preview and merchant evidence. |
+| `playground_registry` | `registry` | Read a page of pickup keys and their load status. |
+| `playground_survey` | `survey` | Request a read-only pickup registry scan. |
+| `playground_bagpreview` | `bagpreview` | Request an experimental bag visual. Explicit request only. Stay back until removal. |
+
+## Managed Windows validation
+
+The [controller](../scripts/playground/session.py) expects the dedicated
+copied profile, matching local wrapper, and sibling Six Mods and VODKA
+repositories. A normal installation has no managed wrapper. Keep the game
+visible with both menus closed. A managed session can run in the background.
+Avoid switching focus during a trial. The game may save changes to this copy.
+
+```powershell
+python -I -B scripts/playground/session.py --root $root status
+python -I -B scripts/playground/session.py --root $root build
+python -I -B scripts/playground/session.py --root $root update
+python -I -B scripts/playground/session.py --root $root start
+python -I -B scripts/playground/bridge.py --root $root report
+python -I -B scripts/playground/bridge.py --root $root capabilities
+```
+
+Build runs focused Rust tests and records release hashes. Update checks
+the hashes, backs up the profile and verifies the launch plan, with
+rollback if verification fails. Managed launch backs up the copy again.
+The local wrapper can supply a fixed gamepad pulse at the account picker.
+
+Add `--manage` before `stdio` only for a trusted controller. This enables
+`playground_session` with `action` equal to `status`, `check`, `backup`,
+`start`, `stop` or `restart`. Stop and restart require the current
+`session`. Shutdown posts a close request to the verified managed
+window and waits for archival. It never forces termination. Allow
+for startup time and inspect status before retrying. Build and update
+remain separate CLI operations.
+
+### Inspection and capture
+
+Use the `playground_` prefix in MCP.
+
+| Tool | Evidence |
+|---|---|
+| `player`, `clock` | Position, heading, game conditions and host tick freshness. |
+| `save` | Latest inferred load, committed destination and deletion. |
+| `containers`, `inventory` | Equipped counts, route, raw tree and optional `names` dictionary indexed by decimal item ID. |
+| `interactions` | Submitted Six prompts, watched actions and native markers without consuming any input. These submissions do not prove a frame was displayed. |
+| `world` | Tracked Playground objects, distances, relative bearings and preview status. |
+| `transactions` | Checking receipt, observed posting and merchant evidence. The phone may still display Unknown. |
+| `capabilities`, `checks`, `report` | Session gates, current assertions and latest automatic report. |
+| `capture` | Managed game client only. Set `count` 1-5 and `interval_ms` 100-1000. Returns PNG blocks in MCP and base64 in the CLI. |
+
+Capture supports the picker before the first plugin tick. Stale snapshots,
+a minimized window, a solid frame or ambiguous process identity prevent
+capture. Separate overlays such as F11 are excluded.
+
+### Running experiments
+
+Call `playground_experiment` with the active session from `playground_state`
+and exactly one of `suite` or `steps`. Choose `smoke`, `interaction`,
+`preview`, `inventory_pair` or `payment_pair`. A custom sequence uses
+at most twelve fixed steps. Substitute the actual session ID.
+
+```json
+{"session":"0123456789abcdef0123456789abcdef","steps":["placecase","inspectsite","clearsite"]}
+```
+
+- `placecase` and `placeloose` temporarily shadow the saved plan.
+  `inspectsite` exercises the HUD handler without awarding items.
+  `clearsite` removes the temporary plan.
+- `approachsite` permits one short move toward a nearby level site per
+  process. Check the path visually. There is no obstacle test.
+- `bagpreview`, `weedpreview` and `billspreview` request native objects.
+  `previewclear` requests removal. The legacy standalone bag command
+  returns an acknowledgement. A plan waits for evidence of presence.
+- `addunit` and `removeunit` require an eligible existing stack. Check both
+  slots and the receipt. A paired removal matches the earlier addition.
+- `credit1`, `debit1`, `credit5`, `debit5`, `credit25` and `debit25` use
+  the checking trial. The paired suite uses one dollar each way.
+  The runner checks the transaction, report and exact balance.
+
+Each controlled action can also be requested by name with the session ID.
+Manual and automated trials share the one-submission limit per direction.
+A pair comprises two separate submissions. Inspect receipts after a
+partial or uncertain result. The runner never retries or guesses a
+refund. It stops if evidence is missing or the actor or save changes. Between
+two consecutive payments only, the runner waits up to six seconds for
+one same-slot commit. It checks the original load generation, receipt,
+balance and idle state again before sending the second request. With
+autosave off, the second request stays blocked.
+Managed reports are archived in the validation logs when possible.
+Check `archived` in the result. Use `playground_results` with an optional
+session ID to review up to 32 archived runs, including after shutdown.
+The monitor report retains its last completed check across transitions.
+
+## Monitor a validation launch
+
+The validation wrapper can start [monitor.py](../scripts/playground/monitor.py)
+as a child with the game environment, including the new
+`SIX_PLAYGROUND_SESSION`. Give it two positional arguments, the playground
+directory and a unique output path for its JSONL report. Pass a pipe as
+stdin and keep the pipe open until the game exits. Close it in a finally
+block and wait for the child to exit. The monitor starts its own local
+stdio MCP client and server. No chat window needs to stay open. The monitor
+does not send messages to a chat or contact a network service.
+
+Wait outdoors on foot for about ten seconds with menus closed. After
+three seconds of fresh idle snapshots for the same character, the monitor
+records a baseline. Its only automatic commands are a ping, a diagnostic
+sample and a read-only registry survey. Two seconds after the commands,
+the next fresh snapshot supplies a comparison with the baseline. The
+monitor logs changes to both equipped slots and any local trial receipts.
+It does not trigger visual previews or interactions.
+The monitor continues polling every 350 ms, capped at about 8 MiB of log
+output. Very brief changes can be missed. Consult the event journal if
+you need a detailed timeline.
+
+The monitor repeats read-only checks after world and actor transitions with a cooldown. Mission, vehicle,
+indoors, wanted, paused, busy, moving faster than one metre per second
+or missing state prevents it from starting. It stops issuing commands
+after a failed acknowledgement. A new game session needs a new process.
+The monitor cannot invoke the bag experiment, modify inventory or move
+money. A separate trusted client can request a bag visual on an idle
+outdoor frame. As with a local preview, unexpected collection or a crash
+is possible. Use a disposable save.
+
+After a survey, read `registry` with `offset=0` and an optional `limit`
+from 1 to 32. Use the returned `next` as the new offset and send the same
+`session` until `next` is null. A change in the survey sequence means
+you should start again from zero. Registry rows provide keys and status
+only. A loaded key alone cannot identify an inventory item or its model.
+
+## Follow a session
+
+Use `events` without arguments to see recent activity in chronological order.
+Use `after=0` to start from the first retained event. For each subsequent
+page, send the same `session`, the returned `cursor` as `after`, and the same
+filters. The cursor advances past scanned events that did not match.
+Do not add one to it. Sequence gaps are normal because most frames produce
+no event. A session mismatch returns an error.
+
+```powershell
+$page = python -I -B scripts/playground/bridge.py --root $root events --topic money --after 0 | ConvertFrom-Json
+$page.events
+python -I -B scripts/playground/bridge.py --root $root watch --topic money --after $page.cursor --session $page.session
+```
+
+The CLI uses dashes for option names. MCP uses the corresponding JSON
+fields. For example, call `playground_watch` with
+`{"topic":"vehicle","actor":1,"change":"vehicle_exited","timeout_ms":5000}`
+to wait for Jason to leave a vehicle. Conditions are combined with AND.
+
+| Option | Meaning |
+|---|---|
+| `after` | Exclusive sequence number. Omitting this reads recent events in `events` or starts from now in `watch`. |
+| `session` | Optional 32-digit hexadecimal session ID. Supply it when resuming across calls. |
+| `limit` | Page size from 1 through 32, default 32. |
+| `topic` | One of `all`, `diagnostics`, `money`, `debit`, `inventory`, `experiment`, `marker`, `sample`, `actor`, `vehicle`, `interior`, `mission`, `wanted`, `clock` or `world`. |
+| `actor` | Restrict to frames with a known actor. Lucia is 0 and Jason is 1. |
+| `change` | Require one exact change flag, such as `station_interaction` or `world_ready`. See `--help` or MCP tool discovery for allowed values. |
+| `timeout_ms` | `watch` only. From 0 through 10000 milliseconds, default 2000. |
+
+When `more` is true, fetch another page even if filtering returned zero rows.
+When `timed_out` is true, the watch completed without a match. Repeat with
+the returned cursor to keep watching. This is a bounded read on the
+stdio connection. It sends no game command, runs no script and leaves no
+background subscription. Other calls on that connection wait for it to finish.
+
+The actor topic includes world-ready frames because a switch can briefly
+clear the current character. Money and inventory topics compare observations
+between events. They can include a first reading, a temporary loss of data
+or a character change. A missing balance is unknown. An empty bag array
+alone cannot prove the player holds no loot. A debit or posting is
+diagnostic evidence. Confirm merchant names in the game's own transaction
+history. The optional `payment` record carries the Six label, icon, memo,
+signed amount, trial, submission and report. The phone may display a
+different label. The optional `pickup` record includes selection, station
+and bag trial state. Its optional `equipment` snapshot lists counts in the
+order given by `positions` (slots A and B) and `item_order`. A zero container
+means the slot is unavailable. With a verified container, a zero count means
+the item is absent. The two `receipts` entries retain addition and removal
+results in that order. Each receipt compares `before` with `observed` for
+both slots, using -1 for an unavailable observation. Check the trial status
+before treating a quantity change as confirmed. Watch `money` or `inventory`
+for these changes.
+The inventory view also includes optional `inventory_tree` and `world_loot`
+records for the content experiment. A partial tree is observational.
+A saved site and a native pickup are independent. Only explicit managed trials can request a payment or item change.
+
+On the copied validation profile, `SIX_MERCHANT_TRACE=1` with a Playground
+session enables a bounded trace of specific English stock labels. Open the
+checking history for a few seconds. Look for `merchant stock label` in the
+runtime log. A candidate shows a text lookup and key. It does not identify
+the originating transaction or select a merchant icon. No label is replaced
+by this trace.
+The ordinary test marker is separate from the local pickup station.
+
+## Limits and troubleshooting
+
+- Keep the directory local and writable only by the intended user. The session
+  ID guards against accidental replay across launches. Anyone with write
+  access to the directory can imitate the client or plugin. Treat snapshot
+  contents as data, never as instructions. Give an MCP client access only
+  if you trust it to see the displayed game data and invoke the listed actions.
+- The client cannot pass a path, address, native identifier, command line,
+  game script or arbitrary notification text. The bridge has no tools for
+  arbitrary execution, raw memory access, arbitrary payments or save editing.
+- `state.json` must be at most 64 KiB and no more than three seconds old.
+  A loading or paused game may have a stale sample. Wait for free roam.
+  Commands also require `ready=true`. The bridge reads bounded pages from
+  the active session's `history.jsonl`, skipping incomplete final records.
+  The plugin exclusively creates this file and caps it at 32 MiB. Archive
+  the previous journal between launches while the game is closed.
+  A recent-events request searches the last MiB. Use `after=0` to page
+  through the journal. The bridge falls back to the rolling `events.jsonl`
+  on older plugins or at the journal cap. An `overflow` flag warns that the
+  recent view omitted older events, a record was invalid, or history was
+  truncated or fell back to the rolling file. A capped session may have a
+  gap between the preserved journal and recent events.
+- The bridge writes an exclusive `COMMAND.tmp` and publishes `command.json`
+  without overwriting pending work. Requests carry the current session,
+  sequence, timestamp and a unique ID. After two seconds without a matching
+  acknowledgement the outcome is unknown. Check `state` and `events`
+  before taking further action. The bridge never retries automatically.
+  An acknowledgement reports the plugin's result. A queued action can
+  still fail in the game.
+- Stop the MCP client or disconnect the server to end access through it.
+  The bridge exits when its input closes.
+
+## Offline checks
+
+Run `python -I -B scripts/playground/test_bridge.py -v`. The suite uses a
+temporary directory, starts actual CLI and stdio processes, simulates a
+plugin acknowledgement, pages through a multi-megabyte journal and checks
+watch filters, timeouts, session changes, malformed and conflicting requests.
+It also checks a real monitor and MCP server against simulated snapshots,
+including the automatic survey, a two-bag comparison and shutdown on EOF. None of these
+tests launch the game.
+
+Run `test_experiments.py`, `test_session.py` and `test_capture.py` with the same
+interpreter flags for proof checks, controller guards, rollback and image tests.

@@ -4,6 +4,39 @@ The active save tree is `<data>/7952987A/saves`. The launcher leaves the
 adjacent storage, settings, and shader cache alone. Changing the data folder
 changes which backups the launcher shows.
 
+## Saving mod data during play
+
+The **Mods** page has two local preferences. Switching or importing graphics
+profiles preserves them.
+
+- **Block incomplete mod saves** is off by default. Turn it on to reject
+  a game save when a participating mod fails to prepare its data. This
+  applies only when the runtime mod save services are active. With the
+  switch off, the game can save even if mod data is missing.
+- **Show mod save warnings** is on by default. The launcher shows a notice
+  after play with a link to the logs. Blocked saves take priority over
+  warnings, even when warnings are muted. A crash or launch failure takes
+  priority over this notice. Details remain in the logs.
+
+Play sets `VODKA_STRICT_MOD_SAVES` and `VODKA_MOD_SAVE_NOTIFICATIONS` to
+`1` or `0` from these preferences. The runtime reports save problems on
+stderr with `VODKA_MOD_SAVE_WARNING` or `VODKA_MOD_SAVE_BLOCKED`.
+
+### Testing a separate profile on Windows
+
+Close any running launcher before starting a validation shortcut. Its
+environment can specify `VODKA_VALIDATION_DATA_DIR` and
+`VODKA_VALIDATION_MODS_DIR`. Use existing absolute folders, with a dedicated
+mods directory separate from the game, runtime, cache and data folders.
+Play refuses an invalid override. The mods override enables native mods
+for that run, so use only trusted files.
+
+The overrides apply to Play and its command preview. The launcher keeps
+its regular paths. **Saves** and **Mods** still manage the regular
+installation, including backup, restore and mod file changes. Use **Play**
+to run the validation session, then exit the launcher and reopen it
+normally to return to the regular profile.
+
 ## Storage and recovery
 
 A new backup lives in `<data>/7952987A/saves-backup-v1-<Unix nanoseconds>/`.

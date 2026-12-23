@@ -145,6 +145,8 @@ fn portable_launch(json: &str) -> Result<LaunchOptions> {
         "viceCityPack",
         "gameLanguage",
         "disableNativeMods",
+        "strictModSaves",
+        "modSaveNotifications",
         "autoMinimize",
         "autoRuntimes",
         "gpuCrashDiagnostics",
@@ -646,6 +648,8 @@ mod tests {
         config.launch.vice_city_pack = true;
         config.launch.game_language = "fr-FR".into();
         config.launch.disable_native_mods = true;
+        config.launch.strict_mod_saves = true;
+        config.launch.mod_save_notifications = false;
         config.launch.auto_minimize = false;
         config.launch.auto_runtimes = false;
         config.launch.gpu_crash_diagnostics = true;
@@ -661,6 +665,8 @@ mod tests {
         assert_eq!(shared["launch"]["viceCityPack"], false);
         assert_eq!(shared["launch"]["gameLanguage"], "auto");
         assert_eq!(shared["launch"]["disableNativeMods"], false);
+        assert_eq!(shared["launch"]["strictModSaves"], false);
+        assert_eq!(shared["launch"]["modSaveNotifications"], true);
         assert_eq!(shared["launch"]["autoMinimize"], true);
         assert_eq!(shared["launch"]["autoRuntimes"], true);
         assert_eq!(shared["launch"]["gpuCrashDiagnostics"], false);
@@ -680,6 +686,7 @@ mod tests {
         assert_eq!(config.launch.game_language, "fr-FR");
         assert!(!config.launch.auto_runtimes);
         assert!(config.launch.disable_native_mods && !config.launch.auto_minimize && config.launch.gpu_crash_diagnostics);
+        assert!(config.launch.strict_mod_saves && !config.launch.mod_save_notifications);
         assert!(
             config.profiles["Mine"]
                 .launch
@@ -700,6 +707,7 @@ mod tests {
         assert_eq!(config.launch.game_language, "fr-FR");
         assert!(!config.launch.auto_runtimes);
         assert!(config.launch.disable_native_mods && !config.launch.auto_minimize && config.launch.gpu_crash_diagnostics);
+        assert!(config.launch.strict_mod_saves && !config.launch.mod_save_notifications);
         assert_eq!(Config::load(base).unwrap().active_profile, "Default");
         let (config, _) = edit(base, config, Action::Select("Mine (2)".into())).unwrap();
         let (config, _) = edit(base, config, Action::Select("Default".into())).unwrap();

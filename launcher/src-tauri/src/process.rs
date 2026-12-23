@@ -77,12 +77,35 @@ struct Status {
     cancelled: bool,
     startup_error: Option<StartupError>,
     crash: Option<crash::Crash>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mod_save_issue: Option<ModSaveIssue>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ModSaveIssue {
+    Warning,
+    Blocked,
 }
 
 #[derive(Serialize, Clone)]
 pub struct Line {
     pub source: &'static str,
     pub text: String,
+}
+
+impl Line {
+    pub(crate) fn mod_save_issue(&self, kind: Kind) -> Option<ModSaveIssue> {
+        if kind != Kind::Play || self.source != "stderr" {
+            return None;
+        }
+        let marker = self.text.strip_prefix("VODKA_MOD_SAVE_")?;
+        match marker.split_ascii_whitespace().next()? {
+            "WARNING" => Some(ModSaveIssue::Warning),
+            "BLOCKED" => Some(ModSaveIssue::Blocked),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]

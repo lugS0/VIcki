@@ -63,6 +63,7 @@ impl Status {
             cancelled: false,
             startup_error: None,
             crash: None,
+            mod_save_issue: None,
         }
     }
 }
@@ -133,7 +134,7 @@ impl Runner {
         config.validate()?;
         crate::platform::ready(base)?;
         let mut config = config;
-        let ctx = LaunchContext::new(&mut config, kind)?;
+        let ctx = launch_context(&mut config, kind)?;
         let root = runtime_dir(&config.paths.larp_exe)?;
         let launcher = crate::shortcut::launcher_path(&app)?;
         let installation = crate::instance::lock_runner(&app, &root, &launcher)?;

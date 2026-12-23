@@ -95,6 +95,56 @@ fn subscribe_tick(plugin: &Context, callback: GameEventCallback) -> u64 {
 unsafe extern "system" fn noop(_: *mut c_void, _: *const GameEventV1) {}
 
 #[test]
+fn polling_without_listener_and_shared_tick_sequence() {
+    if !child("polling_without_listener_and_shared_tick_sequence") {
+        return;
+    }
+    let (a, b) = (plugin("state-a.dll"), plugin("state-b.dll"));
+    let raw = a.table();
+    let host = unsafe { Host::from_raw(&raw) }.unwrap();
+    assert!(matches!(host.game_state(), Err(UNAVAILABLE)));
+    publish(&[a, b]);
+    assert!(matches!(game_state(a, 2, 16), Err(INCOMPATIBLE)));
+    assert!(matches!(game_state(a, 1, 17), Err(INCOMPATIBLE)));
+    assert!(!SCHEDULER.get().unwrap().subscribed.load(Acquire));
+
+    let state = host.game_state().unwrap();
+    let mut out = GameStateSnapshotV1::default();
+    let size = size_of::<GameStateSnapshotV1>() as u32;
+    let read = |ctx, out, cap| unsafe { (state.read)(ctx, out, cap) };
+    assert_eq!(read(host.context(), &mut out, size), UNAVAILABLE);
+    assert_eq!(read(host.context(), ptr::null_mut(), size), INVALID);
+    assert_eq!(read(host.context(), &mut out, size - 1), BUFFER_TOO_SMALL);
+    start();
+    assert_eq!(update(|| update(|| 42)), 42);
+    assert_eq!(read(host.context(), &mut out, size), OK);
+    assert_eq!((out.size, out.sequence, out.flags), (size, 1, STATE_FRESH));
+    assert_eq!(read(b.table().context, &mut out, size), OK);
+    assert_eq!(out.sequence, 1);
+    assert_eq!(
+        read(plugin("declined.dll").table().context, &mut out, size),
+        UNAVAILABLE
+    );
+    static OBSERVED: AtomicU64 = AtomicU64::new(0);
+    unsafe extern "system" fn compare(ctx: *mut c_void, event: *const GameEventV1) {
+        let mut snapshot = GameStateSnapshotV1::default();
+        let size = size_of::<GameStateSnapshotV1>() as u32;
+        if unsafe { (state::TABLE.read)(ctx, &mut snapshot, size) } == OK
+            && snapshot.sequence == unsafe { (*event).sequence }
+        {
+            OBSERVED.store(snapshot.sequence, Release);
+        }
+    }
+    subscribe_tick(a, compare);
+    update(|| ());
+    assert_eq!(OBSERVED.load(Acquire), 2);
+    close();
+    assert_eq!(read(host.context(), &mut out, size), UNAVAILABLE);
+    assert_eq!(out, GameStateSnapshotV1::default());
+    assert!(matches!(host.game_state(), Err(UNAVAILABLE)));
+}
+
+#[test]
 fn contract_and_capacity() {
     if !child("contract_and_capacity") {
         return;

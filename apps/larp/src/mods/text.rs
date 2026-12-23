@@ -1,5 +1,5 @@
-//! Plain text substitutions for existing labels only. The engine still
-//! resolves and reports the loaded table and decides whether a label exists.
+//! Substitute existing plain labels by exact wording, or supply a namespaced
+//! label after the title searches all requested tables and finds nothing.
 //! See docs/asset-mods.md for the provider contract and reference.
 use std::{
     collections::BTreeMap,
@@ -9,6 +9,9 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+
+mod labels;
+mod merchant;
 
 const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
 // Both direct and remapped label requests arrive here after the engine
@@ -42,6 +45,15 @@ pub(super) unsafe fn discover(module: *mut c_void, name: String) {
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     // SAFETY: the loader retains this native module for the entire process.
+    let added = unsafe { GetProcAddress(module, c"vodka_labels_v1".as_ptr().cast()) };
+    if !added.is_null() {
+        // SAFETY: providers implementing this symbol use the additive label ABI.
+        let query = unsafe { std::mem::transmute::<*mut c_void, labels::Query>(added) };
+        labels::PROVIDERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((name.clone(), query));
+    }
     let address = unsafe { GetProcAddress(module, c"vodka_text_v1".as_ptr().cast()) };
     if !address.is_null() {
         // SAFETY: this optional export promises the v1 calling convention.
@@ -163,6 +175,19 @@ struct Replacement {
     reported: AtomicBool,
 }
 
+impl Replacement {
+    fn new(plain: usize, words: CString) -> Self {
+        Self {
+            entry: Entry {
+                table: plain,
+                words: words.as_ptr() as usize,
+            },
+            _owner: words,
+            reported: AtomicBool::new(false),
+        }
+    }
+}
+
 struct Overrides {
     plain: usize,
     by_key: BTreeMap<u32, BTreeMap<String, Replacement>>,
@@ -176,18 +201,10 @@ impl Overrides {
         };
         for ((key, old), text) in batch.words {
             let words = CString::new(text).expect("control characters excluded by emit");
-            let entry = Entry {
-                table: plain,
-                words: words.as_ptr() as usize,
-            };
-            out.by_key.entry(key).or_default().insert(
-                old,
-                Replacement {
-                    entry,
-                    _owner: words,
-                    reported: AtomicBool::new(false),
-                },
-            );
+            out.by_key
+                .entry(key)
+                .or_default()
+                .insert(old, Replacement::new(plain, words));
         }
         out
     }
@@ -232,10 +249,17 @@ unsafe extern "system" fn lookup(count: u32, tables: *const u64, key: u32) -> *c
     let original =
         unsafe { std::mem::transmute::<usize, Lookup>(ORIGINAL.load(Ordering::Acquire)) };
     let stock = unsafe { original(count, tables, key) };
-    if let Some(labels) = OVERRIDES.get()
-        && let Some(entry) = unsafe { labels.select(key, stock) }
-    {
-        return entry;
+    // The title returns null on a miss. A zero-table probe is not a search.
+    if stock.is_null() && count > 0 && !tables.is_null() {
+        return labels::fallback(key).map_or(stock, std::ptr::from_ref);
+    }
+    if let Some(labels) = OVERRIDES.get() {
+        // SAFETY: stock remains borrowed under the title's text lock. Observe
+        // only stock entries, before any provider can substitute the words.
+        unsafe { merchant::observe(key, stock, labels.plain) };
+        if let Some(entry) = unsafe { labels.select(key, stock) } {
+            return entry;
+        }
     }
     stock
 }
@@ -244,7 +268,10 @@ unsafe extern "system" fn lookup(count: u32, tables: *const u64, key: u32) -> *c
 /// The loader has mapped and relocated this hash's image. No title thread is running.
 pub(crate) unsafe fn install(hash: &str, base: usize) {
     let providers = std::mem::take(&mut *PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()));
-    if providers.is_empty() {
+    let additions =
+        std::mem::take(&mut *labels::PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()));
+    let trace = merchant::requested();
+    if providers.is_empty() && additions.is_empty() && !trace {
         return;
     }
     if !hash.eq_ignore_ascii_case(BUILD) {
@@ -259,7 +286,9 @@ pub(crate) unsafe fn install(hash: &str, base: usize) {
     }
     let batch = collect(providers);
     let count = batch.words.len();
-    if count == 0 || OVERRIDES.set(Overrides::new(batch, plain)).is_err() {
+    let entries = Overrides::new(batch, plain);
+    let custom = labels::collect(additions, &entries);
+    if (count == 0 && custom.is_empty() && !trace) || OVERRIDES.set(entries).is_err() {
         return;
     }
     // SAFETY: whole, position-independent pushes and stack adjustment from
@@ -273,7 +302,15 @@ pub(crate) unsafe fn install(hash: &str, base: usize) {
             &ORIGINAL,
         )
     } {
-        Ok(()) => tracing::info!(count, "mods: plain text overrides ready"),
+        Ok(()) => {
+            if count != 0 {
+                tracing::info!(count, "mods: plain text overrides ready");
+            }
+            labels::publish(custom);
+            if trace {
+                merchant::start();
+            }
+        }
         Err(error) => tracing::warn!(%error, "mods: text lookup unavailable"),
     }
 }
@@ -411,7 +448,12 @@ mod tests {
         ) -> *const Entry {
             CALLS.fetch_add(1, Ordering::Relaxed);
             // SAFETY: the test passes two live table handles.
-            if count != 2 || tables.is_null() || unsafe { *tables.add(1) } != 202 || key == 9 {
+            if count != 2
+                || tables.is_null()
+                || unsafe { *tables.add(1) } != 202
+                || key == 9
+                || (key == 0x049c11a4 && unsafe { *tables } == 101)
+            {
                 return std::ptr::null();
             }
             static STOCK: OnceLock<Entry> = OnceLock::new();
@@ -435,6 +477,25 @@ mod tests {
                 expected
             );
         }
+        labels::verify_reader(OVERRIDES.get().unwrap());
+        let key = 0x049c11a4;
+        assert!(unsafe { lookup(0, tables.as_ptr(), key) }.is_null());
+        let custom = unsafe { lookup(2, tables.as_ptr(), key) };
+        assert!(!custom.is_null());
+        assert_eq!(unsafe { (*custom).table }, 12);
+        assert_eq!(
+            unsafe { std::ffi::CStr::from_ptr((*custom).words as *const _) },
+            c"Test café"
+        );
+        // If another language/table resolves the same hash later, stock wins.
+        let translated = [102u64, 202];
+        let stock = unsafe { lookup(2, translated.as_ptr(), key) };
+        assert!(!stock.is_null());
+        assert_eq!(
+            unsafe { std::ffi::CStr::from_ptr((*stock).words as *const _) },
+            c"Car"
+        );
+        assert_eq!(unsafe { lookup(2, tables.as_ptr(), key) }, custom);
         assert!(unsafe { lookup(2, tables.as_ptr(), 9) }.is_null());
     }
 }

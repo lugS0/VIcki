@@ -34,6 +34,7 @@ use crate::runtime;
 mod layout;
 mod order;
 pub mod slot_trace;
+pub mod mod_saves;
 #[cfg(test)]
 mod async_tests;
 #[cfg(test)]
@@ -231,6 +232,13 @@ fn commit(
     display: &str,
     blobs: &[(&str, Source<'_>)],
 ) -> std::io::Result<()> {
+    commit_with_mods(dir, number, name, display, blobs, None)
+}
+
+fn commit_with_mods(
+    dir: &Path, number: u64, name: &str, display: &str,
+    blobs: &[(&str, Source<'_>)], snapshots: Option<&[u8]>,
+) -> std::io::Result<()> {
     let staged = dir.join(format!("v{number}.new"));
     if staged.exists() {
         std::fs::remove_dir_all(&staged)?;
@@ -249,6 +257,9 @@ fn commit(
             Source::Kept(from) => std::fs::hard_link(from, &path)
                 .or_else(|_| copy_flushed(from, &path))?,
         }
+    }
+    if let Some(bytes) = snapshots {
+        mod_saves::stage(&staged, bytes, |b| write(staged.join(mod_saves::FILENAME), b))?;
     }
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
     write(staged.join(BLOB_COUNT), &(names.len() as u32).to_le_bytes())?;
@@ -486,12 +497,12 @@ macro_rules! io_error {
 impl Update {
     #[cfg(test)]
     fn submit(&self) -> HRESULT {
-        self.apply(saves_lock())
+        self.apply(saves_lock(), slot_trace::world())
     }
 
     /// Apply as one new version. Returning releases the turn before
     /// publishing status, which can run title code immediately.
-    fn apply(&self, turn: order::Turn<'_>) -> HRESULT {
+    fn apply(&self, turn: order::Turn<'_>, origin: u64) -> HRESULT {
         let mut current = match current(&self.dir) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -554,7 +565,10 @@ impl Update {
         let display = self.display.as_deref();
         let display = display.or(current.as_ref().map(|v| v.display.as_str()));
         let Some(number) = current.as_ref().map_or(Some(1), |v| v.highest.checked_add(1)) else { return NO_ACCESS };
-        if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
+        let Ok(snapshots) = mod_saves::prepare(origin, &self.dir, &self.name, current.as_ref(), &self.changes) else {
+            return NO_ACCESS;
+        };
+        if let Err(e) = commit_with_mods(&self.dir, number, &self.name, display.unwrap_or(""), &blobs, snapshots.as_deref()) {
             return io_error!("commit_update", e);
         }
         // The old version is garbage now; a crash here leaves it for later.
@@ -1471,14 +1485,21 @@ extern "system" fn read_async(
     let identity = (&raw const READ).cast();
     let result = get(container).ok_or(E_INVALIDARG).and_then(|c| {
         let epoch = slot_trace::deletion_epoch();
-        let blobs = read(c, names(blob_names, count))?;
+        let wanted = names(blob_names, count);
+        let turn = saves_lock();
+        let version = current_named(&c.dir, &c.name)
+            .map_err(|e| io_error!("load_read_base", e))?
+            .ok_or(BLOB_NOT_FOUND)?;
+        let blobs = read_version(&version, wanted)?;
+        let trace = slot_trace::slot(&c.name, &c.dir)
+            .map(|slot| slot.transfer(epoch, &blobs).with_image(&version.dir));
+        drop(turn);
         let bytes = layout(&blobs, 0)?;
-        let trace = slot_trace::slot(&c.name, &c.dir).map(|slot| slot.transfer(epoch, &blobs));
         Ok((bytes, trace))
     });
     match result {
         Ok((bytes, Some(trace))) if !bytes.is_empty() => {
-            xasync::finished_with_copy(block, identity, Ok(bytes), move || trace.copied())
+            xasync::finished_with_copy(block, identity, Ok(bytes), move || trace.clone().copied())
         }
         other => xasync::finished_with(block, identity, other.map(|(bytes, _)| bytes)),
     }
@@ -1596,11 +1617,12 @@ extern "system" fn submit_async(
     let Some(snapshot) = get(update).cloned() else {
         return xasync::finished(block, identity, E_INVALIDARG);
     };
+    let origin = slot_trace::world();
     // Cancellation ends the wait, not the accepted commit. A callback
     // entering the FIFO must already be behind this snapshot.
     SAVES.schedule(
         || xasync::pending_status(block, identity),
-        move |turn| snapshot.apply(turn),
+        move |turn| snapshot.apply(turn, origin),
     )
 }
 extern "system" fn submit_result(_: This, block: *mut AsyncBlock) -> HRESULT {

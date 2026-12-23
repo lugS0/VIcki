@@ -24,13 +24,14 @@ function fixture() {
       plugins: [{ name: 'vise-luau.asi', enabled: false }], scripts: [{ name: 'one.luau', enabled: true }] },
   }
 }
+const options = { disableNativeMods: false, strictModSaves: false, modSaveNotifications: true }
 const inputs = html => html.match(/<input[^>]*>/g) ?? []
 
 test('Mods safely renders every language and keeps file actions tied to their original paths', async () => {
   globalThis.document = { documentElement: {} }
   for (const [language] of LAUNCHER_LANGUAGES.slice(1)) {
     await setLanguage(language)
-    const html = renderMods(fixture(), 'other', false, false)
+    const html = renderMods(fixture(), 'other', options, false)
     assert.ok(html.includes(t('Native mods')))
     assert.ok(html.includes(t('Inactive')))
     assert.ok(html.includes(t('Live reload is off.')))
@@ -38,32 +39,46 @@ test('Mods safely renders every language and keeps file actions tied to their or
     assert.doesNotMatch(html, /<x>|<script>/)
     assert.match(html, /&lt;x&gt;&amp;\.asi/)
     const switches = inputs(html)
-    assert.equal(switches.length, 6)
-    assert.deepEqual(switches.map(s => s.includes(' disabled')), [true, false, true, true, false, false])
+    assert.equal(switches.length, 8)
+    assert.deepEqual(switches.map(s => s.includes(' disabled')), [true, false, true, true, false, false, false, false])
     const key = switches[1].match(/data-mod="([^"]+)"/)[1]
     assert.deepEqual(JSON.parse(decodeURIComponent(key)), { kind: 'file', path: 'mods/<x>&.asi' })
   }
   await setLanguage('en')
 })
 
+test('mod save protection and warning controls reflect independent local preferences', () => {
+  for (const strictModSaves of [false, true]) {
+    for (const modSaveNotifications of [false, true]) {
+      const launch = { ...options, strictModSaves, modSaveNotifications }
+      const html = renderMods(fixture(), '', launch, false)
+      const fields = inputs(html).slice(-2).map(input => [
+        JSON.parse(decodeURIComponent(input.match(/data-mod="([^"]+)"/)[1])).kind,
+        input.includes(' checked'),
+      ])
+      assert.deepEqual(fields, [['strictModSaves', strictModSaves], ['modSaveNotifications', modSaveNotifications]])
+    }
+  }
+})
+
 test('the active headline excludes shadowed duplicates and conflicting native mods', () => {
   const list = fixture()
   list.noMods = false
   list.mods.push({ name: '<x>&.asi', enabled: true, path: 'other/<x>&.asi', folder: 'other' })
-  const html = renderMods(list, 'other', false, false)
+  const html = renderMods(list, 'other', options, false)
   assert.match(html, /<h1>1 of 3 mods are on<\/h1>/)
   assert.match(html, /Duplicate name/)
 })
 
 test('busy state prevents changes but leaves browsing and refresh available', () => {
   const list = fixture()
-  const html = renderMods(list, 'other', false, true)
+  const html = renderMods(list, 'other', options, true)
   assert.ok(inputs(html).every(input => input.includes(' disabled')))
   for (const kind of ['default', 'extra', 'plugins', 'scripts']) assert.ok(html.includes('id="mods-open-' + kind + '"'))
   assert.match(html, /data-action="mods-clear" disabled/)
   assert.match(html, /data-action="mods-browse" disabled/)
   assert.match(html, /data-action="mods-refresh">/)
-  assert.match(renderMods({ ...list, vise: null, mods: [] }, '', false, false), /No native mods found/)
+  assert.match(renderMods({ ...list, vise: null, mods: [] }, '', options, false), /No native mods found/)
 })
 
 const packages = ['agility', 'sdl', 'dlss', 'dlss-int8', 'dlss-rr', 'dlss-latewarp', 'streamline', 'mfg', 'fsr', 'xess']

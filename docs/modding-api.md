@@ -10,14 +10,19 @@ Use this guide to build a native plugin that uses host services or supplies repl
 | --- | --- | --- |
 | Log messages, store settings or receive startup and shutdown events | [`vodka_plugin_init_v1`](mod-host.md) | [C and C++](examples/host_plugin.c) and [Rust](examples/host_plugin.rs) |
 | Change an existing label | `vodka_text_v1` | [C example](examples/text_provider.c) and [translation rules](asset-mods.md#plain-text-labels) |
+| Register a new plain label | `vodka_labels_v1` | [Additive labels](asset-mods.md#additive-labels) |
 | Replace bytes in a texture pool | `vodka_texture_ranges_v1` | [Rust example](examples/texture_provider.rs) and [pool rules](texture-mods.md) |
 | Supply a replacement model or prop | `vodka_assets_v1`, optional `vodka_asset_key64_v1` | [RSC8 and stream identities](asset-mods.md#streamed-resources) |
 | Edit an existing decoded archive request | `vodka_assets_v1` | [Decoded blocks](asset-mods.md#decoded-blocks) |
 | Supply named metadata | `vodka_loose_v1` | [PSIN and path rules](asset-mods.md#named-metadata-files) |
+| Poll the latest completed update and its freshness | [`game_state` at ready](mod-host.md#polling-game-state) | [C header](examples/vodka_mod_api.h) and [Rust SDK](../crates/vodka-mod-api/src/lib.rs) |
 | Observe completed game updates | [`game_events` at ready](mod-host.md#game-updates) | [C and C++](examples/tick_plugin.c) and [Rust](examples/tick_plugin.rs) |
+| Save plugin state with the game | [Experimental mod_saves v1](mod-saves.md) | [Host service](mod-host.md) and [C header](examples/vodka_mod_api.h) |
 | Track loads, writes and container deletions | [Experimental save events](#experimental-save-events) | [Ordering and validation](development/game-events.md) |
 | Use the Six clock snapshot, player state, wallets or interior ownership | [Six SDK and Six Core](https://github.com/lugS0/six-mods/blob/main/crates/six-sdk/src/abi.rs) | Separate optional dependency with its own ABI |
 | Declare downloads or prepare data for installation | [Launcher package format](mod-manifest.md) | Reviewed Six Mods recipes only for managed installation |
+
+For validation with Six Playground, see [live snapshots, recent events and the local MCP bridge](playground-mcp.md). The optional plugin handles these requests in a separate validation profile.
 
 ## Build a first provider
 
@@ -63,7 +68,7 @@ An identified slot is eight ASCII bytes such as `SARC0000` without a terminator.
 
 ## Runtime contract
 
-1. **Discovery.** The [loader](../apps/larp/src/mods.rs) considers `LARP_MODS_DIR` first, then the default `mods` directory. It sorts files within each folder. The first occurrence of a filename wins, ignoring ASCII case, even when that file fails to load. A successfully loaded ViceHook can take over adjacent ASIs. Only modules directly loaded by VODKA participate in export discovery. Use a unique filename and keep unrelated DLL dependencies out of the scan folders.
+1. **Discovery.** The [loader](../apps/larp/src/mods.rs) considers `LARP_MODS_DIR` first, then the default `mods` directory. It sorts files within each folder. A validation launch with `VODKA_VALIDATION_MODS_DIR` scans only the specified folder. The first occurrence of a filename wins, ignoring ASCII case, even when that file fails to load. A successfully loaded ViceHook can take over adjacent ASIs. Only modules directly loaded by VODKA participate in export discovery. Use a unique filename and keep unrelated DLL dependencies out of the scan folders.
 2. **Registration.** VODKA looks up exact export names. Optional [host initialization](mod-host.md) runs first. A missing init export leaves provider discovery unchanged. Returning false skips the module’s providers. The [runtime](../apps/larp/src/run.rs) prepares asset, metadata and text catalogs before the game starts. Texture providers are queried on each eligible pool open. Modules remain loaded until process exit. Use [game updates](mod-host.md#game-updates) to receive ticks. Unload and hot reload remain outside this contract.
 3. **Emission.** Call the supplied function synchronously on the calling thread with the original context. Supply readable bytes until it returns. Stop on a false result and return false. Return true only for a complete contribution. The host validates the batch. A successful emission alone never guarantees a match in the game.
 4. **Lifetime.** The initialization table and its context remain valid for the process. Provider calls have shorter lifetimes. Never retain provider input pointers, emit callbacks, contexts, source handles or output buffers. The host copies offered bytes. A stream resolver is the exception in the other direction — the host keeps your function pointer. Keep its backing state valid and thread safe for the process lifetime. Keep accepted loose files unchanged. Avoid blocking operations or recursive game calls on the loading path.

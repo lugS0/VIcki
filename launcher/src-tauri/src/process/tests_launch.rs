@@ -25,6 +25,60 @@ fn playtest_export_matches_full_and_play_without_writing() {
 }
 
 #[test]
+fn validation_overrides_are_play_only_and_do_not_change_the_saved_profile() {
+    const INHERITED: &[&str] = &[
+        "VODKA_EXPERIMENTAL_SAVE_EVENTS",
+        "VODKA_MOD_SAVES",
+        "VODKA_TRACE_SAVE_SLOTS",
+        "SIX_CORE_SAVE_PROFILE",
+        "SIX_ECONOMY_TRACE",
+        "LARP_LOG_FILE",
+    ];
+    crate::tests_contract::isolated(
+        |child, root| {
+            child.env("VODKA_VALIDATION_DATA_DIR", root.join("test data"));
+            child.env("VODKA_VALIDATION_MODS_DIR", root.join("test mods"));
+            for key in INHERITED {
+                child.env(key, "sentinel");
+            }
+        },
+        |root| {
+            let runtime = root.join("runtime");
+            let mut cfg = shader_config(&runtime);
+            fs::write(&cfg.paths.larp_exe, b"fixture").unwrap();
+            cfg.paths.mods_dir = root.join("regular mods");
+            fs::create_dir(&cfg.paths.mods_dir).unwrap();
+            let saved = serde_json::to_value(&cfg).unwrap();
+            let data = root.join("test data");
+            let mods = root.join("test mods");
+            let play = || playtest_command(cfg.clone(), Kind::Play, 0x10de);
+            assert!(play().unwrap_err().to_string().contains("VODKA_VALIDATION_DATA_DIR"));
+            fs::create_dir(&data).unwrap();
+            assert!(play().unwrap_err().to_string().contains("VODKA_VALIDATION_MODS_DIR"));
+            fs::create_dir(&mods).unwrap();
+
+            let preview = play().unwrap();
+            let mut private = cfg.clone();
+            let ctx = launch_context(&mut private, Kind::Play).unwrap();
+            assert_eq!(private.paths.data_dir, data);
+            let live = planned(&ctx, &private, &runtime, Kind::Play, false).unwrap();
+            for child in [&preview, &live] {
+                assert_eq!(child_env(child, "LARP_DATA_DIR"), Some(data.as_os_str()));
+                assert_eq!(child_env(child, "LARP_MODS_DIR"), Some(mods.as_os_str()));
+                for key in INHERITED {
+                    assert_eq!(std::env::var(key).unwrap(), "sentinel");
+                    assert!(!child.get_envs().any(|(k, _)| k == *key));
+                }
+            }
+            let shaders = playtest_command(cfg.clone(), Kind::Shaders, 0x10de).unwrap();
+            assert_eq!(child_env(&shaders, "LARP_DATA_DIR"), Some(cfg.paths.data_dir.as_os_str()));
+            assert_eq!(serde_json::to_value(&cfg).unwrap(), saved);
+            assert!(!cfg.paths.data_dir.exists());
+        },
+    );
+}
+
+#[test]
 fn playtest_migrates_legacy_launch_settings_like_gui_without_saving() {
     for workers in [0, 1, 6, 12] {
         let temp = tempfile::tempdir().unwrap();

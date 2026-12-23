@@ -142,6 +142,10 @@ fn load_folders(folders: Vec<Vec<PathBuf>>, mut load: impl FnMut(&Path) -> Resul
 /// The folders mods are read from, in order: `LARP_MODS_DIR` when set, then
 /// `mods` beside the executable.
 fn mod_dirs() -> Vec<PathBuf> {
+    if let Some(path) = std::env::var_os("VODKA_VALIDATION_MODS_DIR") {
+        let dir = PathBuf::from(path);
+        return if dir.is_absolute() && dir.is_dir() { vec![dir] } else { Vec::new() };
+    }
     let mut dirs = Vec::new();
     if let Some(dir) = std::env::var_os("LARP_MODS_DIR").filter(|v| !v.is_empty()) {
         dirs.push(PathBuf::from(dir));

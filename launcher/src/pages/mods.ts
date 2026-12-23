@@ -46,6 +46,14 @@ async function changeMods(action: () => Promise<unknown>): Promise<void> {
 
 async function setMod(change: ModChange, enabled: boolean): Promise<void> {
   switch (change.kind) {
+    case 'strictModSaves':
+    case 'modSaveNotifications': {
+      const previous = state.config.launch[change.kind]
+      state.config.launch[change.kind] = enabled
+      try { await saveConfig('Mod saves') }
+      catch (error) { state.config.launch[change.kind] = previous; throw error }
+      break
+    }
     case 'native': {
       const previous = state.config.launch.disableNativeMods
       state.config.launch.disableNativeMods = !enabled
@@ -76,7 +84,7 @@ async function chooseModFolder(clear: boolean): Promise<void> {
 
 function renderModsPage(): string {
   return renderModPackage(modsLocked()) ??
-    renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, modsLocked())
+    renderMods(state.mods, state.config.paths.modsDir, state.config.launch, modsLocked())
 }
 
 function wireModKeys(): void {

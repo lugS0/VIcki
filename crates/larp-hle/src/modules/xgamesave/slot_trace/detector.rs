@@ -87,6 +87,10 @@ impl Detector {
         self.state.generation += 1;
     }
 
+    pub(super) fn same_scope(&self, slot: Slot) -> bool {
+        self.scope.is_none_or(|scope| scope == slot.scope)
+    }
+
     fn select_scope(&mut self, slot: Slot) {
         if self
             .scope

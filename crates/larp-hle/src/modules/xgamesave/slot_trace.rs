@@ -3,6 +3,7 @@
 
 mod detector;
 pub mod events;
+use super::mod_saves::{self, Image};
 use detector::{Detector, Parts, Snapshot};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -20,6 +21,19 @@ static EVENTS: LazyLock<bool> =
 static COUNT: AtomicU64 = AtomicU64::new(0);
 // A result may be consumed after deletion and even recreation of its slot.
 // Conservatively discard in-flight read evidence across any deletion.
+// Reject queued captures across a world change. Deleting a running
+// save keeps the world alive so it deliberately does not advance this epoch.
+static WORLD: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn world() -> u64 {
+    WORLD.load(Relaxed)
+}
+
+pub(super) fn same_world(origin: u64, slot: Slot) -> bool {
+    let t = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+    world() == origin && t.detector.same_scope(slot)
+}
+
 static DELETIONS: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn deletion_epoch() -> u64 {
@@ -39,6 +53,9 @@ fn next() -> Option<u64> {
 struct Tracker {
     detector: Detector,
     history: events::History,
+    candidate: Option<(u64, Image)>,
+    pending: Option<(u64, Image)>,
+    loaded: Image,
 }
 
 impl Tracker {
@@ -57,6 +74,12 @@ impl Tracker {
 }
 
 static TRACKER: LazyLock<Mutex<Tracker>> = LazyLock::new(Default::default);
+
+pub(super) fn loaded_image(slot: Slot, generation: u64) -> Option<Image> {
+    let t = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+    let s = t.detector.snapshot();
+    (s.loaded == Some(slot) && s.generation == generation).then(|| t.loaded.clone())
+}
 
 pub fn events_enabled() -> bool {
     *EVENTS
@@ -111,6 +134,9 @@ fn observe(event: Clock, owner: &'static str) {
     }
     let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
     let Some(sequence) = next() else { return };
+    if matches!(event, Clock::BeforeLoad | Clock::AfterLoad) {
+        WORLD.fetch_add(1, Relaxed);
+    }
     let (observation, entry, candidate_seq) = match event {
         Clock::BeforeLoad => {
             ENTRY.set(Some((owner, sequence)));
@@ -132,6 +158,22 @@ fn observe(event: Clock, owner: &'static str) {
         Clock::Installed => ("clock_installed", None, None),
         Clock::Unavailable => ("clock_unavailable", None, None),
     };
+    // Pin the image delivered with the actual title bytes. Never reopen a
+    // path on restore, since a pending callback may outlive a slot overwrite.
+    match event {
+        Clock::BeforeLoad => {
+            tracker.loaded = Image::Fault;
+            tracker.pending = tracker.candidate.take()
+                .filter(|(seq, _)| Some(*seq) == candidate_seq)
+                .map(|(_, bytes)| (sequence, bytes));
+        }
+        Clock::AfterLoad if tracker.pending.as_ref().is_some_and(|(seq, _)| Some(*seq) == entry) => {
+            if tracker.detector.snapshot().loaded.is_some() {
+                tracker.loaded = tracker.pending.take().unwrap().1;
+            }
+        }
+        _ => {}
+    }
     if matches!(event, Clock::AfterSave) {
         tracker.detector.after_save();
     }
@@ -156,8 +198,9 @@ fn observe(event: Clock, owner: &'static str) {
     );
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Transfer {
+    image: Image,
     epoch: u64,
     slot: Slot,
     parts: Parts,
@@ -197,6 +240,7 @@ impl Slot {
     pub(super) fn transfer(self, epoch: u64, blobs: &[(String, Vec<u8>)]) -> Transfer {
         let parts = Parts::classify(blobs);
         Transfer {
+            image: Image::Fault,
             epoch,
             slot: self,
             parts,
@@ -289,6 +333,13 @@ impl Commit {
 }
 
 impl Transfer {
+    pub(super) fn with_image(mut self, dir: &Path) -> Self {
+        if mod_saves::enabled() && self.parts.data {
+            self.image = Image::load(dir);
+        }
+        self
+    }
+
     pub(super) fn record(self, asynchronous: bool) {
         let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
         let Some(sequence) = next() else { return };
@@ -304,6 +355,7 @@ impl Transfer {
             tracker.detector.sync_read(self.slot);
             (false, false)
         };
+        tracker.candidate = candidate.then_some((sequence, self.image));
         let generation = tracker.record(sequence).generation;
         drop(tracker);
         if !logging(sequence) {

@@ -157,10 +157,27 @@ pub(super) fn prepare_command_for_gpu(
     )
 }
 
+/// Only the command's private config may see a validation profile. Apply the
+/// override before resolving Linux paths or writing Play settings. A typo in
+/// the test shortcut must never send saves back to the regular profile.
+pub(super) fn launch_context(config: &mut Config, kind: Kind) -> Result<LaunchContext> {
+    if kind == Kind::Play
+        && let Some(value) = std::env::var_os("VODKA_VALIDATION_DATA_DIR")
+    {
+        let path = PathBuf::from(value);
+        ensure!(
+            path.is_absolute() && path.is_dir(),
+            "VODKA_VALIDATION_DATA_DIR must be an existing absolute directory"
+        );
+        config.paths.data_dir = config::data_dir(&path).context("VODKA_VALIDATION_DATA_DIR")?;
+    }
+    LaunchContext::new(config, kind)
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn dry_check(mut config: Config) -> Result<String> {
     config.validate()?;
-    let ctx = LaunchContext::new(&mut config, Kind::Play)?;
+    let ctx = launch_context(&mut config, Kind::Play)?;
     configure_for_vendor(&mut config, Kind::Play, crate::hardware::detect().vendor_id)?;
     let root = config.paths.larp_exe.parent().unwrap();
     let child = build(
@@ -425,7 +442,15 @@ fn build_for_adapter(
     // Optional mods never block shader preparation or Play. A missing
     // custom folder is reported in Mods and can be cleared there.
     if kind == Kind::Play || !crate::platform::WRAPPED {
-        if launch.disable_native_mods {
+        if kind == Kind::Play
+            && let Some(path) = std::env::var_os("VODKA_VALIDATION_MODS_DIR")
+        {
+            let dir = crate::mods::validate_extra_dir(config, Path::new(&path))
+                .context("VODKA_VALIDATION_MODS_DIR")?;
+            child
+                .env("LARP_MODS_DIR", dir)
+                .env_remove(NATIVE_MODS_OVERRIDE);
+        } else if launch.disable_native_mods {
             child.env(NATIVE_MODS_OVERRIDE, "1");
         } else if let Ok(Some(dir)) = crate::mods::extra_dir(config) {
             child.env("LARP_MODS_DIR", dir);
@@ -539,6 +564,15 @@ fn build_for_adapter(
     if kind == Kind::Shaders {
         return Ok(child);
     }
+    child
+        .env(
+            "VODKA_STRICT_MOD_SAVES",
+            if launch.strict_mod_saves { "1" } else { "0" },
+        )
+        .env(
+            "VODKA_MOD_SAVE_NOTIFICATIONS",
+            if launch.mod_save_notifications { "1" } else { "0" },
+        );
     ctx.play(&mut child, config);
     child.args(["--console", &launch.console]);
     for (flag, value) in [

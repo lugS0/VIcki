@@ -2,6 +2,7 @@
 //! contexts live for the process. Only edits allocate new listener lists.
 mod saves;
 mod slots;
+mod state;
 #[cfg(test)]
 mod tests;
 
@@ -60,6 +61,7 @@ struct Scheduler {
     subscribed: AtomicBool,
     bound: AtomicBool,
     sequence: AtomicU64,
+    state: state::Clock,
     admission: AtomicUsize,
 }
 
@@ -89,6 +91,7 @@ impl Scheduler {
             subscribed: AtomicBool::new(false),
             bound: AtomicBool::new(false),
             sequence: AtomicU64::new(0),
+            state: state::Clock::new(),
             admission: AtomicUsize::new(0),
         }
     }
@@ -157,6 +160,7 @@ impl Scheduler {
         let result = original();
         if observed {
             let sequence = self.sequence.fetch_add(1, Relaxed) + 1;
+            self.state.record(sequence);
             let snapshot = self.listeners.load();
             if !snapshot.is_empty() {
                 self.dispatch(&snapshot, sequence);
@@ -250,6 +254,21 @@ pub(super) fn service(plugin: &Context) -> Option<&'static GameEventsV1> {
     let events = SCHEDULER.get()?;
     events.index(plugin).ok()?;
     Some(&events.table)
+}
+
+pub(super) fn game_state(
+    plugin: &Context,
+    major: u32,
+    min_size: u32,
+) -> Result<&'static GameStateV1, i32> {
+    let events = SCHEDULER.get().ok_or(UNAVAILABLE)?;
+    events.index(plugin)?;
+    if major != ABI_VERSION || min_size > state::TABLE.size {
+        return Err(INCOMPATIBLE);
+    }
+    events.state.enable();
+    events.subscribed.store(true, Release);
+    Ok(&state::TABLE)
 }
 
 pub(crate) fn update<R>(original: impl FnOnce() -> R) -> R {

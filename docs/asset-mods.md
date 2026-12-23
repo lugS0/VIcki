@@ -1,6 +1,6 @@
 # Native asset providers
 
-These experimental Windows x64 interfaces complement [texture pool ranges](texture-mods.md). They support existing assets on the Series X 1.0.2.1 build and leave original files and archive verification intact.
+These experimental Windows x64 interfaces complement [texture pool ranges](texture-mods.md). They support replacement assets and additive plain labels on the Series X 1.0.2.1 build and leave original files and archive verification intact.
 
 | Use case | Path | Limits |
 | --- | --- | --- |
@@ -8,6 +8,7 @@ These experimental Windows x64 interfaces complement [texture pool ranges](textu
 | An edit to a decoded metadata or UI block | Supply stock and replacement bytes before the title starts | Same length and exact match on every read |
 | A PSIN metadata file whose size may change | Offer a verified loose file to the title's named read-only device | Requires a matching virtual path and an existing `.zmt` file |
 | A localized name or description | Supply the label hash, original wording and replacement in UTF-8 | Only existing plain text labels with matching original wording |
+| A new plain label | [Register a namespaced key](#additive-labels) | Fallback after the title searches the requested tables |
 | A fixed encoded texture pool range | Use the separate texture export | Existing pool layout only |
 
 There is no general file-system redirect or hot reload. This version cannot register new objects, resize arbitrary data tables, replace audio or coordinate cross-file transactions. Additional formats need their own content validation and game tests. Restart to remove, add or update providers. Avoid a second plugin intercepting the same resource registration routine.
@@ -78,6 +79,52 @@ The resolver matches the final two components of `mount:/.../items.rpf/items.zmt
 The read-only device reports the replacement's size and attributes and uses the title's local file methods for reads. It cannot redirect archives or write through a replacement. Only use one provider mechanism per asset. Look for `registered loose metadata provider`, `named loose metadata ready` and `loose metadata opened`. Only the last message confirms an actual open. If the exact basename is seen without a read-only archive match, the log reports that basename once and omits the full path.
 
 The device layout was cross-checked against [VISE's file device wrapper](https://github.com/letilav0/VISE/blob/main/plugins/vise-vfs/src/vfs_device_wrapper.hpp) and local executable instructions. See the [MIT notice](asset-mods-notice.txt).
+
+### Additive labels
+
+A trusted DLL or ASI may export this separate C interface to register new
+UTF-8 text without changing a game file or replacing an existing entry.
+
+```c
+typedef bool (WINAPI *offer_label_v1)(
+    void *context, const uint8_t *name, size_t name_len,
+    const uint8_t *text, size_t text_len);
+typedef size_t (WINAPI *read_label_v1)(
+    uint32_t hash, uint8_t *output, size_t capacity);
+
+static read_label_v1 read_label;
+__declspec(dllexport) bool WINAPI vodka_labels_v1(
+    void *context, offer_label_v1 emit, read_label_v1 read) {
+    static const uint8_t name[] = "MOD_SIX_PLAYGROUND";
+    static const uint8_t text[] = "Six Playground";
+    read_label = read;
+    return emit(context, name, sizeof(name)-1, text, sizeof(text)-1);
+}
+```
+
+Emit synchronously on the calling thread. Keep only the reader callback.
+The context and emitter expire when the provider returns. Use a unique
+publisher and plugin prefix. Names must match `MOD_[A-Z0-9_]{1,60}`.
+The hash is lowercase ASCII JOAAT, e.g. `0x049C11A4` for the name above.
+Supply 1 to 1,024 bytes of text, excluding terminators and control characters.
+The text is shared across languages.
+
+A false return discards the provider batch. Invalid input, a zero key, a
+duplicate hash, a conflict with an accepted `vodka_text_v1` mapping or more
+than 1,024 entries across providers rejects the entire later batch.
+The title searches its requested tables first. A matching stock entry wins
+even if the table or language changes during play. A miss in a nonempty
+search can use the new plain entry for the rest of that lookup.
+
+After startup, call `read_label(hash, output, capacity)` from a plugin to
+copy registered text into its own buffer. The return value is the byte count
+without a NUL, or zero if unavailable or too small. The reader sees the
+shared mod catalog independently of the current game tables. A plugin can
+use that text for a prompt even if the game never requests the key itself.
+Only `title requested additive label` confirms a lookup by the title.
+`registered additive labels` and `additive labels ready` confirm registration
+and installation respectively. This interface supplies text only. The
+caller still chooses where to display it.
 
 ### Plain text labels
 

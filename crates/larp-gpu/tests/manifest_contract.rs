@@ -81,6 +81,7 @@ fn runtime_only_has_no_duplicates_and_contains_all_tier_switches() {
         "LARP_FSR_FG_PROXY_HUDLESS",
         "LARP_FSR_FG_PACING_TUNING",
         "LARP_FSR_HUDLESS",
+        "LARP_PATCH_INSERTQ",
     ];
     for &key in EXPECTED_RUNTIME_ONLY {
         assert!(

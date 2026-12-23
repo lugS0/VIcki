@@ -245,6 +245,7 @@ pub fn report_unhandled_crashes() {
         unsafe { report_unhandled(info) };
         EXCEPTION_CONTINUE_SEARCH
     }
+    crate::console_insn::configure();
     // SAFETY: the callback is valid until process exit and continues the
     // system's normal exception handling after reporting.
     unsafe { SetUnhandledExceptionFilter(Some(filter)) };

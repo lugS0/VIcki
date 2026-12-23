@@ -99,7 +99,7 @@ Use the `playground_` prefix in MCP.
 | `save` | Latest inferred load, committed destination and deletion. |
 | `containers`, `inventory` | Equipped counts, route, raw tree and optional `names` dictionary indexed by decimal item ID. |
 | `interactions` | Submitted Six prompts, watched actions, projected markers and renderer status without consuming any input. These submissions do not prove a frame was displayed. |
-| `world` | Tracked objects, distances, relative bearings, preview resolution and the physical pickup manifest. |
+| `world` | Tracked objects, distances, relative bearings, preview resolution, saved physical site and bag handoff. |
 | `nearby` | Up to eight observed objects, including equipped objects, monitored previews and recent spawn requests within 30 m. Only `present: true` confirms a sampled object. |
 | `camera` | Gameplay director translation in local coordinates and latest sampled right-stick ticket. This is independent of view direction or visibility. |
 | `fixtures` | Offline read of archived observations for each actor. Filter with `actor` or `session`. |
@@ -193,6 +193,7 @@ at most twelve fixed steps. Substitute the actual session ID.
   The runner checks the transaction, report and exact balance.
 
 Each controlled action can also be requested by name with the session ID.
+The [whole-bag test](#whole-bag-pickup) requires a standalone request.
 Manual and automated trials share the one-submission limit per direction.
 A pair comprises two separate submissions. Inspect receipts after a
 partial or uncertain result. The runner never retries or guesses a
@@ -402,3 +403,43 @@ Use `playground_clearprop` for cleanup. Only a loose prop is eligible for
 `playground_collectprop`, which also requires the site collection gate.
 After a failed or locked step, inspect the reported reason and receipts.
 Never repeat an uncertain collection or attempt a speculative reversal.
+
+### Persistent physical sites
+
+Use the current session ID for each request in the managed validation profile.
+These operations update running state. Only a game save records the change.
+
+| Command | Effect |
+| --- | --- |
+| `playground_keepprop` or `playground_keepbag` | Place a loose item or filled-bag recipe ahead of the player. An existing placement blocks both commands. |
+| `playground_clearprop` | Withdraw the live pickup and keep its site. |
+| `playground_showprop` | Spawn an available placement at its stored position. Stand 2–8 metres from it on the same level. |
+| `playground_forgetprop` | Forget an inactive, unlocked physical placement. This leaves the regular loot station alone. |
+
+Read `playground_world` before changing a placement. `physical.persistent`
+identifies a pickup associated with a persistent site. `physical.site` is
+either null or a record of its kind, position, contents, state and remaining
+game minutes. An `available` site can spawn again. A verified collection
+starts a 60-game-minute `cooldown`. Leave a `locked` site alone until the
+outcome is known. A restored site may already have a live object.
+For automatic respawn after cooldown, stand still on foot 2–6 metres
+from the site on the same level for two seconds. Verify a new serial
+and inspect its contents independently of the bag already equipped.
+
+### Whole-bag pickup
+
+Enable `SIX_PHYSICAL_BAG_HANDOFF=1` alongside the native fill and probe
+switches in a managed validation session. Check `playground_world` for
+`physical.handoff_enabled`, a present bag, `bound` true and
+`source` set to `native_inventory`. Confirm both equipment slots are empty in
+`playground_containers`. Request `playground_takebag` once with the current
+session ID. The bridge rejects this command in experiment steps and suites.
+
+The bridge waits up to nine seconds. When the result is `pending`, a
+handoff of 2 means the game can accept its ordinary pickup control. A value
+of 6 means a native task is in progress. Check the world and container views
+again without submitting another command. Do not clear a pending pickup.
+A passing result requires `equipped`, handoff 3, the original serial
+and native contents, one newly occupied slot with exactly three Weed and
+two Marked Bills, and unchanged counts and container in the other slot.
+This check does not establish a resale price.

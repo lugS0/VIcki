@@ -635,6 +635,14 @@ class Bridge:
             raise Unavailable("World no longer eligible")
         if step in experiments.AUTOMATION and not self.automated(fresh):
             raise Unavailable("Managed validation ended")
+        if step in experiments.PHYSICAL or step == "previewclear":
+            experiments.guard_prop(step, fresh, Unavailable)
+            prior = experiments.dig(state, "diagnostics", "physical") or {}
+            live = experiments.dig(fresh, "diagnostics", "physical") or {}
+            if (any(prior.get(k) != live.get(k) for k in ("serial", "persistent", "kind", "item"))
+                    or experiments.site_identity(prior.get("site")) != experiments.site_identity(live.get("site"))
+                    or step == "takebag" and experiments.equipment(state) != experiments.equipment(fresh)):
+                raise Unavailable("Physical placement or equipment changed before submission")
         return self.exchange(step, fresh, {})
 
     def exchange(self, name, state, args):
@@ -730,7 +738,7 @@ class Server:
                 images = value.pop("frames") if name == "playground_capture" else []
                 text = encode(value).decode("ascii")
                 failed = name == "playground_experiment" or name.removeprefix("playground_") in experiments.AUTOMATION
-                failed = failed and value.get("status") != "pass"
+                failed = failed and value.get("status") not in ("pass", "pending")
             except Unavailable as exc:
                 text, failed, images = str(exc), True, []
             content = [{"type": "text", "text": text}]

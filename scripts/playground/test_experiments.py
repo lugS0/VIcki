@@ -118,7 +118,8 @@ class Tests(unittest.TestCase):
         contents = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2} if bag else {"six.loot_befb879f": 1}
         physical = dict(enabled=True, stage=stage, kind="bag" if bag else "loose", item=item,
                         quantity=sum(contents.values()), contents=contents, inspections=inspected,
-                        serial=serial, bound=False, description="Manifest", reason="")
+                        serial=serial, bound=False, description="Manifest", reason="",
+                        persistent=False, site=None, handoff=0, handoff_enabled=False)
         visual = dict(active=stage == "present", resolution=dict(
             status=6 if stage == "present" else 8, item=item, serial=serial))
         pickup = dict(positions=[123, 456], receipts=[None, None], item_order=["Weed", "Marked Bills"],
@@ -174,6 +175,138 @@ class Tests(unittest.TestCase):
         self.assertEqual(e.proof("spawnbag", old, live)[0], "pass")
         obj.update(inventory_probe=4)
         self.assertIsNone(e.proof("spawnbag", old, live))
+
+    def site_state(self, stage, seq, bag=True, serial=12, state="available"):
+        snapshot = self.prop_state(stage, seq, bag=bag, serial=serial)
+        obj = snapshot["diagnostics"]["physical"]
+        position = dict(x=0, y=2.25, z=1)
+        obj.update(persistent=True, position=position,
+                   site=dict(position=position, state=state, kind=obj["kind"],
+                             contents=obj["contents"], remaining=60 if state == "cooldown" else None))
+        return snapshot
+
+    def test_keep_withdraw_show_forget(self):
+        for bag, keep in [(True, "keepbag"), (False, "keepprop")]:
+            empty = self.prop_state("idle", 2, serial=0)
+            placed = self.site_state("present", 3, bag)
+            cleared = self.site_state("cleared", 4, bag)
+            shown = self.site_state("present", 5, bag, serial=13)
+            withdrawn = self.site_state("cleared", 6, bag, serial=13)
+            forgotten = self.prop_state("idle", 7, serial=0)
+            snapshots = iter([empty, placed, placed, cleared, cleared, shown, shown, withdrawn, withdrawn, forgotten])
+            steps = [keep, "clearprop", "showprop", "clearprop", "forgetprop"]
+            def submit(action, state):
+                return dict(id=str(state["seq"]), result=e.ACKS[action][0])
+            report = e.run(steps, empty, lambda: next(snapshots), submit, b.idle, b.Unavailable)
+            self.assertEqual(report["status"], "pass", report)
+            self.assertEqual(report["steps"][0]["result"], "Persistent spawn queued")
+            self.assertEqual(report["steps"][-1]["result"], "Persistent site cleared")
+            shown["diagnostics"]["physical"]["position"]["x"] += 1
+            self.assertEqual(e.proof("showprop", cleared, shown)[0], "uncertain")
+            cleared["diagnostics"]["physical"]["site"] = None
+            self.assertEqual(e.proof("clearprop", placed, cleared)[0], "uncertain")
+
+    def test_saved_placement_guards(self):
+        for state, names in [
+            (self.site_state("present", 3), ("forgetprop", "showprop")),
+            (self.site_state("cleared", 3), ("keepbag", "keepprop")),
+            (self.site_state("cleared", 3, state="cooldown"), ("showprop",)),
+            (self.site_state("cleared", 3, state="locked"), ("showprop", "forgetprop", "spawnbag")),
+            (self.prop_state("idle", 3), ("forgetprop", "showprop")),
+        ]:
+            self.state = state
+            self.write()
+            for name in names:
+                with patch.object(self.client, "send_step") as send:
+                    self.assertEqual(self.client.call(name, session=self.sid)["status"], "blocked")
+                    send.assert_not_called()
+        self.state = self.site_state("cleared", 4, serial=13)
+        self.write()
+        with self.assertRaises(b.Unavailable):
+            self.client.send_step("forgetprop", self.site_state("cleared", 3))
+        self.assertFalse((self.root / "command.json").exists())
+
+    def handoff(self, progress=0, seq=3):
+        taken = progress == 3
+        stage = "equipped" if taken else "present"
+        state = self.site_state(stage, seq, state="cooldown" if taken else "available")
+        obj = state["diagnostics"]["physical"]
+        obj.update(bound=True, source="native_inventory", inventory_probe=8,
+                   handoff_enabled=True, handoff=progress)
+        state["pickup"]["item_order"].append("Pills")
+        if not taken:
+            state["pickup"]["equipment"]["trial"]["status"] = 1
+            state["pickup"]["equipment"]["reason"] = 1
+        state["pickup"]["equipment"].update(containers=[0, 6 if taken else 0],
+                                           counts=[[0, 0, 0], [3, 2, 0] if taken else [0, 0, 0]])
+        return state
+
+    def test_takebag_requires_standalone_managed_command_and_slot(self):
+        self.assertNotIn("takebag", self.client.call("capabilities")["actions"])
+        self.assertFalse(b.valid_args("experiment", dict(session=self.sid, steps=["takebag"])))
+        self.assertTrue(all("takebag" not in steps for steps in e.SUITES.values()))
+        self.assertFalse(b.valid_args("takebag", {}))
+        for changes in [dict(handoff_enabled=False), dict(bound=False), dict(handoff=2),
+                        dict(source="six_manifest"), dict(handoff=6), dict(settling=True)]:
+            state = self.handoff()
+            state["diagnostics"]["physical"].update(changes)
+            with self.assertRaises(b.Unavailable):
+                e.guard_prop("takebag", state, b.Unavailable)
+        for reason in (None, 0, 2, 3):
+            state = self.handoff()
+            state["pickup"]["equipment"]["reason"] = reason
+            with self.assertRaises(b.Unavailable):
+                e.guard_prop("takebag", state, b.Unavailable)
+        for ids in ([0, 7], [7, 0], [7, 8]):
+            state = self.handoff()
+            state["pickup"]["equipment"]["containers"] = ids
+            with self.assertRaises(b.Unavailable):
+                e.guard_prop("takebag", state, b.Unavailable)
+        self.state = self.handoff()
+        self.write()
+        self.assertIn("takebag", self.client.call("capabilities")["actions"])
+        (self.root / "runtime.json").unlink()
+        with self.assertRaises(b.Unavailable):
+            self.client.call("takebag", session=self.sid)
+
+    def test_takebag_exact_slot_and_contents(self):
+        old = self.handoff()
+        live = self.handoff(3, 5)
+        self.assertEqual(e.proof("takebag", old, live)[1]["equipped_slot"], 456)
+        for change in [dict(serial=91), dict(bound=False), dict(handoff=0),
+                       dict(source="six_manifest"), dict(stage="present"), dict(quantity=3)]:
+            bad = self.handoff(3, 5)
+            bad["diagnostics"]["physical"].update(change)
+            self.assertNotEqual((e.proof("takebag", old, bad) or (None,))[0], "pass")
+        for change in [dict(containers=[1, 6]), dict(counts=[[0,0,0], [3,2,1]]),
+                       dict(counts=[[0,0,0], [3,1,0]]), dict(counts=[[0,0,5], [3,2,0]]),
+                       dict(trial=dict(status=2, actor=1))]:
+            bad = self.handoff(3, 5)
+            bad["pickup"]["equipment"].update(change)
+            self.assertIsNone(e.proof("takebag", old, bad))
+        old["pickup"]["equipment"]["trial"]["status"] = 1
+        self.assertEqual(e.proof("takebag", old, live)[0], "pass")
+
+    def test_pending_never_retries_or_clears(self):
+        old = self.handoff()
+        for progress in (2, 6):
+            pending = self.handoff(progress, 4)
+            for action in ("takebag", "clearprop", "previewclear", "forgetprop"):
+                with self.assertRaises(b.Unavailable):
+                    e.guard_prop(action, pending, b.Unavailable)
+            snapshots = iter([old, pending])
+            ack = dict(id="a", result="Whole bag pickup queued")
+            with (patch.object(time, "monotonic", side_effect=[0, 0, 0, 1, 11]),
+                  patch.object(time, "sleep"),
+                  patch.object(self.client, "send_step", return_value=ack) as sent):
+                report = e.run(["takebag"], old, lambda: next(snapshots),
+                               self.client.send_step, b.idle, b.Unavailable)
+            self.assertEqual(report["status"], "pending")
+            sent.assert_called_once_with("takebag", old)
+        snapshots = iter([old, self.handoff(2, 4), self.handoff(6, 5), self.handoff(3, 6)])
+        with patch.object(time, "sleep"):
+            report = e.run(["takebag"], old, lambda: next(snapshots), lambda *_: ack, b.idle, b.Unavailable)
+        self.assertEqual(report["status"], "pass")
 
     def test_prop_pair_requires_removed_pickup_and_verified_receipt(self):
         old = self.prop_state("idle", 2, serial=0)

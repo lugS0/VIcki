@@ -15,7 +15,7 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 
 | Feature / Module | Source | Reason |
 |---|---|---|
-| `BOGDY_ASYNC_SAVES` (`xgamesave.rs`) | `victory-bogdy-engine` | Deferred to avoid merge conflicts with active parallel mod-saves work (`xgamesave.rs`, `slot_trace.rs`, `mod_saves.rs`) on `custom-pack`. |
+| `BOGDY_ASYNC_SAVES` (`xgamesave.rs`) | `victory-bogdy-engine` | **Deferred until post-merge** to avoid merge conflicts with active parallel mod-saves work (`xgamesave.rs`, `slot_trace.rs`, `mod_saves.rs`) on `custom-pack`. |
 | `larp-weather` | `larp-more-better` | Conflicts with Six Core weather mod and `apps/larp/src/weather.rs` / `weather/clock.rs`. |
 
 ---
@@ -45,10 +45,10 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 | Feature / Module | Source | Reason |
 |---|---|---|
 | `larp-recomp` | `larp-more-better` | Dropped due to a measured `+0.39 ms` frame-time regression. |
-| `constant_heap.rs` (256 MiB overflow tail at `+0x1e8645f`) | `PengVIn` | Not drop-in portable to Windows/DX12. Patching `+0x1e8645f` with an unmapped 256 MiB tail causes `regions::in_graphics_heap()` to fail (demoting the ~441 MiB constant buffer to `Plan::Mirrored`), triggers `titleviews::shown` refusal (`NOT_FED = true`), causes `heapfeed::fill` to zero region 3 on fault, adds +256 MiB committed VRAM in `Shadow::fed_copy`, and risks blowing `LOW4G_CUSHION` (`[512, 384, 256]` MiB). |
-| Custom Mesa/kernel patches (`patches/mesa.patch`, `patches/linux-pv/`, `patches/dlssg-amd-scalar-mma.patch`) | `PengVIn` | Linux + AMD RDNA / RADV only; cannot run on Windows D3D12. |
-| Linux OS primitives (`futex`, `fault`, `watchpoint`, `drm`, `mmap`) | `PengVIn` | Linux-only (`crates/pengvin-linux`). |
-| `VK_EXT_descriptor_buffer`, GFX10 → SPIR-V lowering, GPU `retile.comp`, identity-mapped sparse `VkBuffer` host RT (`create_as_in_place`) | `PengVIn` | Structural Vulkan/RADV backend differences; not portable to D3D12. |
+| `constant_heap.rs` (256 MiB overflow tail at `+0x1e8645f`) | `PengVIn` | Not drop-in portable to Windows/DX12. See **Future Quality / Architecture Tasks** below for the redesign notes. |
+| Custom Mesa/kernel patches (`patches/mesa.patch`, `patches/linux-pv/`, `patches/dlssg-amd-scalar-mma.patch`) | `PengVIn` | Linux + AMD RDNA / RADV only; cannot run on Windows D3D12. Tracked in **Future Project Backlog: Linux-Specific Improvements**. |
+| Linux OS primitives (`futex`, `fault`, `watchpoint`, `drm`, `mmap`) | `PengVIn` | Linux-only (`crates/pengvin-linux`). Tracked in **Future Project Backlog: Linux-Specific Improvements**. |
+| `VK_EXT_descriptor_buffer`, GFX10 → SPIR-V lowering, GPU `retile.comp`, identity-mapped sparse `VkBuffer` host RT (`create_as_in_place`) | `PengVIn` | Structural Vulkan/RADV backend differences; not portable to D3D12. Tracked in **Future Project Backlog: Linux-Specific Improvements**. |
 
 ---
 
@@ -57,7 +57,7 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 | Feature / Module | Source | Reason |
 |---|---|---|
 | `vehicle_pool.rs` | `PengVIn` | Duplicates existing `hooks::range_allocator`. |
-| `x3d_fixes::job_contexts` | `PengVIn` | Conflicts with `batch_contexts.rs`. |
+| `x3d_fixes::job_contexts` | `PengVIn` | Conflicts with `batch_contexts.rs` (`x3d_fixes` #2–#4 were ported in `c856998`). |
 | `at_pool::grow` | `PengVIn` | Conflicts with `record_room.rs`. |
 | `hdr_calibration.rs` | `PengVIn` | Conflicts with `settings_updated` under `--features diagnostics`. |
 
@@ -68,32 +68,49 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 | Feature / Module | Source | Decision & Reason |
 |---|---|---|
 | `LARP_BIND_PLAN` | `larp-more-better` | **Replaced (VODKA-native).** LMB's direct `BindPlan` was dropped due to LMB-only emit coupling (`promo_cbvs`, `flat_tables`, `static_views`, `StoreProvenance`) vs `v0.9.0`'s `Arc<Plan>` + `InlinePlan`/`BundlePlan`. Replaced with a clean VODKA-native precomputed `UserDataStep` plan on `Arc<Plan>` in `8a3200f`. |
-| `BOGDY_EMPTY_HEAP_RELEASE_S` | `victory-bogdy-engine` | **Deferred.** High overlap/divergence with `v0.9.0`'s `trim_idle_card_spare()` + `host::release_queue()`; `v0.9.0` also has no `Kind::Zeroed` or `WORLD_AT`. |
+| `BOGDY_EMPTY_HEAP_RELEASE_S` | `victory-bogdy-engine` | **Deferred.** High overlap/divergence with `v0.9.0`'s `trim_idle_card_spare()` + `host::release_queue()`; `v0.9.0` also has no `Kind::Zeroed` or `WORLD_AT`. Tracked in **AMD-Specific Improvements**. |
 | Full `BOGDY_TEX_KEEP_HOT` (`KeepRecent`, `HeldBytes`, `cardmem::guard_step`, `crate::ladder`) | `victory-bogdy-engine` | **Scoped down.** High divergence with `v0.9.0`'s `kept_budget()` + `LARP_KEPT_HOLES_CREDIT`. Only the pure eviction-order core (`HOT_BIT`, `Stored.reuses`, `Ghosts` 2Q list) was ported (`39a1989`). |
 | Direct `bogdy-contract` crate | `victory-bogdy-engine` | **Replaced.** Relies on Bogdy V2.5–V2.7 vendor tables and PowerShell scripts not present in `vodka`. Replaced with a slim zero-GPU contract test at `crates/larp-gpu/tests/manifest_contract.rs` (`ac23ad6`). |
-| `framecsv.rs` full CSV writer + `HITCH_PSO_BLOB` slot 12 | `victory-bogdy-engine` | **Partially ported.** `hitchcpu.rs` was ported and `LARP_FRAME_CSV` / `LARP_FRAME_BREAKDOWN` are registered in `manifest.rs::RUNTIME_ONLY` (`54c813a`). The background CSV writer thread and `HITCH_PSO_BLOB` slot 12 were left for a future follow-up if needed. |
+| `framecsv.rs` full CSV writer + `HITCH_PSO_BLOB` slot 12 | `victory-bogdy-engine` | **Partially ported.** `hitchcpu.rs` was ported and `LARP_FRAME_CSV` / `LARP_FRAME_BREAKDOWN` are registered in `manifest.rs::RUNTIME_ONLY` (`54c813a`). The background CSV writer thread and `HITCH_PSO_BLOB` slot 12 are tracked in **AMD-Specific Improvements**. |
 | `hangring::note_list` + `ownedslab.rs`/`sparse.rs` `note_freed` | `victory-bogdy-engine` | **Partially ported.** `hangring.rs`, `RETIRE_RING`, `FREES`, `heaps.rs::release` `note_freed`, and `drain_held()` on `heaps.rs::grow()` failure are wired (`87746ee`). `note_list` call site and `ownedslab.rs`/`sparse.rs` producers were left minimal. |
-| Beer Raw Reflections | `larp-more-better` | **Deferred (~22,000+ LOC).** Tightly coupled to 7 hardcoded RVAs (`rrtitle.rs`), byte-offset shader rewrites across 5 compute shaders (`RR_RAW_TAG` cache busting), and `hot_swap` pipeline variants. The highest-ROI standalone piece (water RR guide `LARP_RR_WATER`) is already in `v0.9.0`. |
-| RDNA 4 FSR FG Proxy + Hudless | `victory-bogdy-engine` | **Audited & Ready for Follow-Up (~1,000 LOC).** Cleanly portable using existing `ffx.rs` FidelityFX DX12 DLLs with zero external deps and clean isolation from DLSS FG / XeFG; deferred to a dedicated follow-up pass. |
 | PengVIn shader IR & precision passes (`mem2reg`, `gvn`, `dead_code`, `simplify`, `exact`, `execflow`, `rounding`, `fp_clean`, `float_mode`, `fuse_waterfalls`) | `PengVIn` | **Dropped.** General passes are already covered natively by `larp-shader`'s SSA/DXIL pipeline, `fp_clean`/`float_mode` are Vulkan-only FTZ workarounds, and any edit to `crates/larp-shader/src/` invalidates the entire warm shader cache (`SOURCES_DIGEST`). |
 | PengVIn `host_rt/` core (`pool`, `blocks`, `kernels`, `remap` hash table, `near`, `parts`) | `PengVIn` | **Dropped (Vulkan/RADV-only).** `larp-gpu/src/rt.rs` already covers D3D12 RTAS; the one portable defensive fix (TLAS 3×4 transform `validTransform` sanitization from `remap.comp`) was ported in `8de6efc`. |
-| PengVIn RT local shadows unpack & composite (`rt_shadow_unpack.rs`, `rt_shadow_composite/`, `rt_local_shadows.rs`) | `PengVIn` | **Audited & Ready for Follow-Up.** Fixes blocky penumbras and missing hair/non-BVH local shadows when `rt_local_shadows` is enabled; cleanly portable to D3D12 HLSL CS with zero shader-cache impact. |
 
 ---
 
-## 6. Remaining Deferred Tier 3 Follow-Up Candidates
+## 6. Future Quality / Architecture Tasks
 
-The 9 previously deferred title-hook modules (`spin_fixes.rs`, `tupdate.rs`, `job_workers.rs`, `glass_scene.rs`, `cull_area.rs`, `hair.rs`, `phone_exposure.rs`, `loading_draw.rs`, `entity_components.rs`) have all been ported in Tier 3 (`43b8122..7d36820`). Only these 3 follow-up candidates remain:
+These items are **worth keeping as dedicated follow-up quality/architecture tasks** (too large or invasive for the Portwatch cherry-pick pass):
 
-- `x3d_fixes.rs` (#2–#4: `fwPool` recursive `CRITICAL_SECTION` guard, null interior AABB scan, early `global_cbuf_upload`; #1 `job_contexts` stays dropped due to `batch_contexts.rs` collision)
-- RDNA 4 FSR FG Proxy + Hudless (`fsrfg_proxy.rs`, `hudless.rs`)
-- RT local shadows unpack & secondary-pass composite (`rt_shadows.rs`, `rt_local_shadows.rs`)
+1. **Beer Raw Reflections (`larp-more-better`, ~22,000+ LOC):**
+   - Tightly coupled to 7 hardcoded RVAs (`rrtitle.rs`), byte-offset shader rewrites across 5 compute shaders (`RR_RAW_TAG` cache busting), and `hot_swap` pipeline variants.
+   - The highest-ROI standalone piece (water RR guide `LARP_RR_WATER`) is already in `v0.9.0`.
+   - Revisit as a self-contained graphics fidelity project if raw RT reflection quality is prioritized over shader-cache stability.
+2. **DX12 `constant_heap` Overflow Redesign (`PengVIn` `constant_heap.rs`):**
+   - Patching `+0x1e8645f` with an unmapped 256 MiB tail currently breaks `regions::in_graphics_heap()` (demoting the ~441 MiB constant buffer to `Plan::Mirrored`), triggers `titleviews::shown` refusal (`NOT_FED = true`), causes `heapfeed::fill` to zero region 3 on fault, adds +256 MiB committed VRAM in `Shadow::fed_copy`, and risks blowing `LOW4G_CUSHION` (`[512, 384, 256]` MiB).
+   - A clean DX12 port needs an explicit virtual-reservation / region-aware overflow table that stays compatible with `regions`, `titleviews`, `heapfeed`, and `LOW4G_CUSHION`.
 
 ---
 
-## 7. `merge/v0.9.0` Conflict-Resolution Note (`catalog.rs`)
+## 7. Future Project Backlogs
 
-During the `merge/v0.9.0` merge (`5d17fc3`), `crates/larp-hle/src/settings/menu/catalog.rs` kept `custom-pack`'s menu catalog and restored `frame_pacing`, dropping `v0.9.0`'s newly added F10 menu rows (`texture_sharpness`, `anisotropic_filtering`, `full_reflections`, `color_filter`, `neural_rendering_*`). Reconcile these rows once `custom-pack`'s F10 menu changes settle.
+### Linux-Specific Improvements (for a future Linux/Vulkan/Proton pass)
+- `PengVIn` custom Mesa/RADV/kernel patches (`patches/mesa.patch`, `patches/linux-pv/`, `patches/dlssg-amd-scalar-mma.patch`).
+- `VK_EXT_descriptor_buffer` fast descriptor path.
+- Linux OS primitives (`futex`, `fault`, `watchpoint`, `drm`, `mmap` from `crates/pengvin-linux`).
+- GPU `retile.comp` compute detiling path.
+- Identity-mapped sparse `VkBuffer` host RT (`create_as_in_place`).
+- GFX10 → SPIR-V lowering optimizations and `fp_clean`/`float_mode` FTZ workarounds.
+- Wine/Proton runtime parity notes (e.g., `LARP_GPU_SPAN` disabled under Wine, `SamplerPriming::WinePipelines`).
+
+### AMD-Specific Improvements (for a future AMD optimization pass)
+- RDNA2/3/4 wave64 and driver-level policy tuning.
+- `BOGDY_EMPTY_HEAP_RELEASE_S` (reconciled with `trim_idle_card_spare()` + `host::release_queue()`).
+- `BOGDY_SKIP_EMPTY_DRAWS` (`emptywork.rs` zero-vertex/zero-instance skip on AMD).
+- `BOGDY_FSR_VERSION` explicit provider version override hook in `ffx.rs`.
+- `fsr_exposure.rs` / `fsr_masks.rs` reactive & exposure mask tuning.
+- `fsrcheck.rs` runtime diagnostics and counter reporting.
+- Full `framecsv.rs` background CSV writer thread + `HITCH_PSO_BLOB` slot 12 profiling.
 
 ---
 
@@ -101,6 +118,15 @@ During the `merge/v0.9.0` merge (`5d17fc3`), `crates/larp-hle/src/settings/menu/
 
 - **Initial shortlist + Tier 1 (15 commits, `d71bcb4..c445edf`):** `KeyHasher`/`FastMap`, `LARP_IDLE_BACKOFF`, `LARP_MIP_BIAS_SANITIZE`, `LARP_D16_BIAS`, `LARP_EMPTY_LIST_FAST`, RT fast-read guards + batched `post_asks`, `LARP_RETIRE_HOLD`, `larp-loader` helpers, RDNA2 unfused `v_mac`/`v_mad` fix, suspend/resume watchdog + `ResizeBuffers` retry cap, DirectStorage `catch_unwind` + tree tessellation default off, `LARP_HIRES_SLEEP`, `LARP_JOIN_WAKE`, `LARP_WATER_DISTURBER_ORDER`, `LARP_CHILD_GUARD`, `LARP_RECSET_GUARD`.
 - **Tier 2 (11 commits, `b816863..ac23ad6`):** `LARP_RT_PREBUILD_MEMO` default on + `card_make_before` suballoc, `LARP_FAST_HEAP_TABLES`, `LARP_PLANE_MAIN_HEAP`, `LARP_RT_LIVE_CHUNKED`, `LARP_CARD_HEAP_AHEAD`, `LARP_TEX_KEEP_HOT` + `LARP_KEPT_GHOSTS` (pure eviction order), `LARP_LARGE_PAGES` + `LARP_GUEST_LARGE_PAGES`, `hangring.rs` + `note_freed` + `drain_held()`, `hitchcpu.rs` + profiler switch registration, `LARP_GPU_SPAN` (`host/framespan.rs`), `manifest_contract.rs` + unused import cleanup.
-- **Tier 3 (7 commits, `95759f3..7d36820`):** `larp_loader::jump_stub` NX/DEP fix (`PAGE_EXECUTE_READ` + `FlushInstructionCache`) + `absolute_jump` (`95759f3`), VODKA-native `UserDataStep` `LARP_BIND_PLAN` (`8a3200f`), `rt::INSTANCES` degenerate/non-finite 3×4 transform sanitization (`8de6efc`), `hair.rs` (`LARP_HAIR_TILE_SHADOWS`) + `glass_scene.rs` (`LARP_GLASS_SCENE_FIX`) + `job_workers.rs` (`LARP_JOB_WORKER_IDLE_FIX`) (`43b8122`), `cull_area.rs` (`LARP_CULL_AREA_F64`) + `phone_exposure.rs` (`LARP_PHONE_EXPOSURE_FIX`) (`21f3a0c`), `tupdate.rs` (`LARP_TUPDATE_PATCHES`) + `spin_fixes.rs` (`LARP_SPIN_FIXES`) (`15c0feb`), and `loading_draw.rs` (`LARP_DEFER_LOADING_DRAW`) + `entity_components.rs` (`LARP_ENTITY_COMPONENT_GUARDS`) (`7d36820`).
-- **Tier 3 Audited & Ready for Follow-Up:** `x3d_fixes.rs` (#2–#4, `CRITICAL_SECTION` wrapper), RDNA 4 FSR FG Proxy + Hudless (`fsrfg_proxy.rs`, `hudless.rs`), and RT local shadows unpack/composite (`rt_shadows.rs`, `rt_local_shadows.rs`).
-- **Tier 3 Audited & Dropped/Deferred:** Beer Raw Reflections (`~22k LOC`, `v0.9.0` already has water RR guide), PengVIn shader IR passes (already covered natively by `larp-shader` SSA/DXIL without busting `SOURCES_DIGEST`), and PengVIn `host_rt/` core (Vulkan/RADV-only).
+- **Tier 3 (12 commits, `95759f3..2b37931`):**
+  - `95759f3`: `larp_loader::jump_stub` NX/DEP fix (`PAGE_EXECUTE_READ` + `FlushInstructionCache`) + `absolute_jump`
+  - `8a3200f`: VODKA-native `UserDataStep` `LARP_BIND_PLAN`
+  - `8de6efc`: `rt::INSTANCES` degenerate/non-finite 3×4 transform sanitization
+  - `43b8122`: `hair.rs` (`LARP_HAIR_TILE_SHADOWS`) + `glass_scene.rs` (`LARP_GLASS_SCENE_FIX`) + `job_workers.rs` (`LARP_JOB_WORKER_IDLE_FIX`)
+  - `21f3a0c`: `cull_area.rs` (`LARP_CULL_AREA_F64`) + `phone_exposure.rs` (`LARP_PHONE_EXPOSURE_FIX`)
+  - `15c0feb`: `tupdate.rs` (`LARP_TUPDATE_PATCHES`) + `spin_fixes.rs` (`LARP_SPIN_FIXES`)
+  - `7d36820`: `loading_draw.rs` (`LARP_DEFER_LOADING_DRAW`) + `entity_components.rs` (`LARP_ENTITY_COMPONENT_GUARDS`)
+  - `c856998`: `x3d_fixes.rs` (#2–#4 crash guards, `LARP_X3D_FIXES`, Windows `CRITICAL_SECTION`)
+  - `ec735fc`: reconciled all 13 missing `v0.9.0` F10 menu rows in `settings/menu/catalog.rs`
+  - `6eac30d` + `0cedf9b`: RT local shadows unpack/composite HLSL compute shaders, real D3D12 compute dispatch, and title hooks (`LARP_RT_LOCAL_SHADOWS_COMPOSITE`)
+  - `2b37931`: RDNA 4 FSR frame generation swap-chain proxy and hudless capture (`LARP_FSR_FG_PROXY`, `LARP_FSR_FG_PROXY_HUDLESS`, `LARP_FSR_FG_PACING_TUNING`, `LARP_FSR_HUDLESS`)

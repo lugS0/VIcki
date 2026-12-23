@@ -8027,6 +8027,16 @@ RWByteAddressBuffer misses : register(u1);
 ByteAddressBuffer copies : register(t2);
 RWByteAddressBuffer arrayb : register(u2);
 bool before(uint2 a, uint2 b) { return a.y < b.y || (a.y == b.y && a.x < b.x); }
+bool validTransform(uint4 r0, uint4 r1, uint4 r2) {
+    float4 f0 = asfloat(r0);
+    float4 f1 = asfloat(r1);
+    float4 f2 = asfloat(r2);
+    if (!all(isfinite(f0)) || !all(isfinite(f1)) || !all(isfinite(f2))) return false;
+    float det = f0.x * (f1.y * f2.z - f1.z * f2.y)
+              - f0.y * (f1.x * f2.z - f1.z * f2.x)
+              + f0.z * (f1.x * f2.y - f1.y * f2.x);
+    return isfinite(det) && det != 0.0f;
+}
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint i = id.x;
@@ -8036,6 +8046,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint4 d1 = src.Load4(at + 16u);
     uint4 d2 = src.Load4(at + 32u);
     uint4 d3 = src.Load4(at + 48u);
+    // Sanitize degenerate or non-finite 3x4 transforms before BLAS lookup.
+    if (!validTransform(d0, d1, d2)) {
+        d0 = uint4(asuint(1.0f), 0u, 0u, 0u);
+        d1 = uint4(0u, asuint(1.0f), 0u, 0u);
+        d2 = uint4(0u, 0u, asuint(1.0f), 0u);
+        d3.x &= 0x00FFFFFFu;
+        d3.zw = uint2(0u, 0u);
+    }
     // Of the flags byte only the four D3D12 instance flags: the title's can hold 0xC0.
     d3.y &= 0x0FFFFFFFu;
     uint2 blas = d3.zw;

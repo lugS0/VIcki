@@ -1,0 +1,108 @@
+# Portwatch Port Decisions (Dropped, Deferred, and Scoped Items)
+
+- **Branch:** `feat/portwatch-perf-fidelity` (inside worktree `D:\Projects\Six\vodka-merge-v0.9.0`)
+- **Base:** `merge/v0.9.0` (`5d17fc3`, Six VODKA `custom-pack` + upstream `skuza-oss/vodka` `v0.9.0`)
+- **Reference distros evaluated:**
+  - `PengVIn 0.3.1` (`rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b` — Linux + AMD Vulkan/RADV)
+  - `larp-more-better v0.8.1` (`github.com/larp-more-better/larp-more-better` — Windows D3D12)
+  - `victory-bogdy-engine V2.7.0` (`rad:zAcnoYcDAjaT2pVwiEwrtdHZ2DRk` — Windows D3D12, AMD primary)
+
+This document records every commit/feature that was **dropped**, **deferred**, **superseded**, or **scoped down** during the `merge/v0.9.0` and `feat/portwatch-perf-fidelity` passes, along with the exact reason.
+
+---
+
+## 1. Deferred for Parallel Work / Repo Conflicts
+
+| Feature / Module | Source | Reason |
+|---|---|---|
+| `BOGDY_ASYNC_SAVES` (`xgamesave.rs`) | `victory-bogdy-engine` | Deferred to avoid merge conflicts with active parallel mod-saves work (`xgamesave.rs`, `slot_trace.rs`, `mod_saves.rs`) on `custom-pack`. |
+| `larp-weather` | `larp-more-better` | Conflicts with Six Core weather mod and `apps/larp/src/weather.rs` / `weather/clock.rs`. |
+
+---
+
+## 2. Dropped: Already Superseded or Present in Upstream `vodka v0.9.0`
+
+| Feature / Module | Source | Reason |
+|---|---|---|
+| `LARP_RT_FAST_READ` | `larp-more-better` | VEH fast reads are already present in `v0.9.0`. Only the tightened `< 0x1_0000` low-address guards and batched `post_asks` read were ported (`88d6f1b`). |
+| `LARP_BARRIERS_SORTED_RT` | `larp-more-better` | Superseded by `v0.9.0`'s barrier range tracking. |
+| `LARP_V2_BIND_DEDUP` (`list/v2_bind.rs`) | `larp-more-better` | Superseded by `v0.9.0`'s native `Sent` (inline 64-slot arrays, bitmask `valid`/`dirty`, 4-tuple epochs, partial-span root-constant diffing, `host_topology` dedup, `same_target_views` OM dedup). |
+| `LARP_DESC_BATCH_32` | `larp-more-better` | Superseded — `v0.9.0` already calls `read_records_table_batch[_uninit]` and `read_records_handles[_uninit]` unconditionally across descriptor paths (plus `LARP_DESCRIPTOR_SINGLE_PASS` and `LARP_DESCRIPTOR_COARSE_STRIPES`). |
+| `LARP_CARD_POOL` (`card_pool.rs`) | `larp-more-better` | Redundant with `v0.9.0`'s `heaps::Kind::Card`. The one remaining small committed-buffer site (`card_make_before`) was routed through `heaps::buffer(..., Kind::Card, ...)` in `b816863`. |
+| `BOGDY_CONST_BARRIER_MERGE` | `victory-bogdy-engine` | Superseded by `v0.9.0` barrier merging. |
+| `BOGDY_IDLE_SCRATCH_FREE` | `victory-bogdy-engine` | Superseded by `v0.9.0` scratch-pool management. |
+| `BOGDY_COPY_SLAB_REUSE` | `victory-bogdy-engine` | Superseded by `v0.9.0` copy-slab reuse. |
+| `BOGDY_AMD_NIGHT_BARRIER` | `victory-bogdy-engine` | Superseded by `v0.9.0` `#4360` night-window barrier. |
+| `canonical_f32_bits` | `PengVIn` | Already present in `v0.9.0`. |
+| `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` | `PengVIn` / `larp-more-better` | Already present in `v0.9.0`. |
+| `XeSS 3.0.2` | Upstream | Already included in `v0.9.0`. |
+| `recorded.rs` (64-shard command tracking), `texture_heap.rs`, `residency.rs` | `PengVIn` | Superseded / covered by `v0.9.0`'s D3D12 architecture (`texheap.rs`, `residency.rs`, `HostList`). |
+
+---
+
+## 3. Dropped: Regressions or Windows/DX12 Architectural Incompatibility
+
+| Feature / Module | Source | Reason |
+|---|---|---|
+| `larp-recomp` | `larp-more-better` | Dropped due to a measured `+0.39 ms` frame-time regression. |
+| `constant_heap.rs` (256 MiB overflow tail at `+0x1e8645f`) | `PengVIn` | Not drop-in portable to Windows/DX12. Patching `+0x1e8645f` with an unmapped 256 MiB tail causes `regions::in_graphics_heap()` to fail (demoting the ~441 MiB constant buffer to `Plan::Mirrored`), triggers `titleviews::shown` refusal (`NOT_FED = true`), causes `heapfeed::fill` to zero region 3 on fault, adds +256 MiB committed VRAM in `Shadow::fed_copy`, and risks blowing `LOW4G_CUSHION` (`[512, 384, 256]` MiB). |
+| Custom Mesa/kernel patches (`patches/mesa.patch`, `patches/linux-pv/`, `patches/dlssg-amd-scalar-mma.patch`) | `PengVIn` | Linux + AMD RDNA / RADV only; cannot run on Windows D3D12. |
+| Linux OS primitives (`futex`, `fault`, `watchpoint`, `drm`, `mmap`) | `PengVIn` | Linux-only (`crates/pengvin-linux`). |
+| `VK_EXT_descriptor_buffer`, GFX10 → SPIR-V lowering, GPU `retile.comp`, identity-mapped sparse `VkBuffer` host RT (`create_as_in_place`) | `PengVIn` | Structural Vulkan/RADV backend differences; not portable to D3D12. |
+
+---
+
+## 4. Dropped: Hook / Symbol Collisions with Existing VODKA Subsystems
+
+| Feature / Module | Source | Reason |
+|---|---|---|
+| `vehicle_pool.rs` | `PengVIn` | Duplicates existing `hooks::range_allocator`. |
+| `x3d_fixes::job_contexts` | `PengVIn` | Conflicts with `batch_contexts.rs`. |
+| `at_pool::grow` | `PengVIn` | Conflicts with `record_room.rs`. |
+| `hdr_calibration.rs` | `PengVIn` | Conflicts with `settings_updated` under `--features diagnostics`. |
+
+---
+
+## 5. Dropped / Scoped Down: High Divergence or Partial Ports
+
+| Feature / Module | Source | Decision & Reason |
+|---|---|---|
+| `LARP_BIND_PLAN` | `larp-more-better` | **Dropped.** Tightly coupled to LMB-only emit features (`promo_cbvs`, `flat_tables`, `static_views`, `StoreProvenance`) vs `v0.9.0`'s `Arc<Plan>` + `InlinePlan`/`BundlePlan`. Needs a VODKA-native design if pursued later. |
+| `BOGDY_EMPTY_HEAP_RELEASE_S` | `victory-bogdy-engine` | **Deferred.** High overlap/divergence with `v0.9.0`'s `trim_idle_card_spare()` + `host::release_queue()`; `v0.9.0` also has no `Kind::Zeroed` or `WORLD_AT`. |
+| Full `BOGDY_TEX_KEEP_HOT` (`KeepRecent`, `HeldBytes`, `cardmem::guard_step`, `crate::ladder`) | `victory-bogdy-engine` | **Scoped down.** High divergence with `v0.9.0`'s `kept_budget()` + `LARP_KEPT_HOLES_CREDIT`. Only the pure eviction-order core (`HOT_BIT`, `Stored.reuses`, `Ghosts` 2Q list) was ported (`39a1989`). |
+| Direct `bogdy-contract` crate | `victory-bogdy-engine` | **Replaced.** Relies on Bogdy V2.5–V2.7 vendor tables and PowerShell scripts not present in `vodka`. Replaced with a slim zero-GPU contract test at `crates/larp-gpu/tests/manifest_contract.rs` (`ac23ad6`). |
+| `framecsv.rs` full CSV writer + `HITCH_PSO_BLOB` slot 12 | `victory-bogdy-engine` | **Partially ported.** `hitchcpu.rs` was ported and `LARP_FRAME_CSV` / `LARP_FRAME_BREAKDOWN` are registered in `manifest.rs::RUNTIME_ONLY` (`54c813a`). The background CSV writer thread and `HITCH_PSO_BLOB` slot 12 were left for a future follow-up if needed. |
+| `hangring::note_list` + `ownedslab.rs`/`sparse.rs` `note_freed` | `victory-bogdy-engine` | **Partially ported.** `hangring.rs`, `RETIRE_RING`, `FREES`, `heaps.rs::release` `note_freed`, and `drain_held()` on `heaps.rs::grow()` failure are wired (`87746ee`). `note_list` call site and `ownedslab.rs`/`sparse.rs` producers were left minimal. |
+| Beer Raw Reflections | `larp-more-better` | **Deferred (Tier 3 / high effort).** |
+| RDNA 4 FSR FG Proxy + Hudless | `victory-bogdy-engine` | **Deferred (Tier 3 / AMD-only).** |
+| `host_rt/` memory-tracked RT rewrite, RT shadow unpack/composite passes, shader IR EXEC-mask cleanup passes (`fuse_waterfalls`, `mem2reg`, `gvn`, `execflow`) | `PengVIn` | **Deferred (Tier 3 / high effort).** |
+
+---
+
+## 6. Deferred Tier 1 PengVIn Title-Hook Modules (Linux → Windows Port Needed)
+
+Deferred when pivoting from Tier 1 to Tier 2; remain candidates for a future pass once Tier 1/2 are validated in-game:
+
+- `spin_fixes.rs`
+- `tupdate.rs`
+- `job_workers.rs`
+- `glass_scene.rs`
+- `cull_area.rs`
+- `hair.rs`
+- `phone_exposure.rs`
+- `x3d_fixes.rs` (#2–#4)
+- `loading_draw.rs`
+- `entity_components.rs`
+
+---
+
+## 7. `merge/v0.9.0` Conflict-Resolution Note (`catalog.rs`)
+
+During the `merge/v0.9.0` merge (`5d17fc3`), `crates/larp-hle/src/settings/menu/catalog.rs` kept `custom-pack`'s menu catalog and restored `frame_pacing`, dropping `v0.9.0`'s newly added F10 menu rows (`texture_sharpness`, `anisotropic_filtering`, `full_reflections`, `color_filter`, `neural_rendering_*`). Reconcile these rows once `custom-pack`'s F10 menu changes settle.
+
+---
+
+## 8. Quick Reference: What *Was* Ported (`5d17fc3..ac23ad6`)
+
+- **Initial shortlist + Tier 1 (15 commits, `d71bcb4..c445edf`):** `KeyHasher`/`FastMap`, `LARP_IDLE_BACKOFF`, `LARP_MIP_BIAS_SANITIZE`, `LARP_D16_BIAS`, `LARP_EMPTY_LIST_FAST`, RT fast-read guards + batched `post_asks`, `LARP_RETIRE_HOLD`, `larp-loader` helpers, RDNA2 unfused `v_mac`/`v_mad` fix, suspend/resume watchdog + `ResizeBuffers` retry cap, DirectStorage `catch_unwind` + tree tessellation default off, `LARP_HIRES_SLEEP`, `LARP_JOIN_WAKE`, `LARP_WATER_DISTURBER_ORDER`, `LARP_CHILD_GUARD`, `LARP_RECSET_GUARD`.
+- **Tier 2 (11 commits, `b816863..ac23ad6`):** `LARP_RT_PREBUILD_MEMO` default on + `card_make_before` suballoc, `LARP_FAST_HEAP_TABLES`, `LARP_PLANE_MAIN_HEAP`, `LARP_RT_LIVE_CHUNKED`, `LARP_CARD_HEAP_AHEAD`, `LARP_TEX_KEEP_HOT` + `LARP_KEPT_GHOSTS` (pure eviction order), `LARP_LARGE_PAGES` + `LARP_GUEST_LARGE_PAGES`, `hangring.rs` + `note_freed` + `drain_held()`, `hitchcpu.rs` + profiler switch registration, `LARP_GPU_SPAN` (`host/framespan.rs`), `manifest_contract.rs` + unused import cleanup.

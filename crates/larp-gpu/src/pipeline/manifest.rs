@@ -448,6 +448,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FRAME_CSV",
     "LARP_FRAME_BREAKDOWN",
     "LARP_BIND_PLAN",
+    "LARP_HAIR_TILE_SHADOWS",
+    "LARP_GLASS_SCENE_FIX",
+    "LARP_JOB_WORKER_IDLE_FIX",
     // Custom-pack GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",

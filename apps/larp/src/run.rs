@@ -452,6 +452,15 @@ pub fn run(
         larp_hle::crashguard::install(&hash, image.base());
         larp_hle::recguard::install(image.base(), image.info().size_of_image as usize, larp_game::identify(&hash).is_some());
     }
+    if larp_game::identify(&hash).is_some() {
+        let size = image.info().size_of_image as usize;
+        crate::hair::install(image.base(), size);
+        // SAFETY: title image is mapped for the known retail hash before title threads run.
+        unsafe {
+            crate::glass_scene::install(image.base(), size);
+            crate::job_workers::install(image.base(), size);
+        }
+    }
     crate::mods::host::ready(tick_installed);
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_main_thread)? };

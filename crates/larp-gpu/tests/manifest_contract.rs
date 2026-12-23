@@ -66,6 +66,9 @@ fn runtime_only_has_no_duplicates_and_contains_all_tier_switches() {
         "LARP_FRAME_BREAKDOWN",
         // Tier 3
         "LARP_BIND_PLAN",
+        "LARP_HAIR_TILE_SHADOWS",
+        "LARP_GLASS_SCENE_FIX",
+        "LARP_JOB_WORKER_IDLE_FIX",
     ];
     for &key in EXPECTED_RUNTIME_ONLY {
         assert!(

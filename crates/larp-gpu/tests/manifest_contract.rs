@@ -75,6 +75,7 @@ fn runtime_only_has_no_duplicates_and_contains_all_tier_switches() {
         "LARP_SPIN_FIXES",
         "LARP_DEFER_LOADING_DRAW",
         "LARP_ENTITY_COMPONENT_GUARDS",
+        "LARP_X3D_FIXES",
     ];
     for &key in EXPECTED_RUNTIME_ONLY {
         assert!(

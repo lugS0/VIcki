@@ -32,6 +32,7 @@ mod spin_fixes;
 mod translate;
 mod tupdate;
 mod weather;
+mod x3d_fixes;
 
 use std::path::PathBuf;
 

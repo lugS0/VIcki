@@ -64,6 +64,8 @@ fn runtime_only_has_no_duplicates_and_contains_all_tier_switches() {
         "LARP_GPU_SPAN",
         "LARP_FRAME_CSV",
         "LARP_FRAME_BREAKDOWN",
+        // Tier 3
+        "LARP_BIND_PLAN",
     ];
     for &key in EXPECTED_RUNTIME_ONLY {
         assert!(

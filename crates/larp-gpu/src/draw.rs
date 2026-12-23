@@ -268,6 +268,11 @@ pub(crate) fn bind_unified() -> bool {
     *ON.get_or_init(|| opt_flag("LARP_BIND_UNIFIED"))
 }
 
+pub(crate) fn bind_plan() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| opt_flag("LARP_BIND_PLAN"))
+}
+
 /// Default-on runtime optimization flag (mirrors Whiskey's `optimization`).
 pub(crate) fn opt_flag(name: &str) -> bool {
     std::env::var(name).map_or(true, |v| {
@@ -9158,7 +9163,7 @@ impl State {
                         && stage.promoted_srvs.len() <= PROMOTED_BATCH
                     {
                         let n = stage.promoted_srvs.len();
-                        let roots = self.roots_ref(compute);
+                        let roots = if compute { &self.compute } else { &self.graphics };
                         let mut handles = [0u64; PROMOTED_BATCH];
                         let mut valid = 0u32;
                         let mut last = (u8::MAX, 0u64);
@@ -9224,7 +9229,7 @@ impl State {
                             && stage.promoted_table_srvs.len() <= PROMOTED_BATCH
                         {
                             let n = stage.promoted_table_srvs.len();
-                            let roots = self.roots_ref(compute);
+                            let roots = if compute { &self.compute } else { &self.graphics };
                             let mut handles = [0u64; PROMOTED_BATCH];
                             let mut valid = 0u32;
                             let mut last = (u8::MAX, 0u64, 0u32);
@@ -9337,7 +9342,7 @@ impl State {
                             && stage.promoted_table_uavs.len() <= PROMOTED_BATCH
                         {
                             let n = stage.promoted_table_uavs.len();
-                            let roots = self.roots_ref(compute);
+                            let roots = if compute { &self.compute } else { &self.graphics };
                             let mut handles = [0u64; PROMOTED_BATCH];
                             let mut valid = 0u32;
                             let mut last = (u8::MAX, 0u64, 0u32);
@@ -9453,40 +9458,98 @@ impl State {
                         }
                     }
                 };
-                for u in &t.host.user_data {
-                    if u.root == RootType::Other(larp_shader::emit::USER_PROMOTED_SRV_SHIFTS) {
-                        values[u.index as usize] = promoted_srv_shifts;
-                        continue;
-                    }
-                    if u.root == RootType::Other(larp_shader::emit::USER_VIEW_BIAS) {
-                        let roots = if compute { &self.compute } else { &self.graphics };
-                        let Ok(bias) = view_bias(roots, &self.upload_blocks, u.slot, |a| {
-                            Ok(self.memo.find_ref(a, 1, Asker::ViewBias)?.map(|s| (s.offset(a) & 15) as u32))
-                        }) else {
-                            if let Some(v) = heap_values {
-                                self.scratch.values = v;
+                if bind_plan() {
+                    use crate::pipeline::host::UserDataStep;
+                    let roots = if compute { &self.compute } else { &self.graphics };
+                    for &step in &plan.user_steps {
+                        match step {
+                            UserDataStep::PromotedSrvShifts { dst } => {
+                                values[dst as usize] = promoted_srv_shifts;
                             }
-                            return false;
+                            UserDataStep::ViewBias { dst, slot } => {
+                                let Ok(bias) = view_bias(roots, &self.upload_blocks, slot, |a| {
+                                    Ok(self.memo.find_ref(a, 1, Asker::ViewBias)?.map(|s| (s.offset(a) & 15) as u32))
+                                }) else {
+                                    if let Some(v) = heap_values {
+                                        self.scratch.values = v;
+                                    }
+                                    return false;
+                                };
+                                values[dst as usize] = bias;
+                            }
+                            UserDataStep::QuadMask { dst } => {
+                                values[dst as usize] = self.quad_bits;
+                            }
+                            UserDataStep::MemoryBase { dst } => {
+                                values[dst as usize] = memory.as_ref().map_or(0, |m| m.base);
+                            }
+                            UserDataStep::Const { dst, slot, dword } => {
+                                values[dst as usize] = match roots.get(usize::from(slot)) {
+                                    Some(Root::Constants(c)) => c.get(usize::from(dword)).copied().unwrap_or(0),
+                                    _ => self.user_value(compute, slot, RootType::Constants, u32::from(dword)),
+                                };
+                            }
+                            UserDataStep::Table { dst, slot } => {
+                                values[dst as usize] = match self.scratch.made.get(slot) {
+                                    Some(offset) => offset,
+                                    None => self.user_value(compute, slot, RootType::Table, 0),
+                                };
+                            }
+                            UserDataStep::ViewAddress { dst, slot, dword, high } => {
+                                let kind = if high {
+                                    larp_shader::emit::USER_VIEW_ADDRESS + 1
+                                } else {
+                                    larp_shader::emit::USER_VIEW_ADDRESS
+                                };
+                                values[dst as usize] =
+                                    self.host_word(compute, kind, slot, u32::from(dword), memory.as_ref());
+                            }
+                            UserDataStep::Fallback { dst, slot, root, dword } => {
+                                values[dst as usize] = match root {
+                                    RootType::Other(kind) => {
+                                        self.host_word(compute, kind, slot, dword, memory.as_ref())
+                                    }
+                                    _ => self.user_value(compute, slot, root, dword),
+                                };
+                            }
+                        }
+                    }
+                } else {
+                    for u in &t.host.user_data {
+                        if u.root == RootType::Other(larp_shader::emit::USER_PROMOTED_SRV_SHIFTS) {
+                            values[u.index as usize] = promoted_srv_shifts;
+                            continue;
+                        }
+                        if u.root == RootType::Other(larp_shader::emit::USER_VIEW_BIAS) {
+                            let roots = if compute { &self.compute } else { &self.graphics };
+                            let Ok(bias) = view_bias(roots, &self.upload_blocks, u.slot, |a| {
+                                Ok(self.memo.find_ref(a, 1, Asker::ViewBias)?.map(|s| (s.offset(a) & 15) as u32))
+                            }) else {
+                                if let Some(v) = heap_values {
+                                    self.scratch.values = v;
+                                }
+                                return false;
+                            };
+                            values[u.index as usize] = bias;
+                            continue;
+                        }
+                        if let RootType::Other(kind) = u.root {
+                            if plan.inline.is_some() && (crate::pipeline::inline_cs::tagged(u.root)
+                                || crate::pipeline::inline_v2::tagged(u.root)) { continue }
+                            values[u.index as usize] =
+                                self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
+                            continue;
+                        }
+                        let listed = if u.root == RootType::Table {
+                            self.scratch.made.get(u.slot)
+                        } else {
+                            None
                         };
-                        values[u.index as usize] = bias;
-                        continue;
+                        values[u.index as usize] = match listed {
+                            Some(offset) => offset,
+                            None => self.user_value(compute, u.slot, u.root, u.dword),
+                        };
                     }
-                    if let RootType::Other(kind) = u.root {
-                        if plan.inline.is_some() && (crate::pipeline::inline_cs::tagged(u.root)
-                            || crate::pipeline::inline_v2::tagged(u.root)) { continue }
-                        values[u.index as usize] =
-                            self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
-                        continue;
-                    }
-                    let listed = if u.root == RootType::Table {
-                        self.scratch.made.get(u.slot)
-                    } else {
-                        None
-                    };
-                    values[u.index as usize] = match listed {
-                        Some(offset) => offset,
-                        None => self.user_value(compute, u.slot, u.root, u.dword),
-                    };
                 }
                 if let Some(inline) = &plan.inline {
                     let complete = if inline.v2 {
@@ -9631,7 +9694,7 @@ impl State {
                         && stage.promoted_cbvs.len() <= CBV_BATCH
                     {
                         let n = stage.promoted_cbvs.len();
-                        let roots = self.roots_ref(compute);
+                        let roots = if compute { &self.compute } else { &self.graphics };
                         let mut handles = [0u64; CBV_BATCH];
                         let mut valid = 0u32;
                         let mut last = (u8::MAX, 0u64);

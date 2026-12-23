@@ -693,6 +693,20 @@ pub(crate) fn table_srv_range_flags(
     }
 }
 
+/// Precomputed user-data binding step for [`Plan::user_steps`].
+/// Eliminates redundant root-type/inline/zero branches per draw or dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UserDataStep {
+    Const { dst: u16, slot: u8, dword: u16 },
+    Table { dst: u16, slot: u8 },
+    PromotedSrvShifts { dst: u16 },
+    ViewBias { dst: u16, slot: u8 },
+    QuadMask { dst: u16 },
+    MemoryBase { dst: u16 },
+    ViewAddress { dst: u16, slot: u8, dword: u16, high: bool },
+    Fallback { dst: u16, slot: u8, root: larp_shader::RootType, dword: u32 },
+}
+
 /// What a bind of a stage reads of its program alone, laid out once when
 /// the host pipeline is made (`crate::draw`'s `bind` and `table_lists`).
 pub(crate) struct Plan {
@@ -720,6 +734,8 @@ pub(crate) struct Plan {
     /// The tables whose user-data dword the stage reads or whose entries it
     /// names, by root parameter in order.
     pub(crate) tables: Vec<TablePlan>,
+    /// Precomputed user-data steps omitting zero/RTAS/inline-tagged no-ops.
+    pub(crate) user_steps: Box<[UserDataStep]>,
 }
 
 /// One table of a [`Plan`].
@@ -917,6 +933,53 @@ impl Plan {
                 }
             })
             .collect();
+        let user_steps: Box<[UserDataStep]> = host
+            .user_data
+            .iter()
+            .filter_map(|u| {
+                let dst = u16::try_from(u.index).ok()?;
+                match u.root {
+                    RootType::Other(kind) => {
+                        if kind == larp_shader::emit::USER_PROMOTED_SRV_SHIFTS {
+                            Some(UserDataStep::PromotedSrvShifts { dst })
+                        } else if kind == USER_VIEW_BIAS {
+                            Some(UserDataStep::ViewBias { dst, slot: u.slot })
+                        } else if inline.is_some()
+                            && (super::inline_cs::tagged(u.root) || super::inline_v2::tagged(u.root))
+                        {
+                            None
+                        } else if kind == larp_shader::emit::USER_GROUP_BASE
+                            || kind == larp_shader::emit::USER_ZERO
+                            || kind.wrapping_sub(sites::USER_RTAS) < u32::from(sites::RTAS_VIEWS)
+                        {
+                            None
+                        } else if kind == larp_shader::emit::USER_QUAD_MASK {
+                            Some(UserDataStep::QuadMask { dst })
+                        } else if kind == larp_shader::emit::USER_MEMORY_BASE {
+                            Some(UserDataStep::MemoryBase { dst })
+                        } else if (kind == larp_shader::emit::USER_VIEW_ADDRESS
+                            || kind == larp_shader::emit::USER_VIEW_ADDRESS + 1)
+                            && let Ok(dword) = u16::try_from(u.dword)
+                        {
+                            Some(UserDataStep::ViewAddress {
+                                dst,
+                                slot: u.slot,
+                                dword,
+                                high: kind == larp_shader::emit::USER_VIEW_ADDRESS + 1,
+                            })
+                        } else {
+                            Some(UserDataStep::Fallback { dst, slot: u.slot, root: u.root, dword: u.dword })
+                        }
+                    }
+                    RootType::Constants => match u16::try_from(u.dword) {
+                        Ok(dword) => Some(UserDataStep::Const { dst, slot: u.slot, dword }),
+                        Err(_) => Some(UserDataStep::Fallback { dst, slot: u.slot, root: u.root, dword: u.dword }),
+                    },
+                    RootType::Table => Some(UserDataStep::Table { dst, slot: u.slot }),
+                    other => Some(UserDataStep::Fallback { dst, slot: u.slot, root: other, dword: u.dword }),
+                }
+            })
+            .collect();
         Plan {
             inline,
             needs_inline_v2,
@@ -928,6 +991,7 @@ impl Plan {
             structure_user,
             table_used,
             tables,
+            user_steps,
         }
     }
 

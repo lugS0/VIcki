@@ -73,6 +73,8 @@ fn runtime_only_has_no_duplicates_and_contains_all_tier_switches() {
         "LARP_PHONE_EXPOSURE_FIX",
         "LARP_TUPDATE_PATCHES",
         "LARP_SPIN_FIXES",
+        "LARP_DEFER_LOADING_DRAW",
+        "LARP_ENTITY_COMPONENT_GUARDS",
     ];
     for &key in EXPECTED_RUNTIME_ONLY {
         assert!(

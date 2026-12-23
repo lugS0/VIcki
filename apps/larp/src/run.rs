@@ -463,6 +463,8 @@ pub fn run(
             crate::phone_exposure::install(image.base(), size);
             crate::tupdate::install(image.base(), size);
             crate::spin_fixes::install(image.base(), size);
+            crate::loading_draw::install(image.base(), size);
+            crate::entity_components::install(image.base(), size);
         }
     }
     crate::mods::host::ready(tick_installed);

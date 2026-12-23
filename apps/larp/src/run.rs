@@ -459,6 +459,8 @@ pub fn run(
         unsafe {
             crate::glass_scene::install(image.base(), size);
             crate::job_workers::install(image.base(), size);
+            crate::cull_area::install(image.base(), size);
+            crate::phone_exposure::install(image.base(), size);
         }
     }
     crate::mods::host::ready(tick_installed);

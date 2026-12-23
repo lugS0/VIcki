@@ -24,6 +24,7 @@ mod phone_exposure;
 mod pieces;
 mod rain;
 mod record_room;
+mod rt_local_shadows;
 mod run;
 mod shader;
 mod subrender;

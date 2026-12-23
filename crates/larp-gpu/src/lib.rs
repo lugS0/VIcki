@@ -21,6 +21,7 @@ mod hangring;
 mod hitchcpu;
 mod retire_hold;
 pub mod framewaits;
+pub mod rt_shadows;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;

@@ -466,6 +466,7 @@ pub fn run(
             crate::loading_draw::install(image.base(), size);
             crate::entity_components::install(image.base(), size);
             crate::x3d_fixes::install(image.base(), size);
+            crate::rt_local_shadows::install(image.base(), size);
         }
     }
     crate::mods::host::ready(tick_installed);

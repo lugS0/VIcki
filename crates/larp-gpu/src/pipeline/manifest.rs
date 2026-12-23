@@ -458,6 +458,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_DEFER_LOADING_DRAW",
     "LARP_ENTITY_COMPONENT_GUARDS",
     "LARP_X3D_FIXES",
+    "LARP_RT_LOCAL_SHADOWS_COMPOSITE",
     // Custom-pack GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",

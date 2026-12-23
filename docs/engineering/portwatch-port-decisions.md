@@ -67,32 +67,27 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 
 | Feature / Module | Source | Decision & Reason |
 |---|---|---|
-| `LARP_BIND_PLAN` | `larp-more-better` | **Dropped.** Tightly coupled to LMB-only emit features (`promo_cbvs`, `flat_tables`, `static_views`, `StoreProvenance`) vs `v0.9.0`'s `Arc<Plan>` + `InlinePlan`/`BundlePlan`. Needs a VODKA-native design if pursued later. |
+| `LARP_BIND_PLAN` | `larp-more-better` | **Replaced (VODKA-native).** LMB's direct `BindPlan` was dropped due to LMB-only emit coupling (`promo_cbvs`, `flat_tables`, `static_views`, `StoreProvenance`) vs `v0.9.0`'s `Arc<Plan>` + `InlinePlan`/`BundlePlan`. Replaced with a clean VODKA-native precomputed `UserDataStep` plan on `Arc<Plan>` in `8a3200f`. |
 | `BOGDY_EMPTY_HEAP_RELEASE_S` | `victory-bogdy-engine` | **Deferred.** High overlap/divergence with `v0.9.0`'s `trim_idle_card_spare()` + `host::release_queue()`; `v0.9.0` also has no `Kind::Zeroed` or `WORLD_AT`. |
 | Full `BOGDY_TEX_KEEP_HOT` (`KeepRecent`, `HeldBytes`, `cardmem::guard_step`, `crate::ladder`) | `victory-bogdy-engine` | **Scoped down.** High divergence with `v0.9.0`'s `kept_budget()` + `LARP_KEPT_HOLES_CREDIT`. Only the pure eviction-order core (`HOT_BIT`, `Stored.reuses`, `Ghosts` 2Q list) was ported (`39a1989`). |
 | Direct `bogdy-contract` crate | `victory-bogdy-engine` | **Replaced.** Relies on Bogdy V2.5–V2.7 vendor tables and PowerShell scripts not present in `vodka`. Replaced with a slim zero-GPU contract test at `crates/larp-gpu/tests/manifest_contract.rs` (`ac23ad6`). |
 | `framecsv.rs` full CSV writer + `HITCH_PSO_BLOB` slot 12 | `victory-bogdy-engine` | **Partially ported.** `hitchcpu.rs` was ported and `LARP_FRAME_CSV` / `LARP_FRAME_BREAKDOWN` are registered in `manifest.rs::RUNTIME_ONLY` (`54c813a`). The background CSV writer thread and `HITCH_PSO_BLOB` slot 12 were left for a future follow-up if needed. |
 | `hangring::note_list` + `ownedslab.rs`/`sparse.rs` `note_freed` | `victory-bogdy-engine` | **Partially ported.** `hangring.rs`, `RETIRE_RING`, `FREES`, `heaps.rs::release` `note_freed`, and `drain_held()` on `heaps.rs::grow()` failure are wired (`87746ee`). `note_list` call site and `ownedslab.rs`/`sparse.rs` producers were left minimal. |
-| Beer Raw Reflections | `larp-more-better` | **Deferred (Tier 3 / high effort).** |
-| RDNA 4 FSR FG Proxy + Hudless | `victory-bogdy-engine` | **Deferred (Tier 3 / AMD-only).** |
-| `host_rt/` memory-tracked RT rewrite, RT shadow unpack/composite passes, shader IR EXEC-mask cleanup passes (`fuse_waterfalls`, `mem2reg`, `gvn`, `execflow`) | `PengVIn` | **Deferred (Tier 3 / high effort).** |
+| Beer Raw Reflections | `larp-more-better` | **Deferred (~22,000+ LOC).** Tightly coupled to 7 hardcoded RVAs (`rrtitle.rs`), byte-offset shader rewrites across 5 compute shaders (`RR_RAW_TAG` cache busting), and `hot_swap` pipeline variants. The highest-ROI standalone piece (water RR guide `LARP_RR_WATER`) is already in `v0.9.0`. |
+| RDNA 4 FSR FG Proxy + Hudless | `victory-bogdy-engine` | **Audited & Ready for Follow-Up (~1,000 LOC).** Cleanly portable using existing `ffx.rs` FidelityFX DX12 DLLs with zero external deps and clean isolation from DLSS FG / XeFG; deferred to a dedicated follow-up pass. |
+| PengVIn shader IR & precision passes (`mem2reg`, `gvn`, `dead_code`, `simplify`, `exact`, `execflow`, `rounding`, `fp_clean`, `float_mode`, `fuse_waterfalls`) | `PengVIn` | **Dropped.** General passes are already covered natively by `larp-shader`'s SSA/DXIL pipeline, `fp_clean`/`float_mode` are Vulkan-only FTZ workarounds, and any edit to `crates/larp-shader/src/` invalidates the entire warm shader cache (`SOURCES_DIGEST`). |
+| PengVIn `host_rt/` core (`pool`, `blocks`, `kernels`, `remap` hash table, `near`, `parts`) | `PengVIn` | **Dropped (Vulkan/RADV-only).** `larp-gpu/src/rt.rs` already covers D3D12 RTAS; the one portable defensive fix (TLAS 3×4 transform `validTransform` sanitization from `remap.comp`) was ported in `8de6efc`. |
+| PengVIn RT local shadows unpack & composite (`rt_shadow_unpack.rs`, `rt_shadow_composite/`, `rt_local_shadows.rs`) | `PengVIn` | **Audited & Ready for Follow-Up.** Fixes blocky penumbras and missing hair/non-BVH local shadows when `rt_local_shadows` is enabled; cleanly portable to D3D12 HLSL CS with zero shader-cache impact. |
 
 ---
 
-## 6. Deferred Tier 1 PengVIn Title-Hook Modules (Linux → Windows Port Needed)
+## 6. Remaining Deferred Tier 3 Follow-Up Candidates
 
-Deferred when pivoting from Tier 1 to Tier 2; remain candidates for a future pass once Tier 1/2 are validated in-game:
+The 9 previously deferred title-hook modules (`spin_fixes.rs`, `tupdate.rs`, `job_workers.rs`, `glass_scene.rs`, `cull_area.rs`, `hair.rs`, `phone_exposure.rs`, `loading_draw.rs`, `entity_components.rs`) have all been ported in Tier 3 (`43b8122..7d36820`). Only these 3 follow-up candidates remain:
 
-- `spin_fixes.rs`
-- `tupdate.rs`
-- `job_workers.rs`
-- `glass_scene.rs`
-- `cull_area.rs`
-- `hair.rs`
-- `phone_exposure.rs`
-- `x3d_fixes.rs` (#2–#4)
-- `loading_draw.rs`
-- `entity_components.rs`
+- `x3d_fixes.rs` (#2–#4: `fwPool` recursive `CRITICAL_SECTION` guard, null interior AABB scan, early `global_cbuf_upload`; #1 `job_contexts` stays dropped due to `batch_contexts.rs` collision)
+- RDNA 4 FSR FG Proxy + Hudless (`fsrfg_proxy.rs`, `hudless.rs`)
+- RT local shadows unpack & secondary-pass composite (`rt_shadows.rs`, `rt_local_shadows.rs`)
 
 ---
 

@@ -510,6 +510,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         },
         Target::HdrPaperWhite => larp_gpu::hdr::parse_paper_white(&text).map(f64::from),
         Target::ColorFilter => parse_color_filter_env(&text),
+        Target::Controller(_) => None,
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -610,6 +611,7 @@ fn ours(def: &Setting, value: Option<f64>) {
             advisor::set_mode(advisor::Mode::from_setting(value));
         }
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
+        Target::Controller(_) => {}
     }
 }
 
@@ -676,6 +678,7 @@ fn ours_status(def: &Setting) -> String {
         | Target::PanelKey(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
+        Target::Controller(_) => String::new(),
     }
 }
 
@@ -1187,6 +1190,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::StickSensitivity(_)
             | Target::StickCurve(_)
             | Target::PerfAlerts => None,
+            Target::Controller(_) => None,
         }
     }
 }
@@ -1249,6 +1253,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::StickSensitivity(_)
             | Target::StickCurve(_)
             | Target::PerfAlerts => {}
+            Target::Controller(_) => {}
         }
     }
 }

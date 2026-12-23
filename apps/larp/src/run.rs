@@ -66,6 +66,16 @@ fn start_pgo_flusher() {
     });
 }
 
+pub fn remember_window(exe: &Path) {
+    larp_hle::modules::lifecycle::wait_for_previous();
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    let file = match larp_core::Config::load() {
+        Ok(cfg) => cfg.data_dir.join("window.ini"),
+        Err(_) => dir.join("window.ini"),
+    };
+    larp_gpu::windowplace::remember_in(file);
+}
+
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
@@ -203,7 +213,7 @@ pub fn run(
     larp_gpu::dlss::nr::begin_run(temp.with_file_name("nr-session.lock"), crate::BUILD_ID);
     // Host device creation (including upscaler setup) can map driver caches
     // before the title has a chance to reserve its 32-bit graphics heap.
-    larp_hle::modules::xmem::reserve_low4g_cushion();
+    let _ = larp_hle::modules::xmem::reserve_low4g_cushion();
     // Issue #121 / #96: prevent Windows display sleep and screensavers while playing
     // (especially on gamepad / cutscenes where no mouse/keyboard events arrive).
     struct SleepInhibitGuard;

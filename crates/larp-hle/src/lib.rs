@@ -49,6 +49,10 @@ pub mod uicursorprobe;
 pub mod vehicle;
 pub mod water_order;
 
+#[cfg(test)]
+#[path = "../../../scripts/tests/title_image.rs"]
+mod title_image;
+
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use larp_gpu::bvh;

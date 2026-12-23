@@ -109,6 +109,7 @@ pub mod list;
 #[cfg(feature = "diagnostics")]
 mod loopreport;
 pub mod object;
+mod gamedisplay;
 mod outputrate;
 pub mod overlay;
 mod perf_flags;
@@ -164,6 +165,7 @@ mod vmcalls;
 mod watch;
 pub mod wcheap;
 pub mod wcdemand;
+pub mod windowplace;
 #[cfg(feature = "diagnostics")]
 mod writers;
 

@@ -170,6 +170,10 @@ impl PartialOrd for SemVer {
     }
 }
 
+pub(crate) fn compare_versions(current: &str, latest: &str) -> Option<std::cmp::Ordering> {
+    Some(parse_semver(current)?.cmp(&parse_semver(latest)?))
+}
+
 fn parse_semver(raw: &str) -> Option<SemVer> {
     let trimmed = raw.trim();
     let stripped = trimmed

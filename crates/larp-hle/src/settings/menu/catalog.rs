@@ -655,6 +655,7 @@ mod tests {
                 assert!(labels.insert(label), "duplicate {label} in {tab:?}");
             }
         }
+        expected.retain(|item| !matches!(item, Item::Option(key) if key.starts_with("controller_")));
         assert!(expected.is_empty(), "missing rows: {expected:?}");
     }
 

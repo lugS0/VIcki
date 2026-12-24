@@ -3,6 +3,7 @@ import math
 import time
 
 VIEWS = {
+    "entities": "Read both native test entities, independent receipts, cooldown and saved state.",
     "nativeassets": "Read Playground provider names, exact 64-bit keys and streaming states.",
     "object": "Native model, pose, freeze state, streaming, saved plan and lifecycle evidence.",
     "player": "Character, position, velocity and world conditions.",
@@ -52,6 +53,18 @@ TRAVEL = {
 }
 REGISTERED = {"spawncase": ("six_playground_case", "340650a609eb6958"),
               "spawnsupply": ("six_playground_supply", "84d7e5e80f73e652")}
+ENTITIES = {
+    "spawnpair": "Request both registered test props side by side.",
+    "inspectleft": "Inspect the tall case while the supply case stays put.",
+    "inspectright": "Inspect the supply case while the tall case stays put.",
+    "moveleft": "Move the tall case and verify the supply case is unchanged.",
+    "consumeleft": "Consume the tall case without awarding loot and check its cooldown.",
+    "respawnleft": "Wait for the cooldown and verify a fresh tall case in place.",
+    "keeppair": "Include both placements in the next game save.",
+    "restorepair": "Restore the two retained placements near the player.",
+    "removepair": "Remove the live pair without forgetting saved placements.",
+    "forgetpair": "Forget the inactive pair in memory for the next game save.",
+}
 OBJECTS = {
     "spawncase": "Spawn the registered tall case and check the exact native model.",
     "spawnsupply": "Spawn the registered low supply case and check the exact native model.",
@@ -68,6 +81,7 @@ OBJECTS = {
     "forgetobject": "Forget only the inactive native crate placement in memory.",
 }
 AUTOMATION = {
+    **ENTITIES,
     **OBJECTS,
     "spawnvehicle": "Spawn one validation replica of the last observed car eight metres ahead on clear ground.",
     "removevehicle": "Request demo vehicle removal. Verify release of its ID only. Driven cars may persist.",
@@ -115,6 +129,8 @@ AUTOMATION = {
 }
 SUITES = {"registered_objects": ["spawncase", "inspectobject", "removeobject",
                                    "spawnsupply", "inspectobject", "moveobject", "removeobject"],
+          "entity_pair": ["spawnpair", "inspectleft", "inspectright", "moveleft",
+                          "consumeleft", "respawnleft", "removepair"],
           "native_object": ["spawnobject", "focus", "inspectobject", "moveobject", "removeobject"],
           "custom_object": ["spawncustom", "focus", "inspectobject", "moveobject", "removeobject"],
           "scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
@@ -134,6 +150,11 @@ SUITES = {"registered_objects": ["spawncase", "inspectobject", "removeobject",
           "payment_pair": ["credit1", "debit1"]}
 STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop", "openobject")))
 ACKS = {**{k: ("Object queued",) for k in ("spawnobject", "spawncustom", "restoreobject", *REGISTERED)},
+        "spawnpair": ("Pair queued",), "restorepair": ("Pair restore queued",),
+        "inspectleft": ("Entity inspected",), "inspectright": ("Entity inspected",),
+        "moveleft": ("Entity move queued",), "consumeleft": ("Entity consumption queued",),
+        "respawnleft": ("Entity respawn queued",), "keeppair": ("Pair retained",),
+        "removepair": ("Pair removal queued",), "forgetpair": ("Pair forgotten",),
         **{k: ("Object update queued",) for k in ("moveobject", "thawobject", "freezeobject")},
         "inspectobject": ("Crate inspected",), "openobject": ("Physical spawn queued",),
         "removeobject": ("Object removal queued",), "keepobject": ("Placement retained",),
@@ -235,7 +256,7 @@ def inspect(state, name, idle, automation):
     base["actor"] = frame.get("actor")
     if name == "nativeassets":
         return base | {"assets": dig(state, "diagnostics", "object", "assets")}
-    if name in ("permit", "props", "object"):
+    if name in ("permit", "props", "object", "entities"):
         return base | {name: dig(state, "diagnostics", name)}
     if name == "clock":
         return base | {"time": frame.get("time"), "paused": frame.get("clock_paused"), "host": state.get("host")}
@@ -278,6 +299,8 @@ def inspect(state, name, idle, automation):
     for command, (name, model) in REGISTERED.items():
         if not asset_ready(obj, name, model):
             actions = [s for s in actions if s != command]
+    if not pair_available(state):
+        actions = [s for s in actions if s not in ENTITIES]
     if dig(state, "diagnostics", "props", "enabled") is not True:
         actions = [s for s in actions if s not in CRATES]
     if dig(state, "diagnostics", "permit", "ready") is not True:
@@ -646,6 +669,147 @@ def asset_ready(obj, name, model):
     return row.get("status") == 3 and row.get("model") == model
 
 
+SIDES = ("left", "right")
+
+
+def pair_available(state):
+    data = dig(state, "diagnostics", "entities") or {}
+    return (type(data.get("saved")) is bool and all(
+        dig(data, side, "stage") not in (None, "disabled", "uncertain")
+        and asset_ready(dig(state, "diagnostics", "object"), name, model)
+        for side, (name, model) in zip(SIDES, REGISTERED.values())))
+
+
+def pair_identity(state):
+    """Pin both slots. Exclude elapsed timers and sample counters."""
+    data = dig(state, "diagnostics", "entities") or {}
+    fields = ("stage", "serial", "model_key", "position", "heading", "verified",
+              "changes", "inspections", "consumed")
+    plans = [{k: v for k, v in plan.items() if k != "cooldown_ms"}
+             for plan in data.get("placements") or []]
+    return (data.get("saved"), plans, *(dig(data, side, key) for side in SIDES for key in fields))
+
+
+def live_entity(row, side):
+    return (row.get("stage") == "present" and row.get("verified") is True
+            and type(row.get("serial")) is int and row["serial"] > 0
+            and row.get("model_key") == REGISTERED["spawncase" if side == "left" else "spawnsupply"][1]
+            and row.get("consumed") is False)
+
+
+def guard_pair(step, state, unavailable):
+    if not pair_available(state):
+        raise unavailable("Need both registered entity fixtures and a healthy entity service")
+    data = state["diagnostics"]["entities"]
+    left, right = data["left"], data["right"]
+    if data.get("clearing"):
+        raise unavailable("Entity cleanup pending")
+    if step in ("spawnpair", "restorepair", "forgetpair"):
+        if (any(r["stage"] not in ("ready", "idle", "removed", "refused") for r in (left, right))
+                or data["saved"] != (step != "spawnpair")):
+            raise unavailable("Check inactive pair and retained placements")
+        return
+    if not live_entity(right, "right"):
+        raise unavailable("Missing verified right entity")
+    if step == "respawnleft":
+        if (left.get("consumed") is not True or left["stage"] != "removed"
+                or type(left.get("cooldown_ms")) is not int or left["cooldown_ms"] != 0):
+            raise unavailable("Need a consumed left entity with expired cooldown")
+    elif step == "removepair" and left["stage"] == "removed":
+        return
+    elif not live_entity(left, "left") or left["serial"] == right["serial"]:
+        raise unavailable("Need two distinct verified entities")
+    if step == "keeppair" and data["saved"]:
+        raise unavailable("Pair is already retained")
+    if step == "consumeleft" and not left.get("inspections"):
+        raise unavailable("Inspect the tall case first")
+
+
+def xy_distance(a, b):
+    return math.hypot(*(a[k] - b[k] for k in "xy"))
+
+
+def same_pose(entity, point, heading):
+    return (xy_distance(entity["position"], point) < 0.18
+            and abs(entity["position"]["z"] - point["z"]) < 0.65
+            and abs((entity["heading"] - heading + 180) % 360 - 180) < 3)
+
+
+def plans_match(data):
+    plans = data.get("placements")
+    return (isinstance(plans, list) and len(plans) == 2 and all(
+        plan["model"] == int(model, 16) and plan["consumed"] is data[side]["consumed"]
+        and same_pose(data[side], plan["point"], plan["heading"])
+        for side, plan, (_, model) in zip(SIDES, plans, REGISTERED.values())))
+
+
+def pair_proof(step, before, after):
+    old = dig(before, "diagnostics", "entities")
+    now = dig(after, "diagnostics", "entities")
+    evidence = {"entities": now}
+    if not pair_available(after):
+        return "uncertain", evidence
+    if step == "forgetpair":
+        if (old["saved"] and not now["saved"] and now.get("placements") is None
+                and all(now[k]["stage"] in ("idle", "ready", "removed", "refused") for k in SIDES)):
+            return "pass", evidence
+        return None
+    creating = step in ("spawnpair", "restorepair")
+    previous_ids = {old[k]["serial"] for k in SIDES}
+    left, right = now["left"], now["right"]
+    consumed = step == "restorepair" and dig(old, "placements", 0, "consumed") is True
+    for side in SIDES:
+        a, b = old[side], now[side]
+        if b["stage"] == "refused":
+            return "fail", evidence
+        fresh = creating or (step == "respawnleft" and side == "left")
+        if not fresh and a["serial"] != b["serial"]:
+            return "uncertain", evidence
+        if step == "removepair" or side == "left" and (consumed or step == "consumeleft"):
+            if b["stage"] != "removed" or b.get("verified") is not False:
+                return None
+            if b.get("reason", 0) or b["model_key"] != REGISTERED["spawncase" if side == "left" else "spawnsupply"][1]:
+                return "uncertain", evidence
+            continue
+        if b["stage"] != "present" or b.get("verified") is not True:
+            return None
+        if not live_entity(b, side) or fresh and b["serial"] in previous_ids:
+            return "uncertain", evidence
+        if not fresh and not (side == "left" and step == "moveleft"):
+            if b["changes"] != a["changes"] or not same_pose(b, a["position"], a["heading"]):
+                return "uncertain", evidence
+            if step != "inspect" + side and a["inspections"] != b["inspections"]:
+                return "uncertain", evidence
+    if left["serial"] == right["serial"]:
+        return "uncertain", evidence
+    if now["saved"] != (step == "keeppair" or old["saved"]):
+        return None
+    if now["saved"] and not plans_match(now):
+        return "fail", evidence
+    if step == "restorepair" and not plans_match(now | {"placements": old["placements"]}):
+        return "fail", evidence
+    if creating:
+        ok = 2 <= xy_distance(left["position"], right["position"]) <= 5
+    elif step in ("inspectleft", "inspectright"):
+        side = step.removeprefix("inspect")
+        ok = now[side]["inspections"] == old[side]["inspections"] + 1
+    elif step == "moveleft":
+        a = old["left"]
+        ok = (left["changes"] == a["changes"] + 1
+              and 0.45 < xy_distance(left["position"], a["position"]) < 0.85
+              and xy_distance(left["position"], right["position"]) > xy_distance(a["position"], right["position"])
+              and abs((left["heading"] - a["heading"]) % 360 - 30) < 4)
+    elif step == "consumeleft":
+        ok = (left["consumed"] is True and 0 < left["cooldown_ms"] <= 4000
+              and same_pose(left, old["left"]["position"], old["left"]["heading"]))
+    elif step == "respawnleft":
+        ok = (old["left"]["cooldown_ms"] == 0 and left["consumed"] is False
+              and same_pose(left, old["left"]["position"], old["left"]["heading"]))
+    else:
+        ok = True
+    return ("pass", evidence) if ok else None
+
+
 def object_proof(step, before, after):
     old = dig(before, "diagnostics", "object") or {}
     now = dig(after, "diagnostics", "object") or {}
@@ -715,6 +879,8 @@ def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
         return None
+    if step in ENTITIES:
+        return pair_proof(step, before, after)
     if step in OBJECTS:
         return object_proof(step, before, after)
     if step in (*VEHICLE, "focus", "watchdrop"):
@@ -864,6 +1030,7 @@ def run(steps, first, read, send, idle, unavailable):
     seen = first["seq"]
     start = time.monotonic()
     prop_serial = None
+    pair = None
     collected = None
 
     def observe():
@@ -910,6 +1077,20 @@ def run(steps, first, read, send, idle, unavailable):
                         raise unavailable("Waiting for same-slot save after payment. Next request not sent")
                     time.sleep(0.15)
             before = current()
+            if step in ENTITIES:
+                if pair is not None and pair != pair_identity(before):
+                    raise unavailable("Entity pair changed between steps")
+                if step == "respawnleft":
+                    pinned = pair_identity(before)
+                    deadline = time.monotonic() + 6
+                    while dig(before, "diagnostics", "entities", "left", "cooldown_ms"):
+                        if time.monotonic() >= deadline:
+                            raise unavailable("Entity cooldown still active. No respawn sent")
+                        time.sleep(0.12)
+                        before = current()
+                        if pinned != pair_identity(before):
+                            raise unavailable("Entity pair changed during cooldown")
+                guard_pair(step, before, unavailable)
             if step in CRATES or step in PERMITS:
                 guard_feature(step, before, unavailable)
             if step == "openobject":
@@ -954,15 +1135,18 @@ def run(steps, first, read, send, idle, unavailable):
                 else:
                     if step in LOOK:
                         time.sleep(0.54)
-                    timeout = 16 if step in OBJECTS else 10 if step in (*PREVIEWS, *PHYSICAL, *VEHICLE) else 5
+                    timeout = 16 if step in OBJECTS or step in ENTITIES else 10 if step in (*PREVIEWS, *PHYSICAL, *VEHICLE) else 5
                     deadline = time.monotonic() + {"focus": 15, "watchdrop": 25}.get(step, timeout)
                     pending = None
                     while time.monotonic() < deadline:
-                        outcome = proof(step, before, current())
+                        after = current()
+                        outcome = proof(step, before, after)
                         if outcome and outcome[0] == "pending":
                             pending = outcome[1]
                         elif outcome:
                             row.update(status=outcome[0], evidence=outcome[1])
+                            if step in ENTITIES and outcome[0] == "pass":
+                                pair = pair_identity(after)
                             if step in PHYSICAL and outcome[0] == "pass":
                                 prop_serial = outcome[1]["physical"].get("serial")
                                 if step == "collectprop":

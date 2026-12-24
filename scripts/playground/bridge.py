@@ -666,6 +666,10 @@ class Bridge:
             if not live or any(old.get(k) != live.get(k) for k in
                                ("serial", "stage", "verified", "changes", "saved", "opened", "inspections", "model_key", "assets")):
                 raise Unavailable("Native object changed before submission")
+        if step in experiments.ENTITIES:
+            experiments.guard_pair(step, fresh, Unavailable)
+            if experiments.pair_identity(state) != experiments.pair_identity(fresh):
+                raise Unavailable("Entity pair changed before submission")
         if step == "openobject":
             experiments.guard_prop("spawnbag", fresh, Unavailable)
         if step in experiments.AUTOMATION and not self.automated(fresh):

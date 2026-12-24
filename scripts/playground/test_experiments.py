@@ -16,6 +16,94 @@ e = b.experiments
 
 
 class Tests(unittest.TestCase):
+    def pair(self, serial=1, **fields):
+        assets = {n: {"model": m, "status": 3} for n, m in e.REGISTERED.values()}
+        rows = dict(saved=False, placements=None)
+        for i, (side, (_, model)) in enumerate(zip(e.SIDES, e.REGISTERED.values())):
+            rows[side] = dict(serial=serial + i if serial else 0, model_key=model,
+                              verified=bool(serial), stage="present" if serial else "idle",
+                              position=dict(x=3 * i, y=4, z=1), heading=350,
+                              changes=1, inspections=0, consumed=False, cooldown_ms=0)
+            rows[side].update(fields.get(side, {}))
+        if fields.get("saved"):
+            rows["saved"] = True
+            rows["placements"] = [dict(model=int(r["model_key"], 16), point=r["position"],
+                                       heading=r["heading"], consumed=r["consumed"],
+                                       cooldown_ms=r["cooldown_ms"]) for r in (rows["left"], rows["right"])]
+        return self.state | dict(seq=fields.get("seq", 3), diagnostics=dict(
+            automation=True, object=dict(assets=assets), entities=rows))
+
+    def test_entity_pair_suite_waits_for_confirmation_and_cooldown(self):
+        left = dict(inspections=1)
+        right = dict(inspections=1)
+        moved = left | dict(changes=2, heading=20, position=dict(x=-.65, y=4, z=1))
+        removed = dict(stage="removed", verified=False)
+        consumed = moved | removed | dict(consumed=True, cooldown_ms=4000)
+        new = moved | dict(serial=3, changes=1)
+        start = self.pair(0)
+        calls = []
+        frames = iter(enumerate([
+            start, self.pair(right=dict(stage="creating", verified=False)), self.pair(),
+            self.pair(), self.pair(left=left), self.pair(left=left), self.pair(left=left, right=right),
+            self.pair(left=left, right=right), self.pair(left=moved, right=right),
+            self.pair(left=moved, right=right), self.pair(left=consumed, right=right),
+            self.pair(left=consumed, right=right),
+            self.pair(left=consumed | dict(cooldown_ms=15), right=right),
+            self.pair(left=consumed | dict(cooldown_ms=0), right=right), self.pair(left=new, right=right),
+            self.pair(left=new, right=right), self.pair(left=new | removed, right=right | removed),
+        ], start["seq"]))
+
+        def read():
+            seq, state = next(frames)
+            return state | dict(seq=seq)
+
+        def send(step, state):
+            calls.append(step)
+            if step == "respawnleft":
+                self.assertEqual(state["diagnostics"]["entities"]["left"]["cooldown_ms"], 0)
+            return dict(id=step, result=e.ACKS[step][0])
+
+        with patch.object(time, "sleep"):
+            report = e.run(e.SUITES["entity_pair"], start, read, send, lambda _: True, b.Unavailable)
+        self.assertEqual(report["status"], "pass", report)
+        self.assertEqual(calls, e.SUITES["entity_pair"])
+        self.assertIn("entity_pair", e.inspect(start, "capabilities", True, True)["suites"])
+        self.assertNotIn("entity_pair", e.inspect(self.state, "capabilities", True, True)["suites"])
+        self.assertEqual(e.inspect(start, "entities", True, False)["entities"], start["diagnostics"]["entities"])
+
+    def test_pair_identity_model_and_sibling_must_survive(self):
+        old = self.pair()
+        for bad in (dict(serial=1), dict(serial=4), dict(inspections=2), dict(changes=2),
+                    dict(model_key="other"), dict(position=dict(x=4, y=4, z=1))):
+            after = self.pair(seq=4, left=dict(inspections=1), right=bad)
+            self.assertEqual(e.proof("inspectleft", old, after)[0], "uncertain")
+            with patch.object(self.client, "snapshot", return_value=after), self.assertRaises(b.Unavailable):
+                self.client.send_step("inspectleft", old)
+        self.assertIsNone(e.proof("inspectleft", old, self.pair(seq=4)))
+        missing = self.pair(0)
+        missing["diagnostics"]["object"]["assets"].clear()
+        with self.assertRaises(b.Unavailable):
+            e.guard_pair("spawnpair", missing, b.Unavailable)
+        consumed = self.pair(left=dict(consumed=True, stage="removed", verified=False))
+        self.assertEqual(e.proof("respawnleft", consumed, self.pair(seq=4))[0], "uncertain")
+
+    def test_pair_restore_keeps_consumed_left_and_saved_pose(self):
+        removed = dict(stage="removed", verified=False)
+        left = removed | dict(consumed=True, cooldown_ms=1000, serial=0)
+        old = self.pair(0, saved=True, left=left)
+        new = self.pair(4, seq=4, saved=True, left=left | dict(cooldown_ms=900))
+        self.assertEqual(e.proof("keeppair", self.pair(), self.pair(seq=4, saved=True))[0], "pass")
+        e.guard_pair("restorepair", old, b.Unavailable)
+        self.assertEqual(e.proof("restorepair", old, new)[0], "pass")
+        with self.assertRaises(b.Unavailable):
+            e.guard_pair("respawnleft", new, b.Unavailable)
+        e.guard_pair("removepair", new, b.Unavailable)
+        gone = self.pair(4, seq=5, saved=True, left=left, right=removed)
+        self.assertEqual(e.proof("removepair", new, gone)[0], "pass")
+        self.assertEqual(e.proof("forgetpair", gone, self.pair(0, seq=6))[0], "pass")
+        new["diagnostics"]["entities"]["right"]["position"]["x"] = 6
+        self.assertEqual(e.proof("restorepair", old, new)[0], "fail")
+
     def test_registered_objects_require_the_expected_model_before_and_after(self):
         rows = {n: {"model": m, "status": 3} for n, m in e.REGISTERED.values()}
         old = dict(seq=1, diagnostics=dict(object=dict(serial=0, stage="ready", assets=rows)))

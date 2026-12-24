@@ -189,7 +189,7 @@ This is offline evidence only. No save is restored and no action is replayed.
 
 Call `playground_experiment` with the active session from `playground_state`
 and exactly one of `suite` or `steps`. Choose `smoke`, `interaction`, `approach`,
-`preview`, `bag_inspect`, `prop_pair`, `collection_pair`, `inventory_pair` or
+`preview`, `bag_inspect`, `prop_pair`, `entity_pair`, `collection_pair`, `inventory_pair` or
 `payment_pair`. A custom sequence uses
 at most twelve fixed steps. Substitute the actual session ID.
 
@@ -592,8 +592,8 @@ Install the two [Six Playground sample pairs](https://github.com/lugS0/six-mods/
 beside `six_playground.asi` under `six_playground/native/`. Start managed
 Playground with `VODKA_NATIVE_ASSETS=1`. Use `playground_nativeassets`
 to check both keys and status 3 before starting the `registered_objects`
-suite. The suite creates and removes each model in turn. The single entity
-lease is independent of how many models the host has registered.
+suite. The suite uses the original single-object service to create and
+remove each model in turn.
 
 | Command | Expected model | Key |
 | --- | --- | --- |
@@ -604,3 +604,41 @@ The existing inspect, open, transform, keep, restore and removal commands
 apply to either prop. Restoring a saved placement requires its exact model.
 A missing model leaves the plan untouched. A custom spawn never substitutes
 a stock prop or uses a preview renderer.
+
+## Simultaneous native entities
+
+With both registered models loaded, stand still on foot facing clear,
+level ground outdoors. Allow about five metres ahead and three metres on
+each side. Close menus. Run `playground_experiment` with the current session.
+
+```json
+{"session":"0123456789abcdef0123456789abcdef","suite":"entity_pair"}
+```
+
+This suite creates two physical props together, checks their independent
+interactions and moves the tall case. It then consumes and respawns that
+case while checking the supply case stays in place. The final step removes
+both. This test awards no items or currency. Read `playground_entities`
+for pose, model key, serial, verification, counters, cooldown and retained
+placements. The serial identifies one live instance within this process.
+
+Each command below uses the `playground_` prefix and the current managed
+session. The last three commands require separate calls or a custom plan.
+
+| Command | Verification |
+| --- | --- |
+| `spawnpair` | Two distinct receipts for the registered tall case on the left and supply case on the right. |
+| `inspectleft`, `inspectright` | Only the selected inspection count increases. |
+| `moveleft` | The tall case moves 0.65 m away from its neighbour and turns 30 degrees. |
+| `consumeleft` | After inspection, only the tall case disappears and its four-second cooldown begins. |
+| `respawnleft` | Wait for the timer to expire, then require a fresh serial at the previous pose. |
+| `removepair` | Verify removal without discarding either retained placement. |
+| `keeppair` | Retain both verified placements in memory for the next game save. |
+| `restorepair` | While nearby, re-create active props from the saved pair. A consumed case stays absent until explicitly respawned. |
+| `forgetpair` | Clear the inactive pair in memory for the next game save. |
+
+Only a game save persists changes. To test persistence, use `spawnpair`
+and `keeppair`, then wait for a game save. After reloading near the site,
+use `restorepair` and compare the placements. To clean up, use `removepair`
+followed by `forgetpair`. Stop on an uncertain receipt and inspect both
+slots before further action.

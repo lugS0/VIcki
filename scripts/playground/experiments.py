@@ -3,6 +3,7 @@ import math
 import time
 
 VIEWS = {
+    "nativeassets": "Read Playground provider names, exact 64-bit keys and streaming states.",
     "object": "Native model, pose, freeze state, streaming, saved plan and lifecycle evidence.",
     "player": "Character, position, velocity and world conditions.",
     "clock": "Title time, pause flag and host tick freshness.",
@@ -49,7 +50,11 @@ TRAVEL = {
     "set_waypoint": "Set the managed player's map waypoint to world coordinates and check it.",
     "return_to_previous_position": "Return to the last departure point for this player in the managed world.",
 }
+REGISTERED = {"spawncase": ("six_playground_case", "340650a609eb6958"),
+              "spawnsupply": ("six_playground_supply", "84d7e5e80f73e652")}
 OBJECTS = {
+    "spawncase": "Spawn the registered tall case and check the exact native model.",
+    "spawnsupply": "Spawn the registered low supply case and check the exact native model.",
     "spawnobject": "Request one temporary stock RAGE crate on level ground ahead.",
     "spawncustom": "Request the pinned six_7u_crate archetype when loaded.",
     "moveobject": "Translate the verified crate 0.8 m right and turn 45 degrees.",
@@ -108,7 +113,9 @@ AUTOMATION = {
     **{k: f"Request one checking trial of {v:+} dollars." for k, v in PAYMENTS.items()},
     **{k: f"Request {v:+} unit of an eligible carried item." for k, v in UNITS.items()},
 }
-SUITES = {"native_object": ["spawnobject", "focus", "inspectobject", "moveobject", "removeobject"],
+SUITES = {"registered_objects": ["spawncase", "inspectobject", "removeobject",
+                                   "spawnsupply", "inspectobject", "moveobject", "removeobject"],
+          "native_object": ["spawnobject", "focus", "inspectobject", "moveobject", "removeobject"],
           "custom_object": ["spawncustom", "focus", "inspectobject", "moveobject", "removeobject"],
           "scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
           "crate_pair": ["spawncrates", "inspectcrate", "clearcrate"],
@@ -126,7 +133,7 @@ SUITES = {"native_object": ["spawnobject", "focus", "inspectobject", "moveobject
           "inventory_pair": ["addunit", "removeunit"],
           "payment_pair": ["credit1", "debit1"]}
 STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop", "openobject")))
-ACKS = {**{k: ("Object queued",) for k in ("spawnobject", "spawncustom", "restoreobject")},
+ACKS = {**{k: ("Object queued",) for k in ("spawnobject", "spawncustom", "restoreobject", *REGISTERED)},
         **{k: ("Object update queued",) for k in ("moveobject", "thawobject", "freezeobject")},
         "inspectobject": ("Crate inspected",), "openobject": ("Physical spawn queued",),
         "removeobject": ("Object removal queued",), "keepobject": ("Placement retained",),
@@ -226,6 +233,8 @@ def inspect(state, name, idle, automation):
     frame = state.get("frame") or {}
     base = {key: state.get(key) for key in ("session", "seq", "utc_ms", "ready")}
     base["actor"] = frame.get("actor")
+    if name == "nativeassets":
+        return base | {"assets": dig(state, "diagnostics", "object", "assets")}
     if name in ("permit", "props", "object"):
         return base | {name: dig(state, "diagnostics", name)}
     if name == "clock":
@@ -264,8 +273,11 @@ def inspect(state, name, idle, automation):
     obj = dig(state, "diagnostics", "object") or {}
     if obj.get("stage") in (None, "disabled", "uncertain"):
         actions = [s for s in actions if s not in OBJECTS]
-    elif obj.get("stream") != 3:
+    elif obj.get("legacy_stream", obj.get("stream")) != 3:
         actions = [s for s in actions if s != "spawncustom"]
+    for command, (name, model) in REGISTERED.items():
+        if not asset_ready(obj, name, model):
+            actions = [s for s in actions if s != command]
     if dig(state, "diagnostics", "props", "enabled") is not True:
         actions = [s for s in actions if s not in CRATES]
     if dig(state, "diagnostics", "permit", "ready") is not True:
@@ -629,6 +641,11 @@ def feature_proof(step, before, after):
     return None
 
 
+def asset_ready(obj, name, model):
+    row = dig(obj, "assets", name) or {}
+    return row.get("status") == 3 and row.get("model") == model
+
+
 def object_proof(step, before, after):
     old = dig(before, "diagnostics", "object") or {}
     now = dig(after, "diagnostics", "object") or {}
@@ -636,7 +653,7 @@ def object_proof(step, before, after):
     serial = now.get("serial")
     if type(serial) is not int or type(old.get("serial")) is not int:
         return None
-    creating = step in ("spawnobject", "spawncustom", "restoreobject")
+    creating = step in ("spawnobject", "spawncustom", "restoreobject", *REGISTERED)
     if serial != old["serial"] + int(creating):
         return None if creating and serial == old["serial"] else ("uncertain", evidence)
     stage = now.get("stage")
@@ -652,13 +669,26 @@ def object_proof(step, before, after):
         return None
     if creating:
         plan = old.get("saved") or {}
-        custom = step == "spawncustom" or step == "restoreobject" and plan.get("custom")
+        custom = step in ("spawncustom", *REGISTERED) or step == "restoreobject" and plan.get("custom")
+        target = REGISTERED.get(step)
+        if step == "restoreobject" and plan.get("asset"):
+            target = next((pair for pair in REGISTERED.values() if pair[0] == plan["asset"]), None)
+            if target is None:
+                return "fail", evidence
+        if target:
+            name, model = target
+            if (not asset_ready(old, name, model) or not asset_ready(now, name, model)
+                    or now.get("asset") != name or now.get("model_key") != model):
+                return "fail", evidence
+        elif now.get("asset") is not None:
+            return "fail", evidence
         ok = (now.get("model") == ("custom" if custom else "stock") and now.get("frozen") is True
               and (not custom or now.get("stream") == 3))
         if step == "restoreobject":
             ok = ok and now.get("kept") and now.get("opened") == plan.get("opened") and now.get("saved") == plan
         return ("pass" if ok else "fail"), evidence
-    if now.get("model") != old.get("model") or old.get("verified") is not True:
+    if (any(now.get(k) != old.get(k) for k in ("model", "asset", "model_key"))
+            or old.get("verified") is not True):
         return "uncertain", evidence
     if step == "openobject":
         if now.get("opened") and old.get("opened") is False:

@@ -1,17 +1,129 @@
-# Native streaming in Playground
+# Native asset registration v1
 
-The Windows Playground build can test a new drawable and its archetype under
+A directly loaded Windows x64 plugin can register multiple new RAGE prop
+models. Each model has its own drawable and map types store entry. RAGE
+streams the resources, renders entities and handles collision. Existing
+[replacement providers](asset-mods.md) keep their own interface.
+
+This experimental API supports the verified 1.0.2.1 adapter and decoded
+RSC8 prop pairs. It currently excludes vehicles, standalone texture
+dictionaries, maps with multiple archetypes and hot reload. Registration
+makes a model available. A gameplay plugin still needs to request the
+model, create the entity and manage interactions and entity lifetime.
+
+## Install a provider
+
+Enable native mods and set `VODKA_NATIVE_ASSETS=1` in the runtime process
+environment. Without that flag the host skips the new providers. Only use
+trusted local plugins and files. The plugin supplies its own pins, so they
+detect unexpected file changes but do not authenticate the publisher.
+
+~~~text
+mods/
+  garage.asi
+  garage/
+    native/
+      garage_case.zdr
+      garage_case.ztyp
+      garage_toolbox.zdr
+      garage_toolbox.ztyp
+~~~
+
+The host uses the absolute parent directory of the loaded plugin. Name
+each model `<plugin_stem>_<local>`. Use lowercase ASCII identifiers starting
+with a letter. Digits and single internal underscores are allowed. The
+entire name fits in 63 bytes. Paths must be ASCII and at most 250 bytes.
+Avoid hard links, symlinks and junctions. Each file is at most 32 MiB.
+The host keeps verified files open for reading until exit.
+
+## Declare a batch
+
+Use [vodka_mod_api::native_assets](../crates/vodka-mod-api/src/native_assets.rs).
+The optional export runs once on startup. Emit at most eight assets per
+plugin and 32 assets total. Return false to decline the batch. Never retain
+the host context, the sink or a pointer to a descriptor across the call.
+Never unwind across the boundary.
+
+~~~rust
+use core::ffi::c_void;
+use vodka_mod_api::native_assets::{AssetV1, Emit};
+
+// Replace the example byte arrays with SHA-256 digests from a trusted build.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn vodka_native_assets_v1(ctx: *mut c_void, emit: Emit) -> bool {
+    for (name, dr, typ) in [
+        ("garage_case", [1; 32], [2; 32]),
+        ("garage_toolbox", [3; 32], [4; 32]),
+    ] {
+        let Some(row) = AssetV1::new("garage", name, dr, typ) else { return false };
+        if !unsafe { emit(ctx, &row) } { return false }
+    }
+    true
+}
+~~~
+
+For C callers the ABI uses the Windows x64 calling convention and
+one-byte booleans. The descriptor is 152 bytes. Zero-fill unused name
+bytes. Hash the lowercase ASCII name without its extension or terminator.
+
+~~~c
+#include <stdint.h>
+#include <stdbool.h>
+typedef struct {
+    uint32_t size, version;             // 152, 1
+    uint64_t model;                     // MurmurHash3 x64 128 low word, seed 0
+    uint32_t short_key, name_len;       // Jenkins one-at-a-time, byte count
+    uint8_t name[64], drawable[32], archetype[32];
+} AssetV1;
+typedef bool (*Emit)(void *, const AssetV1 *);
+__declspec(dllexport) bool vodka_native_assets_v1(void *, Emit);
+typedef uint32_t (*Status)(uint64_t);
+~~~
+
+## Observe registration
+
+Resolve `vodka_native_asset_status_v1` from the process executable and
+pass the model key. Older builds may omit the symbol. Poll on later
+updates with a bounded deadline. Blocking the update thread prevents
+registration. If updates stop, consumers need their own timeout.
+
+| Value | State | Meaning |
+| --- | --- | --- |
+| 0 | Unavailable | Missing declaration, disabled provider or unsupported host |
+| 1 | Verified | File and descriptor preflight passed |
+| 2 | Requested | The title received a store request |
+| 3 | Loaded | All stores for this provider have loaded |
+| 4 | Rejected | Validation, registration or timeout failure |
+
+The host checks both hashes, file headers, embedded identity, matching
+GUIDs, physics dictionary, bounding box and sphere. The map types file
+must expose exactly one base drawable archetype without extensions.
+The game still validates native model availability. After loading, request
+the model through the game, wait for it to stream, then verify the created
+entity reports the same key. Keep status and spawn receipts separate.
+
+Duplicate names or either hash, replacement-provider conflicts and occupied
+game slots refuse a batch. Earlier accepted models keep their identity.
+Status is per key, so a duplicate provider cannot infer ownership from
+another provider's successful status. The host validates the whole batch
+before submitting its first member. Game registrations cannot be rolled
+back atomically. If a later submit fails, stop using that batch and restart.
+Removing an entity does not unload its type store.
+
+## Original Playground compatibility
+
+The original Windows Playground path can still test a new drawable and its archetype under
 the single name `six_7u_crate`. The game owns the streaming slots, model,
 entity and rendering. The host registers the pair. A separate Playground
 plugin requests the model and manages the test entity. No stock model,
 placeholder or overlay stands in for a missing resource.
 
-This is an opt-in experiment for a copied save. Regular builds omit the
-adapter. [Existing asset providers](asset-mods.md) keep their current ABI.
+This is an opt-in experiment for a copied save. Regular builds omit this
+legacy path. [Existing asset providers](asset-mods.md) keep their current ABI.
 The probe does not accept arbitrary paths, model names or plugin-supplied
 registration commands.
 
-## Setup
+### Legacy setup
 
 Build the Windows MSVC runtime with `playground-camera` and stage it as
 `vodka-playground.exe` through the managed Playground workflow. Use the
@@ -46,7 +158,7 @@ Digest pins detect changes in transit. They cannot establish whether the
 builder or a resource's internal structures are trustworthy. Never derive
 the expected pins from untrusted incoming files.
 
-## What the host checks
+### Legacy registration checks
 
 1. The executable image and streaming entry point match the supported
    adapter. Both files pass SHA-256, RSC8 header, segment size and graphics

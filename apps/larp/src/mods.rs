@@ -64,7 +64,7 @@ fn load_library(path: &Path, providers: &mut Vec<Provider>) -> Result<(), u32> {
             providers.push(provider);
         }
         // SAFETY: discovery is synchronous and these modules stay resident.
-        unsafe { assets::discover(handle, file_stem(path)) };
+        unsafe { assets::discover(handle, path, file_stem(path)) };
         // SAFETY: the optional named metadata provider stays resident as well.
         unsafe { loose::discover(handle, file_stem(path)) };
         // SAFETY: the same lifetime covers the optional text export.

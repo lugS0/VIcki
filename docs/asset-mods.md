@@ -4,6 +4,7 @@ These experimental Windows x64 interfaces complement [texture pool ranges](textu
 
 | Use case | Path | Limits |
 | --- | --- | --- |
+| A new independent native prop | [Register a drawable and archetype pair](native-streaming.md) | Windows opt-in, one base prop per pair |
 | A model, prop or other streamed resource whose size may change | Supply a loose, uncompressed RSC8 file when the title registers the original | Existing streaming identity, resource type and version must match |
 | An edit to a decoded metadata or UI block | Supply stock and replacement bytes before the title starts | Same length and exact match on every read |
 | A PSIN metadata file whose size may change | Offer a verified loose file to the title's named read-only device | Requires a matching virtual path and an existing `.zmt` file |
@@ -11,7 +12,7 @@ These experimental Windows x64 interfaces complement [texture pool ranges](textu
 | A new plain label | [Register a namespaced key](#additive-labels) | Fallback after the title searches the requested tables |
 | A fixed encoded texture pool range | Use the separate texture export | Existing pool layout only |
 
-There is no general file-system redirect or hot reload. This version cannot register new objects, resize arbitrary data tables, replace audio or coordinate cross-file transactions. Additional formats need their own content validation and game tests. Restart to remove, add or update providers. Avoid a second plugin intercepting the same resource registration routine.
+There is no general file-system redirect or hot reload. This version cannot resize arbitrary data tables, replace audio or coordinate cross-file transactions. Additional formats need their own content validation and game tests. Restart to remove, add or update providers. Avoid a second plugin intercepting the same resource registration routine.
 
 ## ABI
 

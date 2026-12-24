@@ -133,6 +133,11 @@ pub(super) unsafe fn initialize(module: *mut c_void, path: &Path) -> bool {
 
 pub(crate) fn ready(tick_installed: bool) {
     let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if active.is_empty() && tick_installed && crate::mods::assets::native_assets_pending() {
+        game_events::publish(&[]);
+        larp_hle::modules::lifecycle::set_closing_observer(game_events::close);
+        game_events::start();
+    }
     if !active.is_empty() {
         if tick_installed {
             game_events::publish(&active);

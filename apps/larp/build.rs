@@ -34,6 +34,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/shader_output.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/EXPORT:vodka_native_asset_status_v1");
         #[cfg(feature = "playground-camera")]
         for export in ["look", "gesture", "interaction", "native_crate"] {
             println!("cargo:rustc-link-arg-bins=/EXPORT:vodka_playground_{export}_v1");

@@ -16,6 +16,19 @@ e = b.experiments
 
 
 class Tests(unittest.TestCase):
+    def test_registered_objects_require_the_expected_model_before_and_after(self):
+        rows = {n: {"model": m, "status": 3} for n, m in e.REGISTERED.values()}
+        old = dict(seq=1, diagnostics=dict(object=dict(serial=0, stage="ready", assets=rows)))
+        for cmd, (name, model) in e.REGISTERED.items():
+            obj = dict(serial=1, stage="present", samples=2, frozen=True, verified=True,
+                       model="custom", asset=name, model_key=model, stream=3, assets=rows)
+            new = dict(seq=2, diagnostics=dict(object=obj))
+            self.assertEqual(e.proof(cmd, old, new)[0], "pass")
+            for key, bad in (("asset", "other_asset"), ("model_key", "0000"), ("assets", {})):
+                new["diagnostics"]["object"] = obj | {key: bad}
+                self.assertEqual(e.proof(cmd, old, new)[0], "fail")
+        self.assertEqual(e.inspect(old, "nativeassets", True, True)["assets"], rows)
+
     def test_native_object_requires_serial_identity_and_readback(self):
         def state(seq, serial, **fields):
             return {"seq": seq, "diagnostics": {"object": {"serial": serial, **fields}}}

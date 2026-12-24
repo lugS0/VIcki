@@ -156,14 +156,15 @@ impl Scheduler {
             _ => {}
         }
         STATE.set(Local::Updating);
-        let observed = self.subscribed.load(Acquire);
+        // A pure resource provider need not subscribe to game events.
+        let observed = self.subscribed.load(Acquire) || crate::mods::assets::native_assets_pending();
         let result = original();
         if observed {
             let sequence = self.sequence.fetch_add(1, Relaxed) + 1;
             self.state.record(sequence);
-            #[cfg(all(windows, feature = "playground-camera"))]
+            #[cfg(windows)]
             if self.admission.load(Acquire) & CLOSED == 0 {
-                crate::mods::assets::native_crate_tick(sequence);
+                crate::mods::assets::native_assets_tick(sequence);
             }
             let snapshot = self.listeners.load();
             if !snapshot.is_empty() {

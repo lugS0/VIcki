@@ -1,21 +1,14 @@
-//! One validation-only, additive resource pair. No stock-slot edits.
+//! Opt-in additive native resource pairs. No stock-slot edits.
 //! Collection and MapTypesStore ABI cross-checked with the local game build
 //! and VISE vise-vfs (leTiLav0, MIT). See docs/native-streaming.md.
 use super::{BASE, Collection, ORIGINAL, RAW, RAW_TABLE, Register, Resource, STREAMS};
 use std::{
-    env,
     ffi::CString,
     fs::File,
     io::Read,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
-    sync::{
-        OnceLock,
-        atomic::{
-            AtomicU32,
-            Ordering::{Acquire, Release},
-        },
-    },
+    path::Path,
+    sync::atomic::Ordering::{Acquire, Release},
 };
 
 const NAME: &str = "six_7u_crate";
@@ -35,23 +28,27 @@ const ARMED: u32 = 1;
 const REQUESTED: u32 = 2;
 const LOADED: u32 = 3;
 const REJECTED: u32 = 4;
-static STATE: AtomicU32 = AtomicU32::new(0);
-static INDEX: AtomicU32 = AtomicU32::new(INVALID);
-static FILES: OnceLock<[Pinned; 2]> = OnceLock::new();
+mod registry;
+use registry::{CATALOG, Model};
+pub(in crate::mods::assets) use registry::{discover, enabled, prepare};
+static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vodka_playground_native_crate_v1() -> u32 {
-    STATE.load(Acquire)
+pub(crate) fn pending() -> bool {
+    PENDING.load(Acquire)
 }
 
-pub(in crate::mods::assets) fn enabled() -> bool {
-    env::var("VODKA_PLAYGROUND_NATIVE_CRATE").as_deref() == Ok("1")
-        && env::var("SIX_PLAYGROUND_AUTOMATION").as_deref() == Ok("1")
-        && env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
-        && env::var("SIX_PLAYGROUND_SESSION")
-            .is_ok_and(|s| s.len() == 32 && s.bytes().all(|v| v.is_ascii_hexdigit()))
-        && env::current_exe()
-            .is_ok_and(|p| p.file_name().is_some_and(|n| n == "vodka-playground.exe"))
+#[cfg(feature = "playground-camera")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vodka_playground_native_crate_v1() -> u32 {
+    CATALOG
+        .get()
+        .filter(|c| c.legacy)
+        .map_or(0, |c| c.status(LONG))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn vodka_native_asset_status_v1(model: u64) -> u32 {
+    CATALOG.get().map_or(0, |c| c.status(model))
 }
 
 #[link(name = "bcrypt")]
@@ -66,14 +63,11 @@ unsafe extern "system" {
         out_len: u32,
     ) -> i32;
 }
-fn verified(bytes: &[u8], expected: &str) -> bool {
+fn verified(bytes: &[u8], expected: &[u8; 32]) -> bool {
     let mut digest = [0u8; 32];
     let Ok(len) = u32::try_from(bytes.len()) else {
         return false;
     };
-    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
     // SAFETY: Windows SHA-256 pseudo-handle, no key, exact slice lengths.
     unsafe {
         if BCryptHash(
@@ -89,10 +83,7 @@ fn verified(bytes: &[u8], expected: &str) -> bool {
             return false;
         }
     }
-    digest
-        .iter()
-        .enumerate()
-        .all(|(i, b)| u8::from_str_radix(&expected[i * 2..i * 2 + 2], 16) == Ok(*b))
+    &digest == expected
 }
 
 struct Pinned {
@@ -107,8 +98,48 @@ fn regular(path: &Path, dir: bool) -> Option<()> {
     (m.file_attributes() & 0x400 == 0 && if dir { m.is_dir() } else { m.is_file() }).then_some(())
 }
 
-fn pin(folder: &Path, ext: &str, hash: &str) -> Option<Pinned> {
-    let path = folder.join(format!("{NAME}.{ext}"));
+fn single_link(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    #[derive(Default)]
+    struct StandardInfo {
+        allocation: i64,
+        end: i64,
+        links: u32,
+        deleting: u8,
+        directory: u8,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            handle: *mut std::ffi::c_void,
+            class: u32,
+            info: *mut StandardInfo,
+            len: u32,
+        ) -> i32;
+    }
+    let mut info = StandardInfo::default();
+    // SAFETY: live read handle and FILE_STANDARD_INFO output for FileStandardInfo.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            1,
+            &mut info,
+            size_of::<StandardInfo>() as u32,
+        )
+    };
+    ok != 0 && info.links == 1 && info.deleting == 0 && info.directory == 0
+}
+
+fn pin(
+    folder: &Path,
+    name: &str,
+    ext: &str,
+    hash: &[u8; 32],
+    (key, long): (u32, u64),
+    validate: bool,
+) -> Option<Pinned> {
+    let path = folder.join(format!("{name}.{ext}"));
     regular(&path, false)?;
     let label = path.to_str()?;
     if label.len() > 250 || !label.is_ascii() {
@@ -116,7 +147,7 @@ fn pin(folder: &Path, ext: &str, hash: &str) -> Option<Pinned> {
     }
     let mut f = File::options().read(true).share_mode(1).open(&path).ok()?;
     let size = f.metadata().ok()?.len();
-    if !(32..=32 * 1024 * 1024).contains(&size) {
+    if !single_link(&f) || !(32..=32 * 1024 * 1024).contains(&size) {
         return None;
     }
     let mut bytes = Vec::with_capacity(size as usize);
@@ -128,13 +159,16 @@ fn pin(folder: &Path, ext: &str, hash: &str) -> Option<Pinned> {
     let sys = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
     let gfx = u32::from_le_bytes(bytes[12..16].try_into().ok()?);
     let r = Resource {
-        key: SHORT,
-        long: LONG,
+        key,
+        long,
         kind: 0,
         sys,
         gfx,
     };
     if !r.accepts(header, size) || (ext == "ztyp") != (gfx & !15 == 0) {
+        return None;
+    }
+    if validate && !super::identity::validate_archetype(&bytes, key, long) {
         return None;
     }
     Some(Pinned {
@@ -143,55 +177,6 @@ fn pin(folder: &Path, ext: &str, hash: &str) -> Option<Pinned> {
         sys,
         gfx,
     })
-}
-
-fn preflight() -> Option<[Pinned; 2]> {
-    let path = |k| env::var_os(k).map(PathBuf::from);
-    let mods = path("LARP_MODS_DIR")?;
-    let root = mods.parent()?;
-    if !mods.is_absolute()
-        || root.file_name()? != "validation-7d"
-        || mods.file_name()? != "mods"
-        || mods
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-        || path("VODKA_VALIDATION_MODS_DIR")? != mods
-        || path("LARP_DATA_DIR")? != root.join("data")
-        || path("VODKA_VALIDATION_DATA_DIR")? != root.join("data")
-    {
-        return None;
-    }
-    let folder = mods.join("six_mods").join("native");
-    for p in folder.ancestors().take(4) {
-        regular(p, true)?;
-    }
-    let providers = STREAMS.get()?;
-    if providers.lookup(SHORT, 0).is_some() || providers.lookup(0, LONG).is_some() {
-        return None;
-    }
-    Some([
-        pin(
-            &folder,
-            "zdr",
-            &env::var("VODKA_PLAYGROUND_CRATE_ZDR_SHA256").ok()?,
-        )?,
-        pin(
-            &folder,
-            "ztyp",
-            &env::var("VODKA_PLAYGROUND_CRATE_ZTYP_SHA256").ok()?,
-        )?,
-    ])
-}
-pub(in crate::mods::assets) fn prepare() {
-    if let Some(pair) = preflight()
-        && FILES.set(pair).is_ok()
-    {
-        STATE.store(ARMED, Release);
-        tracing::info!("mods: native crate pair validated");
-    } else {
-        STATE.store(REJECTED, Release);
-        tracing::warn!("mods: native crate preflight rejected");
-    }
 }
 
 // Type lookups and registrations run serially on the bound title thread.
@@ -212,10 +197,11 @@ fn map_store_identity(base: usize, module: usize, table: usize) -> bool {
 }
 
 impl Entry {
-    unsafe fn bind(base: usize, raw: Collection, p: &Pinned, map: bool) -> Result<Self> {
+    unsafe fn bind(base: usize, raw: Collection, asset: &Model, map: bool) -> Result<Self> {
         // SAFETY: the raw collection table and GetEntryIndex target were
         // checked at binding time. The path and file stay pinned.
         unsafe {
+            let p = &asset.files[map as usize];
             let bind: unsafe extern "system" fn(usize, *const i8) -> u16 =
                 std::mem::transmute(raw.slot(0x2a8));
             let id = bind(raw.object, p.path.as_ptr());
@@ -235,7 +221,9 @@ impl Entry {
                 gfx = r.gfx,
                 "mods: native crate descriptor"
             );
-            if r.kind != (if map { MAP_TYPES } else { DRAWABLE })
+            if r.key != asset.short
+                || r.long != asset.key
+                || r.kind != (if map { MAP_TYPES } else { DRAWABLE })
                 || r.sys != p.sys
                 || r.gfx != p.gfx
             {
@@ -271,8 +259,8 @@ impl Entry {
             let uses_long: unsafe extern "system" fn(usize) -> u8 =
                 std::mem::transmute(*((table + 0xc8) as *const usize));
             let hash = match uses_long(module) {
-                0 if r.key == SHORT => [3, u64::from(SHORT)],
-                1 if r.long == LONG => [4, LONG],
+                0 => [3, u64::from(asset.short)],
+                1 => [4, asset.key],
                 _ => return Err("name hash"),
             };
             if first >= INVALID {
@@ -362,9 +350,9 @@ struct Receipt {
     inserted: u8,
 }
 
-// SAFETY: called once for the verified image and process, after both files
-// are pinned. The original trampoline is never passed a stock handle.
-unsafe fn submit(base: usize, files: &[Pinned; 2]) -> Result<u32> {
+// Bind every file in this provider batch and reject occupied or aliased
+// slots before registering anything. Recheck each lookup at submission.
+unsafe fn bind_batch(base: usize, models: &[Model]) -> Result<Vec<[Entry; 2]>> {
     unsafe {
         let raw = Collection {
             object: *((base + RAW) as *const usize),
@@ -376,15 +364,33 @@ unsafe fn submit(base: usize, files: &[Pinned; 2]) -> Result<u32> {
         {
             return Err("raw collection");
         }
+        let mut pairs = Vec::with_capacity(models.len());
+        let mut handles = std::collections::BTreeSet::new();
+        for asset in models {
+            let pair = [
+                Entry::bind(base, raw, asset, false)?,
+                Entry::bind(base, raw, asset, true)?,
+            ];
+            for e in pair {
+                if !handles.insert(e.handle) || e.lookup()?.is_some() {
+                    return Err("occupied or aliased resource");
+                }
+            }
+            pairs.push(pair);
+        }
+        Ok(pairs)
+    }
+}
+
+// SAFETY: called once per model on the verified image. Both files stay
+// pinned and the trampoline is never passed a stock handle.
+unsafe fn submit(base: usize, pair: [Entry; 2]) -> Result<u32> {
+    unsafe {
         let trampoline = ORIGINAL.load(Acquire);
         if trampoline == 0 {
             return Err("registration unavailable");
         }
         let register: Register = std::mem::transmute(trampoline);
-        let pair = [
-            Entry::bind(base, raw, &files[0], false)?,
-            Entry::bind(base, raw, &files[1], true)?,
-        ];
         let global = register_pair(
             pair,
             |e| e.lookup(),
@@ -432,48 +438,84 @@ unsafe fn submit(base: usize, files: &[Pinned; 2]) -> Result<u32> {
     }
 }
 
+fn reject(batch: &[Model], reason: &str) {
+    for asset in batch {
+        asset.state.store(REJECTED, Release);
+        tracing::warn!(model=%asset.name, reason, "mods: native crate registration stopped");
+    }
+}
+
 pub(crate) fn tick(sequence: u64) {
-    let state = STATE.load(Acquire);
-    if !matches!(state, ARMED | REQUESTED) || sequence < 60 || !sequence.is_multiple_of(10) {
+    if !pending() || sequence < 60 || !sequence.is_multiple_of(10) {
         return;
     }
+    let Some(catalog) = CATALOG.get() else { return };
     let base = BASE.load(Acquire);
-    let Some(files) = FILES.get() else { return };
-    if base == 0 || sequence > 2400 {
-        STATE.store(REJECTED, Release);
-        tracing::warn!(state, "mods: native crate timed out");
-        return;
+    let mut submitted = false;
+    for batch in &catalog.batches {
+        let Some(pending) = batch
+            .iter()
+            .find(|m| matches!(m.state.load(Acquire), ARMED | REQUESTED))
+        else {
+            continue;
+        };
+        if base == 0 || sequence > 2400 {
+            reject(batch, "registration timeout");
+            continue;
+        }
+        // SAFETY: only the verified image can publish the catalog. The
+        // scheduler serializes polls on its non-reentrant title thread.
+        unsafe {
+            if *((base + 0x0764b240) as *const usize) == 0
+                || *((base + RAW) as *const usize) == 0
+                || *((base + super::REGISTRY) as *const usize) == 0
+            {
+                return;
+            }
+            if pending.state.load(Acquire) == ARMED {
+                if submitted {
+                    continue;
+                }
+                submitted = true;
+                let result=bind_batch(base,batch).and_then(|pairs|{
+                    for (asset,pair) in batch.iter().zip(pairs) {
+                        let index=submit(base,pair)?;
+                        asset.index.store(index,Release);
+                        tracing::info!(model=%asset.name, index, "mods: native crate MapTypesStore requested");
+                    }
+                    Ok(())
+                });
+                match result {
+                    Ok(()) => {
+                        for asset in batch {
+                            asset.state.store(REQUESTED, Release);
+                        }
+                    }
+                    Err(reason) => reject(batch, reason),
+                }
+            } else {
+                let loaded: unsafe extern "system" fn(u32) -> u8 =
+                    std::mem::transmute(base + 0x04e51f40);
+                if batch.iter().all(|asset| {
+                    let index = asset.index.load(Acquire);
+                    index < INVALID && loaded(index) != 0
+                }) {
+                    for asset in batch {
+                        let index = asset.index.load(Acquire);
+                        asset.state.store(LOADED, Release);
+                        tracing::info!(model=%asset.name,index, "mods: native crate MapTypesStore loaded");
+                    }
+                }
+            }
+        }
     }
-    // SAFETY: only the verified executable's install path arms this callback.
-    // The event scheduler binds one thread and suppresses nested callbacks.
-    unsafe {
-        if *((base + 0x0764b240) as *const usize) == 0
-            || *((base + RAW) as *const usize) == 0
-            || *((base + super::REGISTRY) as *const usize) == 0
-        {
-            return;
-        }
-        if state == ARMED {
-            match submit(base, files) {
-                Ok(index) => {
-                    INDEX.store(index, Release);
-                    STATE.store(REQUESTED, Release);
-                    tracing::info!(index, "mods: native crate MapTypesStore requested");
-                }
-                Err(reason) => {
-                    STATE.store(REJECTED, Release);
-                    tracing::warn!(reason, "mods: native crate registration stopped");
-                }
-            }
-        } else {
-            let index = INDEX.load(Acquire);
-            let loaded: unsafe extern "system" fn(u32) -> u8 =
-                std::mem::transmute(base + 0x04e51f40);
-            if index < INVALID && loaded(index) != 0 {
-                STATE.store(LOADED, Release);
-                tracing::info!(index, "mods: native crate MapTypesStore loaded");
-            }
-        }
+    if !catalog
+        .batches
+        .iter()
+        .flatten()
+        .any(|m| matches!(m.state.load(Acquire), ARMED | REQUESTED))
+    {
+        PENDING.store(false, Release);
     }
 }
 
@@ -500,9 +542,10 @@ mod tests {
     #[test]
     fn pin_uses_the_complete_file() {
         let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert!(verified(b"abc", hash));
-        assert!(!verified(b"abd", hash));
-        assert!(!verified(b"abc", &hash[1..]));
+        let digest = registry::digest(hash).unwrap();
+        assert!(verified(b"abc", &digest));
+        assert!(!verified(b"abd", &digest));
+        assert!(registry::digest(&hash[1..]).is_none());
     }
     #[test]
     fn either_existing_resource_blocks_the_entire_pair() {

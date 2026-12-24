@@ -585,3 +585,22 @@ loaded type store alone is insufficient.
 The lease starts at submission. Finish the test within 55 seconds.
 Stop on an uncertain result. Check the game window and logs before
 restarting validation. A verified freeze flag does not prove collision.
+
+## Registered prop checks
+
+Install the two [Six Playground sample pairs](https://github.com/lugS0/six-mods/blob/main/docs/native-archetypes.md)
+beside `six_playground.asi` under `six_playground/native/`. Start managed
+Playground with `VODKA_NATIVE_ASSETS=1`. Use `playground_nativeassets`
+to check both keys and status 3 before starting the `registered_objects`
+suite. The suite creates and removes each model in turn. The single entity
+lease is independent of how many models the host has registered.
+
+| Command | Expected model | Key |
+| --- | --- | --- |
+| `playground_spawncase` | `six_playground_case` | `340650a609eb6958` |
+| `playground_spawnsupply` | `six_playground_supply` | `84d7e5e80f73e652` |
+
+The existing inspect, open, transform, keep, restore and removal commands
+apply to either prop. Restoring a saved placement requires its exact model.
+A missing model leaves the plan untouched. A custom spawn never substitutes
+a stock prop or uses a preview renderer.

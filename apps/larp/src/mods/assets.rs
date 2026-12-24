@@ -7,8 +7,11 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 mod stream;
-#[cfg(all(windows, feature = "playground-camera"))]
-pub(crate) use stream::addon::tick as native_crate_tick;
+#[cfg(windows)]
+pub(crate) use stream::addon::{pending as native_assets_pending, tick as native_assets_tick};
+
+#[cfg(not(windows))]
+pub(crate) fn native_assets_pending() -> bool { false }
 
 type Resolve = unsafe extern "system" fn(u32, u64, u32, u32, u32, *mut u8, usize) -> usize;
 type EmitStream = unsafe extern "system" fn(*mut c_void, u32, Option<Resolve>) -> bool;
@@ -47,12 +50,21 @@ impl Streams {
 }
 
 #[cfg(windows)]
-pub(super) unsafe fn discover(module: *mut c_void, name: String) {
+pub(super) unsafe fn discover(module: *mut c_void, path: &std::path::Path, name: String) {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     // SAFETY: directly loaded resident module, versioned native ABI.
+    let native = unsafe { GetProcAddress(module, c"vodka_native_assets_v1".as_ptr().cast()) };
+    if !native.is_null() && let Some(folder) = path.parent() {
+        // SAFETY: versioned export from the same resident native plugin.
+        let query = unsafe {
+            std::mem::transmute::<*mut c_void, vodka_mod_api::native_assets::Query>(native)
+        };
+        stream::addon::discover(name.clone(), folder.to_owned(), query);
+    }
+    // SAFETY: the existing replacement provider is independent of the add-on export.
     let address = unsafe { GetProcAddress(module, c"vodka_assets_v1".as_ptr().cast()) };
     if !address.is_null() {
         let query = unsafe { std::mem::transmute::<*mut c_void, Query>(address) };
@@ -165,9 +177,9 @@ fn collect(providers: Vec<Provider>) -> (Catalog, Streams) {
 /// Called with the title's verified image hash and mapped base before startup.
 pub(crate) unsafe fn install(hash: &str, base: usize) {
     let providers = std::mem::take(&mut *PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()));
-    #[cfg(all(windows, feature = "playground-camera"))]
+    #[cfg(windows)]
     let addon = stream::addon::enabled();
-    #[cfg(not(all(windows, feature = "playground-camera")))]
+    #[cfg(not(windows))]
     let addon = false;
     if providers.is_empty() && !addon {
         return;
@@ -187,7 +199,7 @@ pub(crate) unsafe fn install(hash: &str, base: usize) {
         if !unsafe { stream::install(base) } {
             return;
         }
-        #[cfg(all(windows, feature = "playground-camera"))]
+        #[cfg(windows)]
         if addon {
             stream::addon::prepare();
         }

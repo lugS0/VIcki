@@ -664,7 +664,7 @@ class Bridge:
             old = experiments.dig(state, "diagnostics", "object") or {}
             live = experiments.dig(fresh, "diagnostics", "object") or {}
             if not live or any(old.get(k) != live.get(k) for k in
-                               ("serial", "stage", "verified", "changes", "saved", "opened", "inspections")):
+                               ("serial", "stage", "verified", "changes", "saved", "opened", "inspections", "model_key", "assets")):
                 raise Unavailable("Native object changed before submission")
         if step == "openobject":
             experiments.guard_prop("spawnbag", fresh, Unavailable)

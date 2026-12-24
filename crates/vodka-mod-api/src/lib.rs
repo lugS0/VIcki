@@ -4,6 +4,8 @@
 //! Callbacks must never unwind across the ABI.
 #![no_std]
 
+pub mod native_assets;
+
 use core::{ffi::c_void, mem::size_of, ptr};
 
 pub const ABI_VERSION: u32 = 1;

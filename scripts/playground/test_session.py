@@ -31,7 +31,7 @@ class SessionTest(unittest.TestCase):
         self.profile = self.ws / s.PROFILE
         self.root = self.profile / "playground"
         self.logs = self.profile / "logs"
-        self.target = self.ws / "six-mods/target"
+        self.target = self.ws / "six-mods/target/playground"
         self.save = self.profile / "data/slots/first"
         self.manifest = self.profile / "playground-build.json"
         self.meta = self.root / "runtime.json"
@@ -55,6 +55,8 @@ class SessionTest(unittest.TestCase):
         tested = []
         for name in s.PLUGINS.values():
             data = (name.encode() + b"A" * 110000)
+            if name == "six_core.dll":
+                data += s.VALIDATION_MARKER
             write(self.target / "release" / name, data)
             tested.append(hashlib.sha256(data).hexdigest())
         write(self.target / s.RECEIPT, "\n".join(tested).encode())
@@ -175,12 +177,20 @@ class SessionTest(unittest.TestCase):
                 s.control(self.root, "build")
             self.assertEqual(run.call_count, 1)
             self.assertIn("--offline", run.call_args.args[0])
+            self.assertIn("six-core/validation", run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(self.target))
             with self.assertRaisesRegex(RuntimeError, "tested hashes"):
                 s.control(self.root, "update")
             run.side_effect = None
             result = s.control(self.root, "build")
             self.assertEqual(list(result["built"].values()),
                              (self.target / s.RECEIPT).read_text().split())
+        self.assert_unchanged()
+
+    def test_player_core_cannot_be_certified_for_validation(self):
+        write(self.target / "release/six_core.dll", b"P" * 110000)
+        with patch.object(s.subprocess, "run"), self.assertRaisesRegex(RuntimeError, "validation build"):
+            s.control(self.root, "build")
         self.assert_unchanged()
 
     def test_start_status_and_graceful_stop(self):

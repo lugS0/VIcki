@@ -1,6 +1,6 @@
 # Six VODKA Modding API
 
-Use this guide to build a native plugin that uses host services or supplies replacement assets to Six VODKA. The runtime discovers **versioned exports on your DLL or ASI**. It supplies the callbacks, reads the original assets and applies accepted changes. A standalone provider needs neither Six Core nor a launcher installation recipe.
+Use this guide to build a native plugin that uses host services, replaces assets or registers new prop models. Six VODKA discovers **versioned exports on your DLL or ASI**. A standalone provider needs neither Six Core nor a launcher installation recipe.
 
 **Status** — Experimental v1 interfaces on the Windows x64 runtime, targeting game build `1.0.2.1`. A native Linux launcher still installs Windows game plugins. The `v1` suffix describes an individual binary contract (ABI) independently of the launcher, the game and the mod release version. Restart after adding, changing or removing a plugin.
 
@@ -13,6 +13,7 @@ Use this guide to build a native plugin that uses host services or supplies repl
 | Register a new plain label | `vodka_labels_v1` | [Additive labels](asset-mods.md#additive-labels) |
 | Replace bytes in a texture pool | `vodka_texture_ranges_v1` | [Rust example](examples/texture_provider.rs) and [pool rules](texture-mods.md) |
 | Supply a replacement model or prop | `vodka_assets_v1`, optional `vodka_asset_key64_v1` | [RSC8 and stream identities](asset-mods.md#streamed-resources) |
+| Register new physical prop models | `vodka_native_assets_v1`, `vodka_native_asset_status_v1` | [Native prop registration and C declarations](native-streaming.md) |
 | Edit an existing decoded archive request | `vodka_assets_v1` | [Decoded blocks](asset-mods.md#decoded-blocks) |
 | Supply named metadata | `vodka_loose_v1` | [PSIN and path rules](asset-mods.md#named-metadata-files) |
 | Poll the latest completed update and its freshness | [`game_state` at ready](mod-host.md#polling-game-state) | [C header](examples/vodka_mod_api.h) and [Rust SDK](../crates/vodka-mod-api/src/lib.rs) |
@@ -22,7 +23,15 @@ Use this guide to build a native plugin that uses host services or supplies repl
 | Use the Six clock snapshot, player state, wallets or interior ownership | [Six SDK and Six Core](https://github.com/lugS0/six-mods/blob/main/crates/six-sdk/src/abi.rs) | Separate optional dependency with its own ABI |
 | Declare downloads or prepare data for installation | [Launcher package format](mod-manifest.md) | Reviewed Six Mods recipes only for managed installation |
 
-For validation with Six Playground, see [live snapshots, recent events and the local MCP bridge](playground-mcp.md). The optional plugin handles these requests in a separate validation profile.
+Registration requires `VODKA_NATIVE_ASSETS=1`. RAGE streams the model
+and handles rendering and collision for its instances. The gameplay plugin
+manages creation, interactions and cleanup. The [Workshop example](https://github.com/lugS0/six-mods/tree/main/examples/six-workshop)
+combines a VODKA provider with Six Core's experimental entity service.
+
+For gameplay features, start with the [Six SDK guide](https://github.com/lugS0/six-mods/blob/main/docs/sdk-getting-started.md)
+and [support matrix](https://github.com/lugS0/six-mods/blob/main/docs/sdk-readiness.md).
+Live entity and payment tests require a separate validation build and
+copied profile. See [Playground and the MCP bridge](playground-mcp.md).
 
 ## Build a first provider
 

@@ -29,6 +29,7 @@ PLUGINS = {PROFILE + "/mods/six_core.dll": "six_core.dll",
            PROFILE + "/mods/six_playground.asi": "six_playground.dll"}
 ACTIONS = ("status", "start", "stop", "restart", "check", "backup", "build", "update")
 RECEIPT = "7q-verified.txt"
+VALIDATION_MARKER = b"six_core_validation_build_v1\0"
 
 
 def require(ok, message):
@@ -262,13 +263,21 @@ def check(profile):
 
 def build(workspace):
     repo = safe(workspace / "six-mods")
-    target = safe(repo / "target")
+    # Never replace the DLL used by ordinary staging, even on a failed build.
+    target = repo / "target" / "playground"
+    target.parent.mkdir(exist_ok=True)
+    safe(target.parent)
+    target.mkdir(exist_ok=True)
+    safe(target)
     atomic(target / RECEIPT, b"Pending tests and build\n")
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     for step in [("test", "--lib", "-p", "six-sdk"), ("build", "--release")]:
         subprocess.run(["cargo", *step, "--locked", "--offline", "-p", "six-core", "-p",
-                        "six-playground"], check=True, cwd=repo, env=env, timeout=900,
+                        "six-playground", "--features", "six-core/validation"],
+                       check=True, cwd=repo, env=env, timeout=900,
                        stdout=sys.stderr, creationflags=subprocess.CREATE_NO_WINDOW)
+    require(VALIDATION_MARKER in safe(target / "release/six_core.dll").read_bytes(),
+            "Expected a validation build of Six Core")
     hashes = [digest(target / "release" / name) for name in PLUGINS.values()]
     atomic(target / RECEIPT, ("\n".join(hashes) + "\n").encode())
     return {"built": dict(zip(PLUGINS, hashes))}
@@ -276,7 +285,7 @@ def build(workspace):
 
 def update(profile, camera_sha256=None):
     ws = profile.parent
-    target = safe(ws / "six-mods" / "target")
+    target = safe(ws / "six-mods" / "target" / "playground")
     manifest = safe(profile / "playground-build.json")
     old = read_json(manifest)
     for rel in (GAME, *PLUGINS):
@@ -289,6 +298,8 @@ def update(profile, camera_sha256=None):
         contents[ws / rel] = src.read_bytes()
     require([hashlib.sha256(b).hexdigest() for b in contents.values()] == hashes,
             "Release binaries do not match tested hashes")
+    require(VALIDATION_MARKER in contents[profile / "mods/six_core.dll"],
+            "Expected a validation build of Six Core")
     updated = dict(zip(PLUGINS, hashes))
     game = ws / GAME
     updated[GAME] = old[GAME]

@@ -76,8 +76,14 @@ python -I -B scripts/playground/bridge.py --root $root report
 python -I -B scripts/playground/bridge.py --root $root capabilities
 ```
 
-Build runs focused Rust tests and records release hashes. Update checks
-the hashes, backs up the profile and verifies the launch plan, with
+Build runs focused Rust tests and records release hashes. It enables
+`six-core/validation` in a separate `six-mods/target/playground` directory.
+The [player Core](https://github.com/lugS0/six-mods/blob/main/docs/sdk-readiness.md#build-and-runtime-gates)
+excludes experimental writes. The validation build still requires the
+copied profile, runtime opt-ins and a matching session. Keep the two
+builds separate and rerun `build` before updating an older installation.
+
+Update checks the validation marker and hashes, backs up the profile and verifies the launch plan, with
 rollback if verification fails. Managed launch backs up the copy again.
 The local wrapper can supply a fixed gamepad pulse at the account picker.
 

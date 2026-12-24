@@ -16,6 +16,195 @@ e = b.experiments
 
 
 class Tests(unittest.TestCase):
+    def placement_state(self, seq=4, active=True):
+        state = self.prop_state("idle", seq, serial=0)
+        origin = dict(x=1., y=2., z=1.)
+        state["frame"] = self.state["frame"] | dict(position=origin)
+        rows = []
+        if active:
+            for i, name in enumerate(b.placements.NAMES):
+                p = dict(x=1 + (i-1)*2, y=6., z=1.)
+                rows.append(dict(name=name, point=p, position=p, radius=5.300000190734863, owner=None, locked=False,
+                                 model_key=e.REGISTERED["spawnsupply" if not i else "spawncase"][1],
+                                 stage="present", verified=True, serial=i + 10,
+                                 renewals=0, access=("allowed", "denied", "payment")[i], inspections=0,
+                                 consumed=False, cooldown_ms=0, label=name,
+                                 loot=[dict(item=k, count=n) for k, n in zip(e.LOOSE_ITEMS, (3, 2))]))
+        state["diagnostics"].update(travel=dict(status="idle"), placements=dict(
+            available=True, active=active, clearing=False, config="world.json",
+            anchor=origin if active else None, rows=rows, checkout=dict(stage="idle")))
+        return state
+
+    def test_named_placement_schemas_and_guards(self):
+        name = "playground.supply"
+        schemas = {tool["name"]: tool["inputSchema"] for tool in b.tools()}
+        for op in b.placements.ACTIONS:
+            fields = {"session": self.sid}
+            if op in b.placements.NAMED:
+                fields.update(name=name)
+            if op == "placement_lifecycle":
+                fields.update(x=18, y=4, z=1)
+            self.assertTrue(b.valid_args(op, fields))
+            self.assertEqual(set(schemas["playground_" + op]["required"]), set(fields))
+            self.assertFalse(b.valid_args(op, fields | {"file": "other"}))
+            self.assertFalse(b.valid_args(op, fields | {"name": "playground.unknown"}))
+            self.assertFalse(b.valid_args("experiment", dict(session=self.sid, steps=[op])))
+        target = self.placement_state()
+        data = target["diagnostics"]["placements"]
+        self.state = target
+        self.write()
+        self.assertEqual(self.client.call("placements")["placements"], data)
+        with patch.object(self.client, "publish") as send:
+            for row in data["rows"]:
+                with self.assertRaises(b.Unavailable):
+                    self.client.call("openplacement", session=self.sid, name=row["name"])
+            data["rows"][1]["inspections"] = 1
+            data["rows"][2].update(inspections=1, access="allowed")
+            self.write()
+            for label in b.placements.NAMES[1:]:
+                with self.assertRaises(b.Unavailable):
+                    self.client.call("openplacement", session=self.sid, name=label)
+            data["checkout"]["stage"] = "confirm"
+            self.write()
+            with self.assertRaises(b.Unavailable):
+                self.client.call("inspectplacement", session=self.sid, name=name)
+            data["checkout"]["stage"] = "idle"
+            data["rows"][0].update(consumed=True, inspections=1)
+            self.write()
+            with self.assertRaises(b.Unavailable):
+                self.client.call("openplacement", session=self.sid, name=name)
+            data["rows"][1]["name"] = name
+            self.write()
+            with self.assertRaises(b.Unavailable):
+                self.client.call("inspectplacement", session=self.sid, name=name)
+            send.assert_not_called()
+
+    def test_activation_inspection_and_release_require_receipts(self):
+        fresh = self.placement_state(active=False)
+        live = self.placement_state(5)
+        inspected = self.placement_state(6)
+        inspected["diagnostics"]["placements"]["rows"][2]["inspections"] = 1
+        gone = self.placement_state(7, False)
+        for op, first, last in [("loadplacements", fresh, live), ("inspectplacement", live, inspected),
+                                ("clearplacements", inspected, gone)]:
+            args = dict(session=self.sid)
+            if op == "inspectplacement":
+                args["name"] = "playground.pass"
+            with (patch.object(self.client, "snapshot", side_effect=[first, first, last]),
+                  patch.object(self.client, "exchange", return_value=dict(id="abc", result=b.placements.ACKS[op])) as publish,
+                  patch.object(time, "sleep")):
+                proof = self.client.call(op, **args)
+            self.assertEqual(proof["status"], "pass")
+            publish.assert_called_once_with(op, first, args)
+
+    def test_openplacement_requires_inspection_and_confirmed_native_contents(self):
+        old = self.placement_state()
+        old["diagnostics"]["placements"]["rows"][0]["inspections"] = 1
+        after = self.placement_state(6)
+        after["diagnostics"]["placements"]["rows"][0].update(inspections=1, consumed=True)
+        after["diagnostics"].update(self.prop_state("present", 6, bag=True)["diagnostics"])
+        bag = after["diagnostics"]["physical"]
+        bag.update(bound=True, source="native_inventory", inventory_probe=8)
+        for bad in (False, True):
+            if bad:
+                bag.update(contents=e.JEWEL_CONTENTS, quantity=3)
+            with (patch.object(self.client, "snapshot", side_effect=[old, old, after]),
+                  patch.object(self.client, "exchange", return_value=dict(id="abc", result="Physical spawn queued")) as publish,
+                  patch.object(time, "sleep")):
+                if bad:
+                    with self.assertRaises(b.Unavailable):
+                        self.client.call("openplacement", session=self.sid, name="playground.supply")
+                else:
+                    proof = self.client.call("openplacement", session=self.sid, name="playground.supply")
+                    self.assertEqual(proof["physical"], bag)
+                publish.assert_called_once()
+
+    def test_placement_lifecycle_confirms_release_return_and_serial_replacement(self):
+        old = self.placement_state(4)
+        origin = old["frame"]["position"]
+        away = dict(x=18., y=4., z=1.)
+        departure = dict(id="abc", status="confirmed", action="teleport_to_coordinates", actor=0,
+                         origin=origin, observed=away, target=away, previous=origin)
+        arrival = dict(id="def", status="confirmed", action="return_to_previous_position", actor=0,
+                       origin=away, observed=origin, target=origin, previous=None)
+        gone = self.placement_state(6)
+        gone["frame"]["position"] = away
+        gone["diagnostics"]["travel"] = departure
+        home = self.placement_state(8)
+        home["diagnostics"]["travel"] = arrival
+        for r in gone["diagnostics"]["placements"]["rows"]:
+            r.update(stage="removed", verified=False)
+        for r in home["diagnostics"]["placements"]["rows"]:
+            r["serial"] += 3
+        for s in (old, gone, home):
+            s["diagnostics"]["placements"]["rows"][0].update(consumed=True, access="unavailable")
+        args = dict(session=self.sid, name="playground.supply", **away)
+        for bad in (False, True):
+            if bad:
+                gone["diagnostics"]["travel"] = departure | dict(id="moved")
+            with (patch.object(self.client, "snapshot", side_effect=[old, old, gone, home]),
+                  patch.object(self.client, "exchange", side_effect=[dict(seq=5, id="abc", travel=departure),
+                                                                    dict(seq=7, id="def", travel=arrival)]) as send,
+                  patch.object(time, "sleep"),
+                  patch.object(time, "monotonic", side_effect=[0, 1.5, 1.5, 2, 2.5])):
+                if bad:
+                    with self.assertRaises(b.Unavailable):
+                        self.client.call("placement_lifecycle", **args)
+                    self.assertEqual(send.call_count, 1)
+                else:
+                    proof = self.client.call("placement_lifecycle", **args)
+                    self.assertEqual(proof["placement"]["serial"], 13)
+                    self.assertTrue(proof["placement"]["consumed"])
+                    self.assertEqual(proof["prior_serial"], 10)
+                    self.assertEqual([c.args[0] for c in send.call_args_list],
+                                     ["teleport_to_coordinates", "return_to_previous_position"])
+
+    def test_initial_grounding_is_bounded_and_does_not_relax_live_identity(self):
+        old = self.placement_state()["diagnostics"]["placements"]["rows"][1]
+        ground = dict(old, point=dict(old["point"], z=.083))
+        self.assertFalse(b.placements.same_point(old, ground))
+        old.update(serial=0, stage="ready", verified=False)
+        self.assertTrue(b.placements.same_point(old, ground))
+        for delta in (dict(x=2.), dict(z=-1.)):
+            bad = dict(ground, point=dict(ground["point"], **delta))
+            self.assertFalse(b.placements.same_point(old, bad))
+
+    def test_placement_approach_uses_recorded_anchor_and_preserves_return(self):
+        before, after = self.placement_state(), self.placement_state(6)
+        origin = before["frame"]["position"] = dict(x=22., y=2., z=1.)
+        anchor = after["diagnostics"]["placements"]["anchor"]
+        receipt = dict(id="abc", action="teleport_to_coordinates", status="confirmed", actor=0,
+                       origin=origin, target=anchor, observed=anchor, previous=origin)
+        after["diagnostics"]["travel"] = receipt
+        args = dict(session=self.sid, name="playground.locked")
+        before["diagnostics"]["placements"]["rows"][1].update(stage="ready", serial=0, verified=False)
+        after["diagnostics"]["placements"]["rows"][1]["point"]["z"] = .083
+        with (patch.object(self.client, "snapshot", side_effect=[before, before, after]),
+              patch.object(self.client, "exchange", return_value=dict(seq=5, id="abc", travel=receipt)) as send,
+              patch.object(time, "sleep")):
+            proof = self.client.call("approachplacement", **args)
+        self.assertEqual(proof["travel"]["previous"], origin)
+        send.assert_called_once_with("teleport_to_coordinates", before, dict(session=self.sid, **anchor))
+        before["diagnostics"]["travel"] = receipt
+        with (patch.object(self.client, "snapshot", return_value=before),
+              patch.object(self.client, "exchange") as send, self.assertRaises(b.Unavailable)):
+            self.client.call("approachplacement", **args)
+        send.assert_not_called()
+
+    def test_placement_commands_publish_only_expected_wire_arguments(self):
+        state = self.placement_state()
+        for op in b.placements.ACKS:
+            args = dict(session=self.sid)
+            if op in b.placements.NAMED:
+                args["name"] = "playground.supply"
+            ack = dict(id="id", result=b.placements.ACKS[op])
+            with (patch.object(self.client, "snapshot", return_value=state | dict(ack=ack)),
+                  patch.object(self.client, "publish") as send, patch.object(time, "sleep"),
+                  patch.object(b.secrets, "token_hex", return_value="id")):
+                self.assertEqual(self.client.exchange(op, state, args), ack)
+            request = send.call_args.args[0]
+            self.assertEqual(request, dict(seq=state["seq"], utc_ms=request["utc_ms"], action=op, id="id", **args))
+
     def pair(self, serial=1, **fields):
         assets = {n: {"model": m, "status": 3} for n, m in e.REGISTERED.values()}
         rows = dict(saved=False, placements=None, streaming=fields.get("streaming", False))

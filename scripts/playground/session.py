@@ -24,7 +24,7 @@ GAME = "vodka-runtime/vodka-playground.exe"
 CAMERA_BUILD = "vodka/target/x86_64-pc-windows-msvc/release/vodka.exe"
 WRAPPER = PROFILE + "/Playground.py"
 SCRIPTS = tuple("vodka/scripts/playground/" + name + ".py"
-                for name in ("bridge", "monitor", "experiments", "capture", "session"))
+                for name in ("bridge", "monitor", "experiments", "capture", "session", "placements"))
 PLUGINS = {PROFILE + "/mods/six_core.dll": "six_core.dll",
            PROFILE + "/mods/six_playground.asi": "six_playground.dll"}
 ACTIONS = ("status", "start", "stop", "restart", "check", "backup", "build", "update")

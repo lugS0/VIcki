@@ -3,6 +3,7 @@ import math
 import time
 
 VIEWS = {
+    "placements": "Read named native placements, access rules, loot manifests and individual receipts.",
     "entities": "Read both native test entities, receipts, streaming, renewals, cooldown and saved state.",
     "nativeassets": "Read Playground provider names, exact 64-bit keys and streaming states.",
     "object": "Native model, pose, freeze state, streaming, saved plan and lifecycle evidence.",
@@ -263,7 +264,7 @@ def inspect(state, name, idle, automation):
     base["actor"] = frame.get("actor")
     if name == "nativeassets":
         return base | {"assets": dig(state, "diagnostics", "object", "assets")}
-    if name in ("permit", "props", "object", "entities"):
+    if name in ("permit", "props", "object", "entities", "placements"):
         return base | {name: dig(state, "diagnostics", name)}
     if name == "clock":
         return base | {"time": frame.get("time"), "paused": frame.get("clock_paused"), "host": state.get("host")}

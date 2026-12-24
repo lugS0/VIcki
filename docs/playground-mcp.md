@@ -678,3 +678,48 @@ If a fixture is missing or a receipt is uncertain, you can still request
 a stop for the identified saved pair. The bridge reports an uncertain
 result when it cannot verify cleanup. Forgetting the pair requires both
 slots to be confirmed inactive.
+
+## Named world placements
+
+Read `playground_placements` for the trusted `world.json` fixture, original
+anchor, per-site access, loot, inspection counts and native serials. The
+three names are `playground.supply`, `playground.locked` and `playground.pass`.
+The access result comes from the current character and save. These tools
+accept no file path, model, inventory quantity or payment instruction.
+
+Run the actions separately in idle outdoor free roam with the managed
+session ID. The monitor and experiment suites cannot invoke them. Start
+with level, open ground around the player and in front of the camera.
+
+| Tool | Required arguments | Check |
+| --- | --- | --- |
+| `playground_loadplacements` | `session` | Activate the fixture at the player's position and confirm three distinct native receipts. |
+| `playground_inspectplacement` | `session`, `name` | Inspect one verified prop within 5.3 m, including a restricted or consumed prop. Inspection grants nothing. |
+| `playground_openplacement` | `session`, `name` | From 3.4–5.3 m, open the inspected free supply once. Require the new native bag with three Weed and two Marked Bills and an unchanged carried inventory. |
+| `playground_approachplacement` | `session`, `name` | Return to the recorded approach point and verify the named entity is in reach. |
+| `playground_placement_lifecycle` | `session`, `name`, `x`, `y`, `z` | Travel away, verify removal, return and require a new serial on the same placement with its prior consumption state. |
+| `playground_clearplacements` | `session` | Wait for removal and confirm all three plans and the anchor are cleared in memory. |
+
+Opening the supply never picks up the bag. Run `playground_clearprop`
+after verifying the receipt and before travel. On a refusal or uncertain
+result, inspect `playground_placements` and `playground_world` before
+another action. Checkout approval requires the player's input in the game.
+
+Both travel tools use the existing session-scoped travel commands. Finish
+any previous return trip first. Approach leaves a return point available
+via `playground_return_to_previous_position`. For lifecycle testing, start
+within reach of the chosen placement and at least two metres from every
+prop. Supply a previously checked, safe landing point including ground
+height, at least 13 m from every prop. The bridge cannot infer safe terrain.
+It checks both equipment slots, balances, actor, save context, named plans
+and travel receipts. A changed context or uncertain movement interrupts
+the test. Check `playground_player` for the actual position and return point.
+The bridge never retries a movement or a bag delivery.
+
+On a fresh load the saved point starts at the original anchor height.
+The first native placement can settle onto the pavement below. The bridge
+allows only the ground probe's vertical range on this first observation
+and waits up to 90 seconds for a cold approach. It still checks horizontal
+position and the identity of every case. Later approaches have a 12-second
+observation window. If confirmation times out, read the current position
+and the placement receipts before using the return point.

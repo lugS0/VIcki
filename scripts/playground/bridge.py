@@ -21,6 +21,7 @@ def sibling(name):
 
 
 experiments = sibling("experiments")
+placements = sibling("placements")
 READS = {**experiments.VIEWS,
          "compare_runs": "Compare the latest matching named scenarios from two session archives without replay.",
          "capture": "Capture 1 to 5 PNG frames from the managed game client only.",
@@ -43,6 +44,7 @@ ACTIONS = {"survey": "Queue a read-only pickup definition survey in outdoor free
            "sample": "Request one playground diagnostic sample."}
 ACTIONS.update(experiments.AUTOMATION)
 ACTIONS.update(experiments.TRAVEL)
+ACTIONS.update(placements.ACTIONS)
 ACTIONS["experiment"] = "Run an ordered test plan or suite in one world, stopping on first inconclusive step."
 TOOLS = READS | ACTIONS
 CONTROL = {"session": "Inspect or manage only the dedicated validation instance. Stop and restart require its current session ID."}
@@ -93,8 +95,14 @@ for operation in experiments.TRAVEL:
 OPTIONS["teleport_to_site"].update(SITE)
 OPTIONS["teleport_to_coordinates"].update(XYZ)
 OPTIONS["set_waypoint"].update(XYZ)
+TARGET = {"name": {"type": "string", "enum": list(placements.NAMES)}}
+for operation in placements.ACTIONS:
+    OPTIONS[operation] = {"session": QUERY["session"]}
+    if operation in placements.NAMED:
+        OPTIONS[operation].update(TARGET)
+OPTIONS["placement_lifecycle"].update(XYZ)
 OPTIONS["compare_runs"] = {"baseline": QUERY["session"], "session": QUERY["session"]}
-CLI_OPTIONS = WATCH | REGISTRY | CAPTURE | MANAGE | PLAN | OPTIONS["compare_runs"] | SITE | XYZ
+CLI_OPTIONS = WATCH | REGISTRY | CAPTURE | MANAGE | PLAN | OPTIONS["compare_runs"] | SITE | XYZ | TARGET
 
 
 def idle(state):
@@ -137,7 +145,7 @@ def valid_args(name, args):
             return False
     if name == "compare_runs":
         return args.keys() == fields.keys() and args["baseline"] != args["session"]
-    if name in experiments.TRAVEL:
+    if name in experiments.TRAVEL or name in placements.ACTIONS:
         return args.keys() == fields.keys()
     if name in experiments.AUTOMATION or name == "experiment":
         if "session" not in args:
@@ -447,7 +455,7 @@ class Bridge:
         except (OSError, ValueError, RecursionError, Unavailable):
             return False
 
-    def call(self, name, **args):
+    def call(self, name, /, **args):
         if name not in self.tools or not valid_args(name, args):
             raise Unavailable("Unsupported operation")
         try:
@@ -605,7 +613,13 @@ class Bridge:
         else:
             state = self.snapshot()
         if name in experiments.VIEWS:
-            return experiments.inspect(state, name, idle(state), self.automated(state))
+            automation = self.automated(state)
+            result = experiments.inspect(state, name, idle(state), automation)
+            if name == "capabilities" and automation:
+                result["actions"].extend(placements.capabilities(state))
+            return result
+        if name in placements.ACTIONS:
+            return placements.Runner(self, experiments, idle, Unavailable).run(name, state, args)
         if name == "report":
             path = self.root / "report.json"
             validate_path(path)
@@ -710,6 +724,8 @@ class Bridge:
                 raise Unavailable("Wait for idle outdoor free roam on foot")
             request = {"session": state["session"], "seq": state["seq"], "utc_ms": now_ms(),
                        "id": secrets.token_hex(16), "action": name}
+            if name in ("inspectplacement", "openplacement"):
+                request["name"] = args["name"]
             physical = experiments.dig(state, "diagnostics", "physical") or {}
             if (name in experiments.PHYSICAL or name in experiments.SELECTORS or args.get("site") == "physical_site") and "selected" in physical:
                 request["placement"] = physical["selected"]
@@ -766,7 +782,7 @@ def tools(manage=False):
              "inputSchema": {"type": "object", "properties": OPTIONS.get(name, {}),
                              "additionalProperties": False,
                              **({"required": ["session"]} if name in experiments.AUTOMATION or name == "experiment" else {}),
-                             **({"required": list(OPTIONS[name])} if name in experiments.TRAVEL or name == "compare_runs" else {}),
+                             **({"required": list(OPTIONS[name])} if name in experiments.TRAVEL or name in placements.ACTIONS or name == "compare_runs" else {}),
                              **({"oneOf": [{"required": ["steps"]}, {"required": ["suite"]}]} if name == "experiment" else {})},
              "annotations": {"readOnlyHint": name in READS, "openWorldHint": False}}
             for name, desc in (TOOLS | CONTROL if manage else TOOLS).items()]

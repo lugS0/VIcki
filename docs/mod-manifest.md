@@ -199,6 +199,25 @@ Plugin and full removal retain generated files unless explicitly selected for de
 
 After approval the launcher holds the runtime lock, verifies reviewed bytes, moves replaced files into private recovery storage and publishes the new record last. It rolls back handled failures and reports incomplete recovery. A forced exit, power loss or side effects of native code can still require manual recovery. Verified inputs remain cached.
 
+## Test an unsigned Six Mods preview
+
+Run these checks from the Six VODKA checkout after building a local
+[Six Mods preview](https://github.com/lugS0/six-mods/blob/main/docs/releasing.md#rehearse-locally).
+Adjust the sibling checkout path if needed.
+
+```powershell
+$env:SIX_MODS_PREVIEW = (Resolve-Path ../six-mods/dist/preview).Path
+cargo test --locked --offline --manifest-path launcher/src-tauri/Cargo.toml six_mods_preview -- --ignored
+```
+
+The tests verify that the launcher rejects the unsigned package and the
+preview source identifier. A test publisher signs an in-memory copy of the
+index with the preview suffix removed. All ten individual packages must
+assemble to the same installable bytes as the combined ZIP. A separate
+test checks the Core and Vehicles file transaction in a temporary runtime,
+including reinstall and removal. It runs no package tools and changes no
+trusted keys. Use the signed release test below to check publisher trust.
+
 ## Test a local split release
 
 Set `VODKA_TEST_SPLIT_RELEASE` to the absolute path of a folder containing both signed JSON files, their signatures and all ten individual ZIPs. This optional test uses a temporary runtime, simulates a failed publication, adds plugins without their predecessors' archives and checks disabled state, settings and catalog reuse. It requires no game or network access.

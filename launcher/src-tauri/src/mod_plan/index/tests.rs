@@ -41,6 +41,80 @@ fn signed(raw: &str, version: &str) -> Result<VerifiedIndex> {
     authenticate(raw, &sig, version, &key)
 }
 
+/// Exercise the actual packer's output without altering the preview or
+/// teaching production code to trust local packages.
+#[test]
+#[ignore = "Set SIX_MODS_PREVIEW to the unsigned Six Mods build output"]
+fn six_mods_preview_split_archives() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs::File,
+        io::{self, Cursor, Read},
+        path::PathBuf,
+    };
+
+    let dir = PathBuf::from(std::env::var_os("SIX_MODS_PREVIEW").context("Missing preview")?);
+    let read = |name: &str, limit: usize| -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        File::open(dir.join(name))?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= limit, "Oversized {name}");
+        Ok(bytes)
+    };
+    let raw = String::from_utf8(read("six-mods-index.json", MAX_MANIFEST_BYTES)?)?;
+    let recipe = String::from_utf8(read("vodka-mod.json", MAX_MANIFEST_BYTES)?)?;
+    let manifest = super::super::inspect(&recipe)?;
+    let version = manifest.version();
+    // Even when signed by the test publisher, a preview is not a release.
+    let error = signed(&raw, version).unwrap_err();
+    assert!(error.to_string().contains("previews are unsupported"));
+    let source = serde_json::from_str::<Index>(&raw)?.source;
+    let commit = source
+        .strip_suffix(" (local preview)")
+        .context("Expected a preview build")?;
+    // Only remove the local marker in memory. Authentication below checks
+    // the 40-character commit, complete package graph and file pins.
+    let candidate = raw.replacen(&source, commit, 1);
+    let index = signed(&candidate, version)?;
+    assert!(inspect(&candidate, &sign(&candidate, NAMESPACE).1, version).is_err());
+    let catalog = index.catalog(&recipe)?;
+    let full = read("six-mods-win64.zip", MAX_PACKAGE_BYTES)?;
+    assert_eq!(full.len() as u64, index.0.launcher.package.bytes);
+    catalog.verify_package(&full)?;
+    let selection: Vec<_> = PACKAGES[1..].iter().map(|id| id.to_string()).collect();
+    let plan = index.plan(&selection)?;
+    assert_eq!(plan.packages().len(), PACKAGES.len());
+    let assembled = plan.assemble(&catalog, read)?;
+    let mut combined = zip::ZipArchive::new(Cursor::new(full))?;
+    let mut split = zip::ZipArchive::new(Cursor::new(assembled))?;
+    let mut wanted: BTreeSet<_> = catalog
+        .components
+        .iter()
+        .flat_map(|c| c.install.iter().map(|file| file.from.as_str()))
+        .collect();
+    wanted.extend([
+        "tools/six-catalog.exe",
+        "tools/six-catalog",
+        "tools/six-logos.exe",
+        "tools/six-logos",
+    ]);
+    assert_eq!(split.file_names().collect::<BTreeSet<_>>(), wanted);
+    for i in 0..split.len() {
+        let mut member = split.by_index(i)?;
+        let mut original = combined.by_name(member.name())?;
+        let mut hash = Sha256::new();
+        let count = io::copy(&mut member, &mut hash)?;
+        let mut expected = Sha256::new();
+        assert_eq!(
+            io::copy(&mut original.by_ref().take(count + 1), &mut expected)?,
+            count
+        );
+        assert_eq!(hash.finalize(), expected.finalize(), "{}", member.name());
+    }
+    Ok(())
+}
+
 #[test]
 fn catalog_binds_the_signed_recipe_and_resolves_split_plugins_and_features() -> Result<()> {
     use sha2::{Digest, Sha256};

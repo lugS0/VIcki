@@ -132,6 +132,55 @@ fn uninstall(root: &Path, data: bool) -> Result<Removed> {
 }
 
 #[test]
+#[ignore = "Set SIX_MODS_PREVIEW to the unsigned Six Mods build output"]
+fn six_mods_preview_clean_install() -> Result<()> {
+    use super::super::Trust;
+
+    let dir = PathBuf::from(std::env::var_os("SIX_MODS_PREVIEW").context("Missing preview")?);
+    let json = dir.join("vodka-mod.json");
+    let zip = dir.join("six-mods-win64.zip");
+    let review = mod_dependencies::review(&json, &zip, None)?;
+    assert_eq!(review.trust, Trust::Unverified);
+    let selections = ["vehicles".to_owned()];
+    assert!(Package::open(&json, &zip, &review.manifest, &selections, None).is_err());
+    assert!(super::super::current_recipe(&review.catalog)?);
+
+    // Test only the local file transaction below the approval boundary.
+    // Use the base Vehicles selection so neither preparation tool runs.
+    let plan = mod_plan::plan(&review.manifest, &selections)?;
+    assert!(plan.downloads.is_empty() && plan.catalog_generator().is_none());
+    let package = Package {
+        payload: payload(&review.archive, &plan)?,
+        archive: review.archive,
+        trust: review.trust,
+        version: review.catalog.version().into(),
+        digest: review.catalog.package_digest().into(),
+        package_pins: BTreeMap::new(),
+        split: false,
+        plan,
+        catalog_path: None,
+    };
+    assert!(package.payload.contains_key(CORE) && package.payload.contains_key(PLUGIN));
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let result = apply(root, &package, None)?;
+    let count = package.payload.len();
+    assert_eq!((result.installed, result.reused), (count, 0));
+    for (path, digest) in &package.payload {
+        assert_eq!(&hash(&fs::read(root.join(path))?), digest);
+    }
+    assert!(!root.join("mods/six_interiors.asi").exists());
+    assert!(!root.join("tools").exists());
+    let repeated = apply(root, &package, None)?;
+    assert_eq!((repeated.installed, repeated.reused), (0, count));
+    let removed = uninstall(root, true)?;
+    assert_eq!((removed.removed, removed.kept), (count, 0));
+    assert!(state(root)?.record.is_none());
+    assert!(package.payload.keys().all(|name| !root.join(name).exists()));
+    Ok(())
+}
+
+#[test]
 fn legacy_and_malformed_package_inventories() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

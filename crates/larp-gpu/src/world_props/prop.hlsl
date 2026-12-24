@@ -29,14 +29,16 @@ float3 bilinear(float2 uv) {
 }
 float area(float2 a, float2 b) { return a.x*b.y-a.y*b.x; }
 groupshared uint visible;
-groupshared uint ids[256];
+// The host caps the complete scene at 512 triangles. One thread can
+// contribute two ids. Resolve all objects against the same scene sample.
+groupshared uint ids[512];
 
 [numthreads(16,16,1)]
 void main(uint3 tile : SV_GroupID, uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     if (lane == 0) visible = 0;
     GroupMemoryBarrierWithGroupSync();
-    if (lane < count) {
-        uint3 tri = mesh.Load3(indexOffset + 16*lane);
+    for (uint face = lane; face < count; face += 256) {
+        uint3 tri = mesh.Load3(indexOffset + 16*face);
         float2 a = asfloat(mesh.Load2(32*tri.x));
         float2 b = asfloat(mesh.Load2(32*tri.y));
         float2 c = asfloat(mesh.Load2(32*tri.z));
@@ -44,7 +46,7 @@ void main(uint3 tile : SV_GroupID, uint3 tid : SV_DispatchThreadID, uint lane : 
         if (all(max(a,max(b,c)) >= lo) && all(min(a,min(b,c)) < lo+16)) {
             uint n;
             InterlockedAdd(visible,1,n);
-            ids[n]=lane;
+            ids[n]=face;
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -54,7 +56,7 @@ void main(uint3 tile : SV_GroupID, uint3 tid : SV_DispatchThreadID, uint lane : 
     uint2 coord = min(uint2(p * render / display), render - 1);
     float front = scene.Load(int3(coord,0));
     if (!(front>=0 && front<=1)) return;
-    uint best = 256;
+    uint best = count;
     float2 uv = 0;
     float shade = 0;
     [loop] for (uint i=0;i<visible;++i) {
@@ -78,7 +80,7 @@ void main(uint3 tile : SV_GroupID, uint3 tid : SV_DispatchThreadID, uint lane : 
         front = z;
         best = id;
     }
-    if (best<256) {
+    if (best<count) {
         float3 rgb = bilinear(uv)*shade;
         if ((flags&2)==0) rgb=pow(saturate(rgb),1./2.2);
         color[pixel]=float4(rgb,1);

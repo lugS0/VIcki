@@ -59,6 +59,12 @@ pub(super) fn script_ready() {
 }
 
 pub(super) fn apply(mut pad: super::PadState, blocked: bool) -> super::PadState {
+    if let Ok(mut gesture) = GESTURE.try_lock()
+        && let Some(button) = gesture.sample(Instant::now(), !blocked && !pad.pressed())
+    {
+        pad.buttons |= button;
+        return pad;
+    }
     if let Ok(mut look) = LOOK.try_lock()
         && let Some(axes) = look.axes(
             Instant::now(),
@@ -89,9 +95,88 @@ pub fn pulse(direction: u32) -> u32 {
     }
 }
 
+// The validation plugin alone chooses between two fixed gameplay gestures.
+// Never accept a button mask, duration or a script from a bridge request.
+#[derive(Default)]
+struct Gesture {
+    pending: Option<(Instant, u32)>,
+    issued: u32,
+    delivered: u32,
+}
+impl Gesture {
+    fn active(&self, now: Instant) -> bool {
+        self.pending
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) < Duration::from_millis(1000))
+    }
+    fn submit(&mut self, command: u32, now: Instant) -> u32 {
+        if command == 0 {
+            return self.delivered;
+        }
+        if self.active(now) || self.issued >= 24 {
+            return 0;
+        }
+        let button = match command {
+            1 => super::Y,
+            2 => super::A,
+            _ => return 0,
+        };
+        self.pending = Some((now, button));
+        self.issued += 1;
+        self.issued
+    }
+    fn sample(&mut self, now: Instant, neutral: bool) -> Option<u32> {
+        let (at, button) = self.pending?;
+        if !neutral {
+            self.pending = Some((at, 0));
+            return None;
+        }
+        if button == 0 || now.saturating_duration_since(at) >= Duration::from_millis(210) {
+            return None;
+        }
+        self.delivered = self.issued;
+        Some(button)
+    }
+}
+static GESTURE: Mutex<Gesture> = Mutex::new(Gesture {
+    pending: None,
+    issued: 0,
+    delivered: 0,
+});
+pub fn gesture_active() -> bool {
+    GESTURE
+        .lock()
+        .map(|s| s.active(Instant::now()))
+        .unwrap_or(true)
+}
+pub fn gesture(command: u32) -> u32 {
+    if pulse(0) == u32::MAX || std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() != Ok("7d") {
+        return u32::MAX;
+    }
+    GESTURE
+        .lock()
+        .map(|mut s| s.submit(command, Instant::now()))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gestures_are_fixed_short_and_cancel_on_input() {
+        let mut g = Gesture::default();
+        let t = Instant::now();
+        assert_eq!(g.submit(3, t), 0);
+        assert_eq!(g.submit(1, t), 1);
+        assert_eq!(g.sample(t, true), Some(super::super::Y));
+        assert_eq!(g.submit(2, t), 0);
+        assert!(g.sample(t + Duration::from_millis(210), true).is_none());
+        let later = t + Duration::from_secs(2);
+        assert_eq!(g.submit(2, later), 2);
+        assert!(g.sample(later, false).is_none());
+        assert!(g.sample(later, true).is_none());
+        assert!(g.active(later + Duration::from_millis(700)));
+        assert_eq!(g.submit(0, later), 1);
+    }
     #[test]
     fn bounded_pulses_yield_to_input_and_expire_without_replay() {
         let mut look = Look::default();

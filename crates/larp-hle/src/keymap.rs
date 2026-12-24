@@ -389,6 +389,15 @@ pub fn pad_keys_off() -> bool {
     off
 }
 
+#[cfg(feature = "playground-camera")]
+pub(crate) fn loot_keys() -> [Option<u32>; 2] {
+    // Read the mapping actually applied, never pending edits in F10.
+    if !live() {
+        return [None; 2];
+    }
+    IN_MAPPER.try_lock().ok().and_then(|m| m.get("INPUT_LOOT").copied()).unwrap_or_default()
+}
+
 pub(crate) fn note_injected() {
     INJECTED.store(true, Ordering::Relaxed);
 }

@@ -69,6 +69,42 @@ class Tests(unittest.TestCase):
             self.assertEqual(monitor.verdict["status"], "incomplete")
             self.assertEqual(calls, ["state"] * 3)
 
+    def test_monitor_defers_unpublished_probe_but_never_replays_an_ambiguous_one(self):
+        spec = importlib.util.spec_from_file_location("monitor", Path(__file__).with_name("monitor.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        calls = []
+
+        class Client:
+            def call(inner, name):
+                if name == "state":
+                    self.state["seq"] += 1
+                    return self.state
+                calls.append(name)
+                if calls == ["ping", "sample"]:
+                    raise module.bridge.Unavailable(module.bridge.QUEUE_BUSY)
+                return {"result": "ok"}
+
+        monitor = module.Monitor(Client(), io.BytesIO(), self.root)
+        with patch.dict(os.environ, SIX_PLAYGROUND_SESSION=self.sid):
+            from threading import Event
+            stop = Event()
+            monitor.tick(stop)
+            monitor.since -= 4
+            monitor.tick(stop)
+            self.assertFalse(monitor.started)
+            self.assertFalse(monitor.locked)
+            self.assertEqual(calls, ["ping", "sample"])
+            monitor.tick(stop)
+            monitor.since -= 4
+            monitor.last_run -= 9
+            monitor.tick(stop)
+            self.assertTrue(monitor.completed)
+            self.assertEqual(calls, ["ping", "sample", "sample", "survey"])
+            with patch.object(monitor.client, "call", side_effect=module.bridge.Unavailable("timeout")):
+                self.assertFalse(monitor.action("sample"))
+                self.assertTrue(monitor.locked)
+
     def test_crate_requires_a_new_serial_depth_and_renderer_reset(self):
         def sample(seq, stage, serial, **updates):
             crate = dict(asset="six_playground.crate", enabled=True, stage=stage,
@@ -138,6 +174,66 @@ class Tests(unittest.TestCase):
         old["pickup"]["equipment"]["counts"][1] = [0, 0]
         with self.assertRaises(b.Unavailable):
             e.guard_prop("keeppropb", old, b.Unavailable)
+
+    def test_vehicle_requires_identity_and_gesture(self):
+        old = self.state
+        old["diagnostics"].update(vehicle_demo=dict(owned=12, serial=1, state="present"), gesture=0)
+        new = json.loads(json.dumps(old))
+        new["seq"] += 1
+        new["frame"]["vehicle"] = {"entity": 12}
+        self.assertIsNone(e.proof("entervehicle",old,new))
+        new["diagnostics"]["gesture"] = 1
+        self.assertEqual(e.proof("entervehicle",old,new)[0], "pass")
+        new["frame"]["vehicle"]["entity"] = 13
+        self.assertEqual(e.proof("entervehicle",old,new)[0], "uncertain")
+        self.assertTrue(e.eligible("exitvehicle", new, b.idle))
+        self.assertFalse(e.eligible("entervehicle", new, b.idle))
+        new["frame"]["velocity"]["x"] = 2
+        self.assertFalse(e.eligible("exitvehicle", new, b.idle))
+        self.assertNotIn("dropbag", e.AUTOMATION)
+        new["diagnostics"]["vehicle_demo"] = dict(owned=None, serial=1, state="released", driven=True)
+        self.assertEqual(e.proof("removevehicle", old, new)[0], "uncertain")
+        new["diagnostics"]["vehicle_demo"]["driven"] = False
+        status, evidence = e.proof("removevehicle", old, new)
+        self.assertEqual(status, "pass")
+        self.assertFalse(evidence["physical_removal_verified"])
+
+    def test_wheel_drop_observation_requires_both_slots_and_same_serial(self):
+        self.assertNotIn("watchdrop", e.STEPS)
+        before = self.handoff(3)
+        after = self.handoff(3, seq=5)
+        self.assertIsNone(e.proof("watchdrop", before, after))
+        after["pickup"] = self.handoff()["pickup"]
+        result, proof = e.proof("watchdrop", before, after)
+        self.assertEqual(result, "pass")
+        self.assertFalse(proof["ground_object_verified"])
+        after["diagnostics"]["physical"]["serial"] += 1
+        self.assertEqual(e.proof("watchdrop", before, after)[0], "uncertain")
+
+    def test_compare_named_suites_and_unpaired_runs(self):
+        baseline = "ab" * 16
+        self.assertTrue(b.valid_args("compare_runs", dict(session=self.sid, baseline=baseline)))
+        self.assertFalse(b.valid_args("compare_runs", dict(session=self.sid, baseline=self.sid)))
+        def row(status, name):
+            return dict(steps=[dict(step=e.SUITES[name][0])], suite=name, status=status)
+        data = dict(session=baseline, truncated=False, runs=[row("pass", "scene")])
+        now = dict(session=self.sid, truncated=False, runs=[row("pass","scene"), row("blocked","scene"), row("pass","smoke")])
+        self.assertEqual([s["change"] for s in e.compare(data, now)["suites"]], ["regression","unpaired"])
+
+    def test_cleanup_requires_owner_and_does_not_retry(self):
+        before = self.state
+        before["diagnostics"]["props"] = dict(serial=2)
+        report = dict(status="fail", steps=[dict(step="spawncrates", status="pass", evidence=dict(serial=1))],
+                      remaining=["clearcrate"])
+        with patch.object(e,"run",return_value={"status":"pass"}) as send:
+            e.cleanup(report,before,lambda:before,None,b.idle,b.Unavailable)
+            send.assert_not_called()
+            before["diagnostics"]["props"]["serial"] = 1
+            e.cleanup(report,before,lambda:before,None,b.idle,b.Unavailable)
+            send.assert_called_once()
+            report["steps"].append(dict(step="clearcrate",status="uncertain"))
+            e.cleanup(report,before,lambda:before,None,b.idle,b.Unavailable)
+            send.assert_called_once()
 
     def test_closed_grammar(self):
         for steps in [[], ["ping"] * 13, ["exec"], ["credit1", "credit25"],
@@ -288,6 +384,53 @@ class Tests(unittest.TestCase):
                    site=dict(position=position, state=state, kind=obj["kind"],
                              contents=obj["contents"], remaining=60 if state == "cooldown" else None))
         return snapshot
+
+    def test_explicit_slots_require_idle_and_do_not_overwrite_a_peer(self):
+        old = self.site_state("cleared", 2)
+        data = old["diagnostics"]["physical"]
+        with self.assertRaises(b.Unavailable):
+            e.guard_prop("site2", old, b.Unavailable)
+        data.update(selected=1, sites=[data["site"], None, None, None])
+        selected = self.prop_state("idle", 3, serial=0)
+        other = selected["diagnostics"]["physical"]
+        other.update(selected=2, sites=data["sites"].copy())
+        e.guard_prop("site2", old, b.Unavailable)
+        self.assertEqual(e.proof("site2", old, selected)[0], "pass")
+        self.assertIsNone(e.proof("site3", old, selected))
+        other.update(stage="present")
+        with self.assertRaises(b.Unavailable):
+            e.guard_prop("site1", selected, b.Unavailable)
+        other.update(stage="idle")
+        e.guard_prop("keepjewels", selected, b.Unavailable)
+        now = self.site_state("present", 4)
+        prop = now["diagnostics"]["physical"]
+        prop.update(contents=e.JEWEL_CONTENTS.copy(), quantity=3, selected=2)
+        prop["site"].update(contents=prop["contents"])
+        prop["position"]["x"] = 50
+        prop["sites"] = [data["site"], prop["site"], None, None]
+        self.assertEqual(e.proof("keepjewels", selected, now)[0], "pass")
+        self.assertEqual(e.proof("keepbag", selected, now)[0], "fail")
+        prop["sites"][0] = None
+        self.assertEqual(e.proof("keepjewels", selected, now)[0], "uncertain")
+        prop["selected"] = 5
+        with self.assertRaises(b.Unavailable):
+            e.guard_prop("inspectprop", now, b.Unavailable)
+
+    def test_jewelry_handoff_requires_all_three_item_identities_and_exact_counts(self):
+        old, new = self.handoff(), self.handoff(3, 4)
+        for state in (old, new):
+            p = state["diagnostics"]["physical"]
+            p.update(contents=e.JEWEL_CONTENTS.copy(), quantity=3)
+            p["site"].update(contents=p["contents"])
+            pickup = state["pickup"]
+            pickup["item_order"] = ["Weed", "Marked Bills", "Jewelry 961E", "Jewelry C7E5", "Precious Jewelry", "Pills"]
+            pickup["equipment"]["counts"] = [[0] * 6, [0] * 6]
+        new["pickup"]["equipment"]["counts"][1] = [0, 0, 1, 1, 1, 0]
+        self.assertEqual(e.proof("takebag", old, new)[0], "pass")
+        new["pickup"]["equipment"]["counts"][1] = [0, 0, 2, 1, 0, 0]
+        self.assertIsNone(e.proof("takebag", old, new))
+        old["diagnostics"]["physical"]["contents"]["six.loot_961ede90"] = True
+        self.assertFalse(e.handoff_ready(old))
 
     def test_keep_withdraw_show_forget(self):
         for bag, keep in [(True, "keepbag"), (False, "keepprop")]:

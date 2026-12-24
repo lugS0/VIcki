@@ -22,18 +22,24 @@ PAYMENTS = {f"{kind}{amount}": sign * amount
             for kind, sign in (("credit", 1), ("debit", -1)) for amount in (1, 5, 25)}
 UNITS = {"addunit": 1, "removeunit": -1}
 LOOK = ("lookleft", "lookright", "lookup", "lookdown")
-CRATES = ("spawncrate", "inspectcrate", "clearcrate")
+VEHICLE = ("spawnvehicle", "removevehicle", "entervehicle", "exitvehicle")
+GESTURES = ("entervehicle", "exitvehicle")
+CRATES = ("spawncrates", "spawncrate", "inspectcrate", "clearcrate")
 REVIEWS = {"reviewcash": "cash", "reviewbank": "checking"}
-PERMITS = {**REVIEWS, "permitcash": "cash", "permitbank": "checking", "permitcancel": None}
+PERMITS = {**REVIEWS, "permitentry": "checking", "permitcash": "cash", "permitbank": "checking", "permitcancel": None}
 CLEANUP = ("previewclear", "clearcrate", "permitcancel")
 TARGETS = {"keeppropa": 0, "keeppropb": 1}
-KEEP = {"keepprop": "loose", "keepbag": "bag", **dict.fromkeys(TARGETS, "loose")}
+SELECTORS = {f"site{i}": i for i in range(1, 5)}
+KEEP = {"keepprop": "loose", "keepbag": "bag", "keepjewels": "bag", **dict.fromkeys(TARGETS, "loose")}
 SPAWN = {"spawnprop": "loose", "spawnbag": "bag", **KEEP, "showprop": None}
 PHYSICAL = (*SPAWN, "inspectprop", "collectprop", "clearprop", "forgetprop", "takebag")
 INACTIVE = ("idle", "cleared", "confirmed", "equipped", "failed")
 LOOSE_ITEMS = {0xBEFB879F: "Weed", 0x0E75D177: "Marked Bills"}
 FILLABLE_BAG = 0x0F8B3AA4
 BAG_CONTENTS = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2}
+JEWEL_CONTENTS = {"six.loot_961ede90": 1, "six.loot_c7e59bac": 1, "six.loot_f0c21b48": 1}
+BAG_RECIPES = ((BAG_CONTENTS, {"Weed": 3, "Marked Bills": 2}),
+               (JEWEL_CONTENTS, {"Jewelry 961E": 1, "Jewelry C7E5": 1, "Precious Jewelry": 1}))
 # These tools accept destinations directly and must never run as suite steps.
 TRAVEL = {
     "teleport_to_site": "Move near a tracked site in the managed validation world.",
@@ -43,6 +49,14 @@ TRAVEL = {
     "return_to_previous_position": "Return to the last departure point for this player in the managed world.",
 }
 AUTOMATION = {
+    "spawnvehicle": "Spawn one validation replica of the last observed car eight metres ahead on clear ground.",
+    "removevehicle": "Request demo vehicle removal. Verify release of its ID only. Driven cars may persist.",
+    "entervehicle": "Try entering a nearby demo car with one vehicle gesture. Verify the exact vehicle.",
+    "exitvehicle": "Request one exit gesture in a stationary vehicle and wait for on-foot confirmation.",
+    "watchdrop": "Watch for the player to drop the sole trial bag via the wheel within 25 seconds. No input sent.",
+    "focus": "Frame the active pickup, crate, marker, demo vehicle or nearby plan using bounded camera gestures.",
+    "spawncrates": "Draw two depth-tested validation crates and verify both instance records.",
+    "permitentry": "Offer a one-dollar validation entry fee. Payment requires physical player confirmation.",
     "spawncrate": "Submit a temporary Six crate to the world renderer and wait for a depth-tested draw.",
     "inspectcrate": "Inspect the active visual crate and verify its draw.",
     "clearcrate": "Withdraw the current visual crate and verify renderer cleanup.",
@@ -51,6 +65,8 @@ AUTOMATION = {
     "permitcash": "Offer a $1 curb permit paid in cash. Requires in-game review and approval.",
     "permitbank": "Offer a $1 garage permit paid from checking. Requires in-game review and approval.",
     "permitcancel": "Withdraw a permit before payment submission.",
+    **{k: f"Select persistent pickup slot {i}. The existing placements are unchanged." for k, i in SELECTORS.items()},
+    "keepjewels": "Place a persistent bag with three distinct jewelry items in the selected empty site.",
     "keeppropa": "Place a persistent loose pickup restricted to a compatible stack in bag A.",
     "keeppropb": "Place a persistent loose pickup restricted to a compatible stack in bag B.",
     **{k: f"Pulse the validation camera {k[4:]} for 220 ms." for k in LOOK},
@@ -77,7 +93,11 @@ AUTOMATION = {
     **{k: f"Request one checking trial of {v:+} dollars." for k, v in PAYMENTS.items()},
     **{k: f"Request {v:+} unit of an eligible carried item." for k, v in UNITS.items()},
 }
-SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
+SUITES = {"scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
+          "crate_pair": ["spawncrates", "inspectcrate", "clearcrate"],
+          "vehicle_demo": ["spawnvehicle", "focus", "removevehicle"],
+          "entry_cancel": ["permitentry", "permitcancel"],
+          "smoke": ["ping", "sample", "survey", "checks"],
           "crate": ["spawncrate", "inspectcrate", "clearcrate"],
           "permit_review": ["permitcash", "permitcancel", "permitbank", "permitcancel"],
           "approach": ["placeapproach", "approachsite", "inspectsite", "clearsite"],
@@ -88,8 +108,11 @@ SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
           "collection_pair": ["placeloose", "collectsite", "clearsite", "removeunit"],
           "inventory_pair": ["addunit", "removeunit"],
           "payment_pair": ["credit1", "debit1"]}
-STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k != "takebag"))
-ACKS = {"ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry scan queued",),
+STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop")))
+ACKS = {"spawnvehicle": ("Waiting for vehicle",), "removevehicle": ("Demo removal queued",),
+        "watchdrop": ("Watching equipped trial bag",), **{k: ("Gesture queued",) for k in GESTURES}, "focus": ("Focus queued",),
+        "spawncrates": ("Crates submitted",), "permitentry": ("Permit offer placed",),
+        "ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry scan queued",),
         "spawncrate": ("Crate submitted",), "inspectcrate": ("Crate inspected",),
         "clearcrate": ("Crate removed",), "permitcancel": ("Permit offer cancelled",),
         **{k: ("Open F11 to review permit",) for k in REVIEWS},
@@ -100,6 +123,7 @@ ACKS = {"ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry 
         "collectsite": ("Site collection queued",),
         **{k: ("Physical spawn queued",) for k in ("spawnbag", "spawnprop")},
         **{k: ("Persistent spawn queued",) for k in (*KEEP, "showprop")},
+        **{k: ("Persistent slot selected",) for k in SELECTORS},
         "forgetprop": ("Persistent site cleared",),
         "takebag": ("Whole bag pickup queued",),
         "inspectprop": ("Physical contents inspected",),
@@ -188,7 +212,9 @@ def inspect(state, name, idle, automation):
         return base | {"save": state.get("save"), "load_is_inferred": True}
     if name == "player":
         return base | {"frame": frame, "idle": idle, "busy": dig(state, "diagnostics", "busy"),
-                       "travel": dig(state, "diagnostics", "travel")}
+                       "travel": dig(state, "diagnostics", "travel"),
+                       "vehicle_demo": dig(state, "diagnostics", "vehicle_demo"),
+                       "gesture": dig(state, "diagnostics", "gesture")}
     if name == "containers":
         return base | containers(state)
     if name == "transactions":
@@ -200,7 +226,7 @@ def inspect(state, name, idle, automation):
                        "input_blocked": dig(state, "diagnostics", "input_blocked"),
                        "in_range": dig(state, "world_loot", "in_range")}
     if name == "camera":
-        return base | {"camera": dig(state, "diagnostics", "camera"), "player": frame.get("position")}
+        return base | {"focus": dig(state, "diagnostics", "focus"), "camera": dig(state, "diagnostics", "camera"), "player": frame.get("position")}
     if name == "nearby":
         return base | {"objects": dig(state, "diagnostics", "nearby"), "tracked": nearby(state),
                        "scope": "Observed objects only. A request is not proof of presence."}
@@ -217,18 +243,26 @@ def inspect(state, name, idle, automation):
         actions = [s for s in actions if s not in CRATES]
     if dig(state, "diagnostics", "permit", "ready") is not True:
         actions = [s for s in actions if s not in PERMITS]
+    if not placement_table(dig(state, "diagnostics", "physical") or {}):
+        actions = [action for action in actions if action not in (*SELECTORS, "keepjewels")]
     if dig(state, "diagnostics", "physical", "targeting") is not True:
         actions = [s for s in actions if s not in TARGETS]
     if dig(state, "world_loot", "collection_enabled") is not True:
         actions = [action for action in actions if action not in ("collectsite", "collectprop")]
     if dig(state, "diagnostics", "physical", "enabled") is not True:
-        actions = [action for action in actions if action not in PHYSICAL]
+        actions = [action for action in actions if action not in (*PHYSICAL, *SELECTORS)]
     if dig(state, "diagnostics", "physical", "handoff_enabled") is not True:
-        actions = [action for action in actions if action != "takebag"]
+        actions = [action for action in actions if action not in ("takebag", "watchdrop")]
     if "site" not in (dig(state, "diagnostics", "physical") or {}):
         actions = [action for action in actions if action not in (*KEEP, "showprop", "forgetprop")]
     if type(dig(state, "diagnostics", "camera", "ticket")) is not int:
         actions = [action for action in actions if action not in LOOK]
+    if not dig(state, "diagnostics", "vehicle_demo"):
+        actions = [s for s in actions if s not in VEHICLE]
+    if type(dig(state, "diagnostics", "gesture")) is not int:
+        actions = [s for s in actions if s not in GESTURES]
+    if not dig(state, "diagnostics", "focus"):
+        actions = [s for s in actions if s != "focus"]
     suites = [suite for suite, steps in SUITES.items()
               if automation and all(s not in AUTOMATION or s in actions for s in steps)]
     return base | {"automation": automation, "idle": idle, "suites": suites if automation else ["smoke"],
@@ -236,6 +270,27 @@ def inspect(state, name, idle, automation):
                    "available": [k for k in ("host", "inventory_tree", "save", "payment", "bag",
                                               "balances", "pickup", "world_loot") if state.get(k) is not None],
                    "scope": "Tracked Playground entities only. No general world enumeration."}
+
+
+def bag_items(contents):
+    if isinstance(contents, dict) and all(type(n) is int for n in contents.values()):
+        return next((items for recipe, items in BAG_RECIPES if contents == recipe), None)
+
+
+def placement_table(data):
+    """The selected slot mirrors site. Leave legacy single-site snapshots readable."""
+    sites, slot = data.get("sites"), data.get("selected")
+    return (data.get("enabled") is True and isinstance(sites, list) and len(sites) == 4
+            and type(slot) is int and 1 <= slot <= 4 and "site" in data
+            and sites[slot - 1] == data["site"]
+            and all(s is None or site_identity(s) for s in sites))
+
+
+def same_placements(old, now, except_slot=None):
+    if not placement_table(old) or not placement_table(now):
+        return False
+    return all(i == except_slot or site_identity(a) == site_identity(b)
+               for i, (a, b) in enumerate(zip(old["sites"], now["sites"]), start=1))
 
 
 def prop_record(state, stage):
@@ -258,7 +313,9 @@ def prop_record(state, stage):
     if data.get("kind") == "loose" and item in LOOSE_ITEMS:
         expected = {f"six.loot_{item:08x}": 1}
     elif data.get("kind") == "bag" and item == FILLABLE_BAG:
-        expected = BAG_CONTENTS
+        expected = data.get("contents")
+        if not bag_items(expected):
+            return None
     else:
         return None
     if (data.get("contents") == expected and type(data.get("quantity")) is int
@@ -286,7 +343,7 @@ def site_identity(site):
     if not isinstance(pos, dict) or not all(type(pos.get(k)) in (int, float) and math.isfinite(pos[k])
                                             for k in "xyz"):
         return None
-    if kind == "bag" and contents == BAG_CONTENTS or (
+    if kind == "bag" and bag_items(contents) or (
             kind == "loose" and any(contents == {f"six.loot_{item:08x}": 1} for item in LOOSE_ITEMS)):
         return kind, pos, contents, site.get("destination")
 
@@ -329,7 +386,8 @@ def handoff_ready(state):
             and (data.get("persistent") is False or matches_site(data, "available"))
             and dig(state, "pickup", "equipment", "trial", "status") == 1
             and dig(state, "pickup", "equipment", "reason") == 1
-            and slots and all(key == 0 for _, key, _ in slots))
+            and slots and all(key == 0 and bag_items(data["contents"]).keys() <= items.keys()
+                              for _, key, items in slots))
 
 
 def guard_prop(step, state, unavailable):
@@ -341,6 +399,13 @@ def guard_prop(step, state, unavailable):
         return
     if data.get("enabled") is not True:
         raise unavailable("Physical tests disabled or unavailable")
+    if (step in SELECTORS or step == "keepjewels" or "sites" in data or "selected" in data) and not placement_table(data):
+        raise unavailable("Need the four-slot Playground build and a matching current placement")
+    if step in SELECTORS:
+        if (data.get("stage") not in INACTIVE or data.get("handoff") in (1, 2, 5, 6)
+                or dig(state, "diagnostics", "visual", "active") is not False):
+            raise unavailable("Wait for confirmed object cleanup before selecting another slot")
+        return
     if data.get("handoff") in (1, 2, 5, 6) or dig(site, "state") == "locked":
         raise unavailable("Physical pickup unresolved. Inspect world and containers without retrying")
     if step in TARGETS and (data.get("targeting") is not True or not equipment(state)
@@ -383,7 +448,7 @@ def handoff_proof(before, after, evidence):
         return None
     (slot, key, prior), (new_slot, new_key, items) = changes[0]
     if (slot != new_slot or key or not new_key or prior.keys() != items.keys()
-            or {k: v for k, v in items.items() if v} != {"Weed": 3, "Marked Bills": 2}):
+            or {k: v for k, v in items.items() if v} != bag_items(old["contents"])):
         return None
     return "pass", evidence | {"before": previous, "after": current, "equipped_slot": slot}
 
@@ -392,6 +457,15 @@ def prop_proof(step, before, after):
     old = dig(before, "diagnostics", "physical") or {}
     now = dig(after, "diagnostics", "physical") or {}
     evidence = {"physical": now, "visual": dig(after, "diagnostics", "visual")}
+    if step in SELECTORS:
+        if (same_placements(old, now) and now["selected"] == SELECTORS[step]
+                and now.get("stage") in INACTIVE and dig(evidence, "visual", "active") is False):
+            return "pass", evidence
+        return None
+    if any(k in d for d in (old, now) for k in ("selected", "sites")):
+        if (old.get("selected") != now.get("selected")
+                or not same_placements(old, now, old.get("selected") if step in KEEP or step == "forgetprop" else None)):
+            return "uncertain", evidence
     if step == "forgetprop":
         if (site_identity(old.get("site")) and dig(old, "site", "state") in ("available", "cooldown")
                 and now.get("enabled") is True and "site" in now and now["site"] is None
@@ -407,6 +481,9 @@ def prop_proof(step, before, after):
     if not current:
         return None
     if step in SPAWN:
+        if step in ("keepbag", "spawnbag", "keepjewels") and current.get("contents") != (
+                JEWEL_CONTENTS if step == "keepjewels" else BAG_CONTENTS):
+            return "fail", evidence
         if current["kind"] == "bag" and current.get("settling"):
             return None
         if step in TARGETS:
@@ -464,7 +541,7 @@ def identity(step, state):
 def guard_feature(step, state, unavailable):
     if step in CRATES:
         c = dig(state, "diagnostics", "props") or {}
-        allowed = {"spawncrate": ("idle", "removed"), "clearcrate": ("drawn", "submitted", "failed"),
+        allowed = {"spawncrates": ("idle", "removed"), "spawncrate": ("idle", "removed"), "clearcrate": ("drawn", "submitted", "failed"),
                    "inspectcrate": ("drawn",)}
         if (c.get("enabled") is not True or c.get("stage") not in allowed[step]
                 or c.get("asset") != "six_playground.crate" or type(c.get("serial")) is not int):
@@ -478,7 +555,8 @@ def guard_feature(step, state, unavailable):
         if p.get("actor") != actor or p.get("stage") not in ("offered", "review", "waiting"):
             raise unavailable("No unsubmitted offer for this character")
     elif (p.get("stage") not in ("idle", "cancelled", "rejected", "delivered")
-          or dig(p, "holders", actor, PERMITS[step]) != "available"):
+          or step != "permitentry" and dig(p, "holders", actor, PERMITS[step]) != "available"
+          or step == "permitentry" and "entry" not in p):
         raise unavailable("Permit already owned, locked or busy")
 
 
@@ -492,14 +570,18 @@ def feature_proof(step, before, after):
         if (type(serial) is not int or serial <= 0 or c.get("enabled") is not True
                 or c.get("asset") != "six_playground.crate"):
             return None
-        if step != "spawncrate" and serial != old.get("serial"):
+        if step == "spawncrates" and (c.get("count") != 2 or not isinstance(c.get("instances"), list)
+                                         or len(c["instances"]) != 2
+                                         or dig(c,"instances",0,"position") == dig(c,"instances",1,"position")):
+            return None
+        if step not in ("spawncrate", "spawncrates") and serial != old.get("serial"):
             return "uncertain", c
         if step == "clearcrate":
             if c.get("stage") == "removed" and c.get("renderer_status") == 0 and c.get("position") is None:
                 return "pass", c
         elif (c.get("stage") == "drawn" and c.get("renderer_status") == 2 and c.get("depth") is True
               and c.get("depth_mode") in (1, 2) and c.get("draws", 0) > 0 and c.get("position")
-              and (serial > old["serial"] if step == "spawncrate"
+              and (serial > old["serial"] if step in ("spawncrate", "spawncrates")
                    else c["inspections"] > old["inspections"] and c["position"] == old["position"])):
             return "pass", c
         return None
@@ -512,6 +594,7 @@ def feature_proof(step, before, after):
     expected = "cancelled" if cancel else "review" if step in REVIEWS else "offered"
     if (p.get("ready") is True and p.get("stage") == expected
             and p.get("actor") == context(before)[1] and p.get("method") == method
+            and (cancel or p.get("entry", False) is (step == "permitentry"))
             and p.get("price") == 1 and p.get("receipt") is None and p.get("position")
             and p.get("holders") == old.get("holders") and before.get("balances") is not None
             and after.get("balances") == before.get("balances")):
@@ -523,9 +606,11 @@ def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
         return None
+    if step in (*VEHICLE, "focus", "watchdrop"):
+        return control_proof(step, before, after)
     if step in CRATES or step in PERMITS:
         return feature_proof(step, before, after)
-    if step in PHYSICAL:
+    if step in PHYSICAL or step in SELECTORS:
         return prop_proof(step, before, after)
     if step in LOOK:
         previous = dig(before, "diagnostics", "camera") or {}
@@ -716,7 +801,7 @@ def run(steps, first, read, send, idle, unavailable):
             before = current()
             if step in CRATES or step in PERMITS:
                 guard_feature(step, before, unavailable)
-            if step == "previewclear":
+            if step == "previewclear" or step in SELECTORS:
                 guard_prop(step, before, unavailable)
             if step in PHYSICAL:
                 guard_prop(step, before, unavailable)
@@ -744,7 +829,7 @@ def run(steps, first, read, send, idle, unavailable):
                 row.update(status="fail" if "fail" in outcome.values() else
                            "incomplete" if "unavailable" in outcome.values() else "pass", evidence=outcome)
             else:
-                if not idle(before) and step not in CLEANUP:
+                if not eligible(step, before, idle) and step not in CLEANUP:
                     raise unavailable("Wait for idle outdoor free roam")
                 if step in PREVIEWS and dig(before, "diagnostics", "visual", "active"):
                     raise unavailable("Existing preview still active")
@@ -756,7 +841,8 @@ def run(steps, first, read, send, idle, unavailable):
                 else:
                     if step in LOOK:
                         time.sleep(0.54)
-                    deadline = time.monotonic() + (9 if step in (*PREVIEWS, *PHYSICAL) else 5)
+                    timeout = 10 if step in (*PREVIEWS, *PHYSICAL, *VEHICLE) else 5
+                    deadline = time.monotonic() + {"focus": 15, "watchdrop": 25}.get(step, timeout)
                     pending = None
                     while time.monotonic() < deadline:
                         outcome = proof(step, before, current())
@@ -786,3 +872,113 @@ def run(steps, first, read, send, idle, unavailable):
             break
     report["remaining"] = steps[len(report["steps"]):]
     return report
+
+
+def eligible(step, state, idle):
+    if step == "exitvehicle":
+        frame = state.get("frame") or {}
+        vehicle = frame.get("vehicle") or {}
+        return (type(vehicle.get("entity")) is int and vehicle["entity"] > 0
+                and idle(state | {"frame": frame | {"vehicle": None}}))
+    return idle(state)
+
+
+def control_proof(step, before, after):
+    old, new = (s["diagnostics"] for s in (before, after))
+    if step == "focus":
+        result = new.get("focus") or {}
+        if result.get("serial", 0) <= dig(old, "focus", "serial"):
+            return None
+        if result.get("result") == "framed" and dig(result, "screen", "z") == 1:
+            return "pass", result
+        if result.get("result") in ("interrupted", "unresolved", "unavailable"):
+            return "fail", result
+        return None
+    a, b = old.get("vehicle_demo") or {}, new.get("vehicle_demo") or {}
+    vehicle = dig(after, "frame", "vehicle")
+    if step == "watchdrop":
+        previous, current = equipment(before), equipment(after)
+        serial = dig(old, "physical", "serial")
+        if not serial or serial != dig(new, "physical", "serial") or vehicle:
+            return "uncertain", {"serial": serial}
+        if (dig(old, "physical", "stage") == dig(new, "physical", "stage") == "equipped"
+                and previous and sum(bool(k) for _, k, _ in previous) == 1
+                and current and all(not k for _, k, _ in current)
+                and [s[0] for s in previous] == [s[0] for s in current]
+                and dig(after, "pickup", "equipment", "reason") == 1
+                and dig(after, "pickup", "equipment", "trial", "status") == 1
+                and "vehicle" in after["frame"] and vehicle is None):
+            return "pass", {"serial": serial, "both_slots_empty": True, "ground_object_verified": False}
+        if previous and current and any(s[1] for s in current) and previous != current:
+            return "uncertain", {"serial": serial, "reason": "Equipment changed"}
+        return None
+    if step in GESTURES:
+        ticket = new.get("gesture")
+        if type(ticket) is not int or type(old.get("gesture")) is not int or ticket <= old["gesture"]:
+            return None
+        if ticket != old["gesture"] + 1:
+            return "uncertain", {"ticket": ticket}
+        if step == "exitvehicle":
+            if dig(before, "frame", "vehicle", "entity") and "vehicle" in after["frame"] and vehicle is None:
+                return "pass", {"ticket": ticket, "on_foot": True}
+        elif step == "entervehicle" and vehicle:
+            exact = (a.get("owned") and a["owned"] == b.get("owned") == vehicle.get("entity")
+                     and a.get("serial") == b.get("serial") and a.get("state") == "present")
+            return ("pass" if exact else "uncertain"), {"ticket": ticket, "vehicle": vehicle}
+    elif step == "spawnvehicle" and b.get("state") == "present":
+        if (a.get("owned") is None and b.get("owned") and b["owned"] != a.get("source")
+                and b.get("position") and b.get("serial") == a.get("serial") + 1):
+            return "pass", b
+    elif step == "removevehicle" and a.get("owned") and a.get("serial") == b.get("serial"):
+        if b.get("state") == "released" and b.get("owned") is None:
+            evidence = b | {"released_id": a["owned"], "physical_removal_verified": False}
+            return ("uncertain" if b.get("driven") is not False else "pass"), evidence
+    return None
+
+
+def compare(baseline, current):
+    """Use the most recent full plan or explicitly named stopped suite per session."""
+    def latest(data):
+        out = {}
+        for row in data["runs"]:
+            plan = [step["step"] for step in row["steps"]]
+            suite = row.get("suite") or next((k for k, steps in SUITES.items() if steps == plan), None)
+            if suite and SUITES[suite][:len(plan)] == plan:
+                out[suite] = row["status"]
+        return out
+    a, b = latest(baseline), latest(current)
+    return {"baseline": baseline["session"], "session": current["session"],
+            "truncated": baseline["truncated"] or current["truncated"],
+            "suites": [{"suite": k, "before": a.get(k), "after": b.get(k),
+                        "change": "unpaired" if k not in a or k not in b else
+                        "unchanged" if a[k] == b[k] else "regression" if a[k] == "pass" else
+                        "recovered" if b[k] == "pass" else "changed"} for k in sorted(a.keys() | b.keys())]}
+
+
+def cleanup(report, initial, read, send, idle, unavailable):
+    """Only remove a demo verified in this suite. Never repeat a removal or an award."""
+    if report["status"] == "pass" or not report["steps"]:
+        return
+    steps = report["steps"]
+    first = steps[0]
+    remove = {"spawncrate": "clearcrate", "spawncrates": "clearcrate",
+              "spawnvehicle": "removevehicle", "spawnbag": "clearprop"}.get(first["step"])
+    if (not remove or first["status"] != "pass" or remove not in report["remaining"]
+            or any(row["step"] == remove for row in steps)):
+        return
+    try:
+        live = read()
+        key = {"clearcrate":"props", "removevehicle":"vehicle_demo", "clearprop":"physical"}[remove]
+        evidence = first["evidence"]
+        owner = evidence["physical"] if remove == "clearprop" else evidence
+        obj = dig(live, "diagnostics", key)
+        if (not obj or not owner.get("serial") or obj.get("serial") != owner["serial"]
+                or context(initial) != context(live) or not idle(live)
+                or remove == "removevehicle" and obj.get("owned") != owner.get("owned")
+                or remove == "clearprop" and (obj.get("persistent") or obj.get("handoff"))):
+            report["cleanup"] = "unverified ownership or context"
+            return
+        result = run([remove], live, read, send, idle, unavailable)
+        report["cleanup"] = result["status"]
+    except (unavailable, ValueError, KeyError, TypeError, OSError):
+        report["cleanup"] = "unavailable"

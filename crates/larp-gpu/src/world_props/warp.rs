@@ -102,9 +102,13 @@ fn synthetic_mesh_is_occluded_by_real_depth_in_both_directions() -> windows::cor
 
         // z = 0.5. The triangle covers the first two pixel centres, sampling
         // the first texel. The bright green second texel must never leak in.
+        // Only the last triangle has area. In both depth conventions,
+        // ignoring the second group of faces must fail the pixel check.
+        let count = (MAX_INDICES / 3) as u32;
+        let texture_offset = 96 + count * 16;
         let upload = resource(
             D3D12_HEAP_TYPE_UPLOAD,
-            buffer(120),
+            buffer(u64::from(texture_offset + 8)),
             D3D12_RESOURCE_STATE_GENERIC_READ,
         )?;
         let mut bytes = std::ptr::null_mut();
@@ -115,6 +119,9 @@ fn synthetic_mesh_is_occluded_by_real_depth_in_both_directions() -> windows::cor
             std::ptr::copy_nonoverlapping(vertex.as_ptr(), p, 8);
             p = p.add(8);
         }
+        let padding = (count as usize - 1) * 4;
+        std::ptr::write_bytes(p, 0, padding);
+        p = p.add(padding);
         let indices_texture = [0, 1, 2, 1.0f32.to_bits(), 0xff0000ff, 0xff00ff00];
         std::ptr::copy_nonoverlapping(indices_texture.as_ptr(), p.cast(), 6);
         upload.Unmap(0, None);
@@ -155,7 +162,7 @@ fn synthetic_mesh_is_occluded_by_real_depth_in_both_directions() -> windows::cor
             );
             list.ClearRenderTargetView(handle(&targets, 1), &[0., 0., 1., 1.], None);
             list.ResourceBarrier(&[transition(&depth, rt, read), transition(&color, rt, write)]);
-            let params = [0, 0, 3, 1, 3, 1, 2, 1, 96, 112, 1, inverted];
+            let params = [0, 0, 3, 1, 3, 1, 2, 1, 96, texture_offset, count, inverted];
             list.SetDescriptorHeaps(&[Some(views.clone())]);
             list.SetComputeRootSignature(&pass.root);
             list.SetPipelineState(&pass.pipeline);

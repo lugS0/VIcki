@@ -83,6 +83,7 @@ class Monitor:
         self.last_run = -100
         self.locked = False
         self.sessions = 0
+        self.deferrals = 0
         self.verdict = None
         self.last_completed = None
 
@@ -117,6 +118,16 @@ class Monitor:
         try:
             ack = self.client.call(name)
         except bridge.Unavailable as exc:
+            # Only atomic publication conflicts prove this probe never ran.
+            # An acknowledgement timeout remains ambiguous and locks the run.
+            if (name in bridge.MONITOR_ACTIONS and str(exc) == bridge.QUEUE_BUSY
+                    and self.deferrals < 3):
+                self.deferrals += 1
+                self.log("queue_busy", action=name)
+                self.since = None
+                self.started = False
+                self.publish()
+                return False
             self.log("unconfirmed", action=name, reason=str(exc))
             self.checked[name] = "unconfirmed"
             self.locked = True
@@ -145,6 +156,7 @@ class Monitor:
                    bridge.experiments.dig(state, "save", "load", "generation"))
         if context != self.context:
             self.context = context
+            self.deferrals = 0
             self.started = False
             self.since = self.baseline = self.verdict = None
             self.checked = {}
@@ -195,6 +207,8 @@ class Monitor:
         self.log("baseline", **view)
         # Recheck current state before every command. Never resend an ambiguous action.
         for name in bridge.MONITOR_ACTIONS:
+            if name in self.checked:
+                continue
             try:
                 current = self.client.call("state")
             except bridge.Unavailable:

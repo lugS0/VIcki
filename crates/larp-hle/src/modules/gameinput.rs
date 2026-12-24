@@ -48,6 +48,8 @@ pub(crate) fn f10_open() -> bool {
 }
 #[cfg(feature = "playground-camera")]
 pub mod playground;
+#[cfg(feature = "playground-camera")]
+pub mod interaction;
 mod script;
 mod sdl;
 mod stats;
@@ -2026,6 +2028,14 @@ impl Hub {
         }
         let activity = host_activity(&pads, &ps_slots);
         let physical_zero = pads[0];
+        #[cfg(feature = "playground-camera")]
+        {
+            // Controller input before any scripted buttons or synthetic keys.
+            let mut real = pads;
+            let hid = reports.first().map(|&(_, pad)| pad);
+            select_host_pads(mode, &mut real, activity, hid);
+            interaction::observe(focused, &keys, joined_input(mode, &real, hid).buttons);
+        }
         pads[0] = scripted;
         let hid = reports.first().copied();
         let hid_ps_pad = hid.map(|(_, pad)| pad);

@@ -16,7 +16,9 @@ use std::{
 use windows::{Win32::Graphics::Direct3D12::ID3D12Resource, core::Interface};
 
 pub const MAX_VERTICES: usize = 1024;
-pub const MAX_INDICES: usize = 768;
+// One atlas and one depth competition for the whole scene, including
+// overlapping objects. Keep this limit in sync with prop.hlsl.
+pub const MAX_INDICES: usize = 512 * 3;
 pub const MAX_SIDE: u32 = 256;
 const LIFE: Duration = Duration::from_millis(500);
 
@@ -253,7 +255,14 @@ impl Instance {
                 let [p, q, r] = edge(2);
                 let n = [v * r - w * q, w * p - u * r, u * q - v * p];
                 let norm = n[0].hypot(n[1]).hypot(n[2]).max(1e-12);
-                let light = 0.42 + 0.58 * (n[2].abs() + 0.45 * n[0].abs()) / norm;
+                // The material is linear here. A sky fill keeps vertical
+                // panels legible. Rotate normals into world space so the
+                // directional key stays fixed as an instance turns.
+                let nx = n[0] * cos as f32 - n[1] * sin as f32;
+                let ny = n[0] * sin as f32 + n[1] * cos as f32;
+                let sky = (n[2] / norm).max(0.);
+                let key = ((0.48 * nx - 0.36 * ny + 0.8 * n[2]) / norm).max(0.);
+                let light = 0.85 + 0.24 * sky + 0.52 * key;
                 [
                     u32::from(t[0]),
                     u32::from(t[1]),

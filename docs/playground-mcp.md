@@ -452,12 +452,16 @@ These operations update running state. Only a game save records the change.
 
 | Command | Effect |
 | --- | --- |
-| `playground_keepprop` or `playground_keepbag` | Place a loose item or filled-bag recipe ahead of the player. An existing placement blocks both commands. |
+| `playground_site1` through `playground_site4` | Select a slot with no live pickup or pending action. Existing placements keep their positions, locks and cooldowns. |
+| `playground_keepprop`, `playground_keepbag` or `playground_keepjewels` | Place loose loot, a Weed and Marked Bills bag or a jewelry bag in an empty slot. Leave more than 12 metres between placements. |
 | `playground_clearprop` | Withdraw the live pickup and keep its site. |
 | `playground_showprop` | Spawn an available placement at its stored position. Stand 2–8 metres from it on the same level. |
 | `playground_forgetprop` | Forget an inactive, unlocked physical placement. This leaves the regular loot station alone. |
 
-Read `playground_world` before changing a placement. `physical.persistent`
+Read `playground_world` before changing a placement. `physical.selected`
+identifies the current slot (1–4) in `physical.sites`. Automatic respawn
+can select a nearby site. Only one pickup can be live at once. Older saves
+use slot 1. Navigation follows the selected site. `physical.persistent`
 identifies a pickup associated with a persistent site. `physical.site` is
 either null or a record of its kind, position, contents, state and remaining
 game minutes. An `available` site can spawn again. A verified collection
@@ -481,15 +485,18 @@ handoff of 2 means the game can accept its ordinary pickup control. A value
 of 6 means a native task is in progress. Check the world and container views
 again without submitting another command. Do not clear a pending pickup.
 A passing result requires `equipped`, handoff 3, the original serial
-and native contents, one newly occupied slot with exactly three Weed and
-two Marked Bills, and unchanged counts and container in the other slot.
+and native contents, one newly occupied slot with the exact recipe
+(three Weed and two Marked Bills or one each of three jewelry items),
+and unchanged counts and container in the other slot.
 This check does not establish a resale price.
 
 ### Combined validation run
 
 The following actions require the managed copy and a fresh session ID.
 The automatic monitor records state transitions but never places props,
-approves a payment or picks up an item.
+approves a payment or picks up an item. If another command owns the queue
+before publication, the monitor can defer a probe up to three times.
+Completed probes are skipped. An ambiguous acknowledgement locks the run.
 
 | Tool | What to check |
 | --- | --- |
@@ -498,10 +505,15 @@ approves a payment or picks up an item.
 | `playground_inspectcrate` | Verify the inspection count advanced for the same mesh and position. Use `playground_capture` to check actual pixels. |
 | `playground_clearcrate` | Withdraw the mesh and check that the renderer returned to idle. |
 | `playground_permit` | Read the current offer, last receipt and per-character curb and garage ownership. |
-| `playground_permitcash` and `playground_permitbank` | Present a $1 curb or garage offer. The player uses Loot and reviews the request in F11. These commands cannot authorize a debit. |
+| `playground_permitcash` and `playground_permitbank` | Present a $1 curb or garage offer. Press the configured Loot control, release, then press it again at the confirmation prompt. MCP cannot authorize a debit. |
 | `playground_reviewcash` and `playground_reviewbank` | Prepare a $1 review without the game's Loot action. The player opens F11 within 60 seconds and Core selects Economy or BuckMe. Only a fresh Enter on the matching debit can approve it. |
 | `playground_permitcancel` | Withdraw an offer before it reaches Core. Check both the balance and the holder list. |
 | `playground_keeppropa` and `playground_keeppropb` | Bind a new persistent loose pickup to a supported stack in bag A or B. The destination follows the site through the next game save. A different native route is refused. |
+
+The crate commands test the developer preview renderer. Use native game
+entities for world objects, vehicles, props and pickups. A preview draw
+cannot validate model registration, physics or a native spawn. Keep DX12
+drawing confined to interface elements and explicit developer visualization.
 
 Set `VODKA_WORLD_PROPS=1` and `SIX_PLAYGROUND_PERMIT=1` only in the managed
 wrapper. The optional world_props v1 service accepts one bounded indexed
@@ -511,6 +523,33 @@ FSR upscaling and reads scene depth. A depth mode of 1 is conventional,
 and an unsupported target respectively. The visual mesh has no collision,
 inventory, shadow pass or motion vectors. Its compute shader is compiled
 on demand and does not replace the title's shader cache.
+
+### Managed interaction and scenario tools
+
+With the validation input host, the first press of Loot at a permit opens
+a world prompt. Release and press again to approve. Backspace or B/Circle
+cancels. The controller activation button is Y/Triangle. The F11 review
+commands remain available for troubleshooting. Use `playground_permitentry`
+to try a $1 BuckMe fee when both permits are owned. It consumes the same
+single debit allowance as a garage purchase and grants no permanent permit.
+The `entry_cancel` suite places and withdraws this offer without approval.
+
+| Tool | Expected evidence |
+| --- | --- |
+| `playground_spawncrates` | Two instances in one depth-tested draw. Inspect ground sampling, orientation and proximity with `playground_props`. Overlap is a query, with no physical blocking. |
+| `playground_focus` | The current pickup, prop, marker, demo car or nearby plan projects into the central region after at most 19 camera nudges. Use capture to check visibility. |
+| `playground_spawnvehicle` | One replica of a previously observed vehicle, eight metres ahead. Leave the area clear. |
+| `playground_entervehicle` | One gesture near the replica followed by the matching occupied vehicle ID. Approach via `playground_teleport_to_site` with `demo_vehicle`. |
+| `playground_exitvehicle` | One gesture in a stationary vehicle followed by an on-foot sample. |
+| `playground_removevehicle` | Release of the original entity ID for at least two seconds. Check the scene separately. A driven car can remain visible and gives an uncertain result. |
+| `playground_watchdrop` | Watch for both slots to empty within 25 seconds after an exact trial bag check. The player holds Tab, uses Q for page two, selects the bag with the mouse and holds F. The tool sends no input and cannot prove ground placement. |
+| `playground_compare_runs` | Give archived session IDs as `baseline` and `session` to compare the latest shared named scenarios without replaying any inputs. |
+
+Run `scene` to place a pair of crates, frame and inspect the scene and
+withdraw it. Use `crate_pair` to skip the camera step. `vehicle_demo`
+checks creation, framing and removal without entering the car. If a
+scenario stops early, inspect the result and any cleanup evidence before
+continuing. A gesture ticket alone never proves an action succeeded.
 
 Run the `crate` suite for a quick draw and cleanup check. Run `permit_review`
 to preview and cancel both offers with unchanged balances. Reserve the

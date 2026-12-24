@@ -9,6 +9,18 @@ pub extern "C" fn vodka_playground_look_v1(direction: u32) -> u32 {
     larp_hle::modules::gameinput::playground::pulse(direction)
 }
 
+#[cfg(feature = "playground-camera")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vodka_playground_gesture_v1(action: u32) -> u32 {
+    larp_hle::modules::gameinput::playground::gesture(action)
+}
+
+#[cfg(feature = "playground-camera")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vodka_playground_interaction_v1() -> u64 {
+    larp_hle::modules::gameinput::interaction::read()
+}
+
 mod agility;
 mod census;
 mod copyback;

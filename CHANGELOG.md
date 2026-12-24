@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.2 - Six VODKA
+
+This release candidate updates the VODKA base to 0.9.2 for game build 1.0.2.1.
+
+- The runtime includes the Portwatch rendering changes and refreshed shader translation tables for all five graphics targets.
+- The experimental Linux x86-64 package pairs a native launcher with the Windows runtime running under Proton or Wine.
+- The launcher can check for Six VODKA updates on both platforms. Release candidate users can find newer prereleases and install them manually.
+- Plugin authors can use the modding API to register native assets, manage entities and synchronize mod data with game saves. Six Mods remains a separate download.
+
+**Known issue:** Camera movement with a mouse showed less consistent frame times than controller input in local testing. The cause is still under investigation.
+
 ## 1.0.0-rc.1 - Six VODKA
 
 First Six VODKA release candidate, based on VODKA 0.8.1 for game build 1.0.2.1.

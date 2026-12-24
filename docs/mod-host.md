@@ -1,6 +1,6 @@
-# Six VODKA host services v1
+# VIcki host services v1
 
-A native plugin can ask the runtime for logging, paths, settings, lifecycle events and [game updates](#game-updates). This experimental Windows x64 interface is independent of Six Core and works alongside the [asset providers](modding-api.md). Only plugins that VODKA loads directly receive a host table. A Linux launcher still runs Windows plugins through the Windows runtime.
+A native plugin can ask the runtime for logging, paths, settings, lifecycle events and [game updates](#game-updates). This experimental Windows x64 interface is independent of VIckiMOD Core and works alongside the [asset providers](modding-api.md). Only plugins that VIcki loads directly receive a host table. A Linux launcher still runs Windows plugins through the Windows runtime.
 
 ## Try the examples
 
@@ -18,17 +18,17 @@ The script also builds [tick_plugin.c](examples/tick_plugin.c) as C and C++ and 
 
 ## Opt in
 
-For C or C++, define `VODKA_ENABLE_HOST` before including [vodka_mod_api.h](examples/vodka_mod_api.h). Use the exact export with C linkage, Windows calling convention and C `bool`.
+For C or C++, define `VICKI_ENABLE_HOST` before including [vicki_mod_api.h](examples/vicki_mod_api.h). Use the exact export with C linkage, Windows calling convention and C `bool`.
 
 ```c
-VODKA_EXPORT bool WINAPI vodka_plugin_init_v1(const VodkaHostV1 *host);
+VICKI_EXPORT bool WINAPI vicki_plugin_init_v1(const VickiHostV1 *host);
 ```
 
-For Rust, build a `cdylib` with the [vodka-mod-api crate](../crates/vodka-mod-api) as a local path dependency. Use `extern "system"` and `#[unsafe(no_mangle)]`. The SDK has no runtime dependencies. Its `Host::from_raw`, `paths()`, `settings()`, `lifecycle()`, `game_events()` and `game_state()` helpers validate the table prefixes.
+For Rust, build a `cdylib` with the [vicki-mod-api crate](../crates/vicki-mod-api) as a local path dependency. Use `extern "system"` and `#[unsafe(no_mangle)]`. The SDK has no runtime dependencies. Its `Host::from_raw`, `paths()`, `settings()`, `lifecycle()`, `game_events()` and `game_state()` helpers validate the table prefixes.
 
-1. Windows loads the DLL or ASI. Keep `DllMain` minimal. VODKA calls the optional export after `LoadLibraryW` returns and before discovering providers.
+1. Windows loads the DLL or ASI. Keep `DllMain` minimal. VIcki calls the optional export after `LoadLibraryW` returns and before discovering providers.
 2. Check the host prefix, request needed services, initialize state and subscribe. Log the reason before declining when possible. Return true to continue. False discards subscriptions and skips all providers from that module. The DLL stays resident and any side effects from loading or initialization remain.
-3. Without this export VODKA performs normal provider discovery. Older runtimes ignore the new export. If your provider depends on initialization, have it check its own initialized flag before offering any content on older hosts.
+3. Without this export VIcki performs normal provider discovery. If your provider depends on initialization, check its initialized flag before offering content.
 
 Native plugins run with the player's permissions. Keep exceptions and panics inside your module. Invalid pointers can crash the process. Use a unique, stable filename and restart after changing plugins. There is no hot unload.
 
@@ -40,7 +40,7 @@ The host owns the immutable tables and the opaque per-plugin context for the pro
 - Call `query` with an exact, case-sensitive ASCII name, its byte length, major 1, the minimum table size and a writable pointer for the result. A failed query clears the pointer. Check the returned prefix too. Fall back if an optional service is unavailable.
 - For either `get`, pass a null buffer, zero capacity and a writable `size_t` to obtain the required length. Expect `BUFFER_TOO_SMALL` for a nonempty value. Allocate that many bytes and retry. A setting can change between calls. Short buffers receive no partial result. All spans are UTF-8 with byte lengths and no implicit trailing zero.
 
-| Code | Rust name (add `VODKA_` in C) | Meaning |
+| Code | Rust name (add `VICKI_` in C) | Meaning |
 | --- | --- | --- |
 | 0 | `OK` | Success |
 | 1 | `UNAVAILABLE` | Unknown service, missing setting, expired event or unknown subscription |
@@ -88,9 +88,9 @@ Keep callbacks brief. Save changes as they happen. Exit waits up to 250 ms for a
 
 Use the optional `game_events` service to observe completed game updates. For example, a mod can sample its own counters once per update without installing a hook. The callback runs synchronously on the title's update thread after the original update and its Reflex markers finish. It does not depend on a Reflex-capable GPU. Loading screens can produce no ticks. A tick alone tells you nothing about pause state, elapsed simulation time, a loaded player or permission to call game natives.
 
-1. In `vodka_plugin_init_v1`, subscribe to `READY` through `lifecycle`. Keep the original host table for the callback.
+1. In `vicki_plugin_init_v1`, subscribe to `READY` through `lifecycle`. Keep the original host table for the callback.
 2. **At ready**, query `game_events` major 1, or call Rust's `Host::game_events()`. A query during initialization is too early. Older hosts, unsupported game builds and failed update hook placement return `UNAVAILABLE`. Keep unrelated providers working in that case.
-3. Check the service prefix and `capabilities`. Subscribe with `VODKA_TICK` in C or `TICK` in Rust. Pass the host context, callback, user state and a writable 64-bit token. Store the token only on `OK`. Pass it back to the same plugin and service to unsubscribe.
+3. Check the service prefix and `capabilities`. Subscribe with `VICKI_TICK` in C or `TICK` in Rust. Pass the host context, callback, user state and a writable 64-bit token. Store the token only on `OK`. Pass it back to the same plugin and service to unsubscribe.
 4. In the callback, check the event size and kind. Copy only the values you need before returning. Never retain the event pointer. Use the [C/C++](examples/tick_plugin.c) or [Rust](examples/tick_plugin.rs) sample as a starting point.
 
 Each update has one `sequence` shared by all listeners. It starts at 1 on the first observed outer update following subscription or a successful `game_state` query. A later subscriber joins the existing sequence. Nested calls produce no additional events. Unexpected changes of update thread stop delivery for the session. The `SLOT` bit is reserved until the game can [confirm the active save](development/game-events.md#when-a-save-slot-is-trustworthy). Slot-related fields on ticks stay zero and requests for `SLOT`, even combined with `TICK`, return `UNAVAILABLE`. Unknown bits and empty masks return `INVALID`. See [experimental save events](modding-api.md#experimental-save-events) for separate opt-in load observations, write destinations and container deletions.
@@ -99,7 +99,7 @@ The host accepts 32 game subscriptions per plugin and 64 total. It returns `LIMI
 
 Avoid file access, blocking waits and per-frame logging. A slow callback delays the game. The host warns once per plugin for a callback taking at least 2 ms. It cannot interrupt native code. Closing stops new callbacks. The shutdown worker can skip a plugin still executing a tick after 50 ms or when the shared exit budget expires.
 
-Six Core continues to supply its own clock snapshots, save handling and gameplay services. See the [scheduling design](development/game-events.md) for the migration plan.
+VIckiMOD Core continues to supply its own clock snapshots, save handling and gameplay services. See the [scheduling design](development/game-events.md) for the migration plan.
 
 ## Polling game state
 
@@ -107,8 +107,8 @@ At ready, query `game_state` major 1 or use Rust's `Host::game_state()`.
 This opts the session into the same update sequence as `game_events`
 without consuming a subscription. The host publishes once per completed
 outer update before callbacks. A reader on any thread can poll the table
-with the original plugin context. The C header defines `VodkaGameStateV1`
-and `VodkaGameStateSnapshotV1`.
+with the original plugin context. The C header defines `VickiGameStateV1`
+and `VickiGameStateSnapshotV1`.
 
 Pass an aligned output and its capacity in bytes. Check the result before
 reading fields. A short output returns `BUFFER_TOO_SMALL`. The host returns
@@ -123,4 +123,4 @@ or after closing. Poll again later instead of spinning.
 
 A recent tick cannot establish player readiness, pause state, simulation
 time or slot identity. Obtain actor and vehicle data separately from a
-gameplay provider such as Six Core and respect its own validity flags.
+gameplay provider such as VIckiMOD Core and respect its own validity flags.

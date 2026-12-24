@@ -1,4 +1,4 @@
-# Proposed extensions to the Six VODKA Modding API
+# Proposed extensions to the VIcki Modding API
 
 **Draft for discussion.** Use the [current API](modding-api.md) to check which services are implemented. The proposals below build on those services so multiple mods can share host features while each mod controls its own gameplay decisions.
 
@@ -13,7 +13,7 @@ The [host v1 guide](mod-host.md) covers the implemented entry point, logging, pa
 | `input` and `overlay` | Register namespaced actions with suggested bindings and accessible labels. Let the launcher resolve conflicts and persist overrides. Submit bounded draw commands for the current frame, including simple map markers and polygons. | Rebinding updates prompts. A closed overlay drops stale commands. Two plugins can share a key only after explicit resolution. |
 | `assets` | Offer common label hashing, stock checks and resource validation. Return structured rejection reasons and the conflicting provider ID where known. Preserve v1 precedence and immutable reads. | A conflicting later batch is rejected without changing the earlier output. A mismatched game build leaves stock data untouched. |
 
-Keep the initial tick and state interfaces read-only. Define a separate proposal for any write operations, including allowed threads, affected saves and rollback behavior. Wallet balances, interior ownership and story policy should stay in Six Core or another optional service. Evaluate a Six Core adapter so current plugins can migrate incrementally without registering duplicate game callbacks.
+Keep the initial tick and state interfaces read-only. Define a separate proposal for any write operations, including allowed threads, affected saves and rollback behavior. Wallet balances, interior ownership and story policy should stay in VIckiMOD Core or another optional service. Evaluate a VIckiMOD Core adapter so current plugins can migrate incrementally without registering duplicate game callbacks.
 
 ## 2. A reusable launcher package contract
 
@@ -27,6 +27,6 @@ The current [manifest](mod-manifest.md) supports reviewed recipes. A general cat
 
 ## Suggested implementation order
 
-[Six Vehicles](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-vehicles/src/host.rs) now uses host logging, settings and lifecycle events alongside its Six Core integration. Next, validate the [update-thread service](development/game-events.md) in the game with independent observers before migrating any Six Core callbacks. Introduce reusable input and overlay services when two consumers agree on the same behavior. Prototype third-party packaging separately with test keys and no public distribution.
+[VIckiMOD Vehicles](https://github.com/lugS0/VIckiMOD/blob/main/plugins/vickimod-vehicles/src/host.rs) now uses host logging, settings and lifecycle events alongside its VIckiMOD Core integration. Next, validate the [update-thread service](development/game-events.md) in the game with independent observers before migrating any VIckiMOD Core callbacks. Introduce reusable input and overlay services when two consumers agree on the same behavior. Prototype third-party packaging separately with test keys and no public distribution.
 
 Keep compatibility tests for existing providers throughout. Native code still has the user's operating-system privileges. A service catalog and permission prompts can explain supported behavior, but cannot sandbox a DLL.

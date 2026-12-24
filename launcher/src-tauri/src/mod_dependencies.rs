@@ -212,17 +212,17 @@ pub(crate) fn review(
     let trust = crate::mod_install::trust(manifest_path, &raw, &recipe);
     let mut review = if package_path
         .file_name()
-        .is_some_and(|n| n == "six-mods-index.json")
+        .is_some_and(|n| n == "vickimod-index.json")
     {
         use crate::mod_install::Trust;
         use sha2::{Digest, Sha256};
         ensure!(
             trust == Trust::Signed && crate::mod_install::current_recipe(&recipe)?,
-            "Individual packages require a signed Six Mods recipe."
+            "Individual packages require a signed VIckiMOD recipe."
         );
         let text = String::from_utf8(read_selected(package_path, "json", MAX_MANIFEST_BYTES)?)?;
         let sig = String::from_utf8(read_selected(
-            &package_path.with_file_name("six-mods-index.json.sig"),
+            &package_path.with_file_name("vickimod-index.json.sig"),
             "sig",
             mod_plan::publisher::MAX_SIGNATURE_BYTES,
         )?)?;
@@ -309,7 +309,7 @@ pub(crate) fn cache_root(app: &AppHandle) -> Reply<PathBuf> {
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
-        .join("six-mod-inputs-v1"))
+        .join("vickimod-mod-inputs-v1"))
 }
 
 #[tauri::command]

@@ -771,8 +771,8 @@ pub fn run(_: &Path, _: &Config, _: &Request, _: &CancellationToken) -> Result<(
 fn isolate_profile(runner: &mut Command, mods: &Path, data: &Path) {
     runner
         // Validation paths take precedence over the regular profile and its exclusive flag.
-        .env_remove("VODKA_VALIDATION_MODS_DIR")
-        .env_remove("VODKA_VALIDATION_DATA_DIR")
+        .env_remove("VICKI_VALIDATION_MODS_DIR")
+        .env_remove("VICKI_VALIDATION_DATA_DIR")
         .env("LARP_DATA_DIR", data)
         .env("LARP_MODS_DIR", mods)
         .env("LARP_MODS_DIR_ONLY", "1")
@@ -804,8 +804,8 @@ mod tests {
     fn runner_loads_only_the_benchmark_mods() {
         let mut runner = Command::new("virage.exe");
         runner
-            .env("VODKA_VALIDATION_MODS_DIR", "validation-mods")
-            .env("VODKA_VALIDATION_DATA_DIR", "validation-data")
+            .env("VICKI_VALIDATION_MODS_DIR", "validation-mods")
+            .env("VICKI_VALIDATION_DATA_DIR", "validation-data")
             .env("LARP_DATA_DIR", "player-data")
             .env("LARP_NO_MODS", "1")
             .env("LARP_MODS_DIR", "player");
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(env_value(&runner, "LARP_DATA_DIR"), Some("scratch-data"));
         assert_eq!(env_value(&runner, "LARP_MODS_DIR"), Some("benchmark-mods"));
         assert_eq!(env_value(&runner, "LARP_MODS_DIR_ONLY"), Some("1"));
-        for name in ["LARP_NO_MODS", "VODKA_VALIDATION_MODS_DIR", "VODKA_VALIDATION_DATA_DIR"] {
+        for name in ["LARP_NO_MODS", "VICKI_VALIDATION_MODS_DIR", "VICKI_VALIDATION_DATA_DIR"] {
             assert!(runner.get_envs().any(|(key, value)| key == name && value.is_none()));
         }
     }
@@ -1077,7 +1077,7 @@ mod tests {
         let mut runner = Command::new("virage.exe");
         let snapshot = settings_for_run(
             &mut runner,
-            Command::new("vodka.exe").env("LARP_XESS_FG", "3"),
+            Command::new("vicki.exe").env("LARP_XESS_FG", "3"),
             &config,
             &values,
             &overrides,
@@ -1096,7 +1096,7 @@ mod tests {
         let mut runner = Command::new("virage.exe");
         let snapshot = settings_for_run(
             &mut runner,
-            &Command::new("vodka.exe"),
+            &Command::new("vicki.exe"),
             &config,
             &values,
             &overrides,
@@ -1109,7 +1109,7 @@ mod tests {
 
     #[test]
     fn the_core_arguments_reach_virage_without_the_title_arguments() {
-        let mut play = Command::new("vodka.exe");
+        let mut play = Command::new("vicki.exe");
         play.args([
             "run",
             "game.exe",

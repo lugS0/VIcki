@@ -5,7 +5,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
 usage() {
     echo 'Usage: bash linux/setup.sh [--check | --install-compiler]'
-    echo 'Only --install-compiler downloads files. It adds the verified SDK DLL beside vodka.exe.'
+    echo 'Only --install-compiler downloads files. It adds the verified SDK DLL beside vicki.exe.'
 }
 
 [[ $# -le 1 ]] || die 'Pass only one setup option. See --help.'
@@ -14,7 +14,7 @@ case ${1:---check} in
     # Private, read-only interface for the native launcher. No compiler required.
     --print-layout)
         layout
-        printf '%s\0%s\0' "$bin/vodka.exe" "$shaders"
+        printf '%s\0%s\0' "$bin/vicki.exe" "$shaders"
         exit 0 ;;
     --check)
         preflight
@@ -33,7 +33,7 @@ if matches_hash "$compiler" "$compiler_sha"; then
     echo 'The verified shader compiler is already present.'
     exit 0
 fi
-[[ ! -e $compiler && ! -L $compiler ]] || die "Refusing to replace $compiler. Use a clean VODKA folder."
+[[ ! -e $compiler && ! -L $compiler ]] || die "Refusing to replace $compiler. Use a clean VIcki folder."
 for tool in curl cabextract sha256sum; do
     command -v "$tool" >/dev/null || die "Install $tool to set up the Microsoft shader compiler."
 done

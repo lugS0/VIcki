@@ -1,14 +1,14 @@
 use crate::mod_dependencies::read_selected;
-use larp_launcher::mod_plan::{self, Manifest, publisher, publisher::SIX as PUBLISHER};
+use larp_launcher::mod_plan::{self, Manifest, publisher, publisher::VICKIMOD_KEY as PUBLISHER};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub(super) const REFERENCE: &str =
-    include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
-pub(super) const SIX_MODS: &str = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
-pub(super) const SIX_MODS_WINDOWS_LOGOS: &str =
-    include_str!("../../../../docs/examples/six-mods/vodka-mod-windows-logos.json");
-const NAMESPACE: &str = "six-vodka-mod-v1";
+    include_str!("../../../../docs/examples/vickimod-vehicles/vicki-mod.json");
+pub(super) const VICKIMOD: &str = include_str!("../../../../docs/examples/vickimod/vicki-mod.json");
+pub(super) const VICKIMOD_WINDOWS_LOGOS: &str =
+    include_str!("../../../../docs/examples/vickimod/vicki-mod-windows-logos.json");
+const NAMESPACE: &str = "vicki-mod-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,7 +33,7 @@ fn classify(path: &Path, raw: &str, manifest: &Manifest, publisher: &str) -> any
             return Ok(Trust::Unverified);
         }
     }
-    for recipe in [SIX_MODS, SIX_MODS_WINDOWS_LOGOS, REFERENCE] {
+    for recipe in [VICKIMOD, VICKIMOD_WINDOWS_LOGOS, REFERENCE] {
         if manifest.matches_recipe(mod_plan::inspect(recipe)?, signed)? {
             return Ok(if signed { Trust::Signed } else { Trust::Pinned });
         }
@@ -50,20 +50,20 @@ mod tests {
     #[test]
     fn unsigned_packages_are_limited_to_the_entire_reference_recipe() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("vodka-mod.json");
+        let path = dir.path().join("vicki-mod.json");
         let check = |raw: &str| trust(&path, raw, &mod_plan::inspect(raw).unwrap());
         assert_eq!(check(REFERENCE), Trust::Pinned);
-        assert_eq!(check(SIX_MODS), Trust::Pinned);
-        assert_eq!(check(SIX_MODS_WINDOWS_LOGOS), Trust::Pinned);
+        assert_eq!(check(VICKIMOD), Trust::Pinned);
+        assert_eq!(check(VICKIMOD_WINDOWS_LOGOS), Trust::Pinned);
         for component in [1, 2] {
             for pin in ["sha256", "linuxSha256"] {
-                let mut doc: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+                let mut doc: serde_json::Value = serde_json::from_str(VICKIMOD).unwrap();
                 doc["components"][component]["features"][0]["prepare"][0][pin] =
                     "a".repeat(64).into();
                 assert_eq!(check(&doc.to_string()), Trust::Unverified);
             }
         }
-        let mut stripped: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+        let mut stripped: serde_json::Value = serde_json::from_str(VICKIMOD).unwrap();
         let tool = stripped["components"][1]["features"][0]["prepare"][0]
             .as_object_mut()
             .unwrap();
@@ -76,18 +76,18 @@ mod tests {
             REFERENCE.replace("b97d6d4d", "097d6d4d"),
             REFERENCE.replace("894c11c6", "094c11c6"),
             REFERENCE.replace("--offline", "--other"),
-            REFERENCE.replace("mods/six_core.dll", "mods/different.dll"),
+            REFERENCE.replace("mods/vickimod_core.dll", "mods/different.dll"),
         ] {
             assert_eq!(check(&raw), Trust::Unverified);
         }
-        fs::write(dir.path().join("vodka-mod.json.sig"), "malformed").unwrap();
+        fs::write(dir.path().join("vicki-mod.json.sig"), "malformed").unwrap();
         assert_eq!(check(REFERENCE), Trust::Unverified);
     }
 
     #[test]
     fn only_the_pinned_publisher_can_authorize_rebuilds_in_the_mod_namespace() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("vodka-mod.json");
+        let path = dir.path().join("vicki-mod.json");
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
         let publisher = key.public_key().to_openssh().unwrap();
         assert_ne!(publisher, PUBLISHER);
@@ -96,7 +96,7 @@ mod tests {
                 .sign(namespace, HashAlg::Sha512, raw.as_bytes())
                 .unwrap();
             fs::write(
-                dir.path().join("vodka-mod.json.sig"),
+                dir.path().join("vicki-mod.json.sig"),
                 sig.to_pem(LineEnding::LF).unwrap(),
             )
             .unwrap();
@@ -120,7 +120,7 @@ mod tests {
         let redirected = raw.replace("--offline", "--other");
         sign(NAMESPACE, &redirected);
         assert_eq!(check(&redirected), Trust::Unverified);
-        let mut rebuilt: serde_json::Value = serde_json::from_str(SIX_MODS).unwrap();
+        let mut rebuilt: serde_json::Value = serde_json::from_str(VICKIMOD).unwrap();
         rebuilt["package"]["sha256"] = "1".repeat(64).into();
         rebuilt["components"][1]["features"][0]["prepare"][0]["sha256"] = "2".repeat(64).into();
         rebuilt["components"][1]["features"][0]["prepare"][0]["linuxSha256"] =
@@ -131,10 +131,10 @@ mod tests {
         let raw = rebuilt.to_string();
         sign(NAMESPACE, &raw);
         assert_eq!(check(&raw), Trust::Signed);
-        let redirected = raw.replace("tools/six-logos\"", "tools/other\"");
+        let redirected = raw.replace("tools/vickimod-logos\"", "tools/other\"");
         sign(NAMESPACE, &redirected);
         assert_eq!(check(&redirected), Trust::Unverified);
-        let changed = raw.replace("optional/six_interiors.asi", "optional/other.asi");
+        let changed = raw.replace("optional/vickimod_interiors.asi", "optional/other.asi");
         sign(NAMESPACE, &changed);
         assert_eq!(check(&changed), Trust::Unverified);
     }

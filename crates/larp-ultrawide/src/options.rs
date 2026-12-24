@@ -2,7 +2,7 @@
 use crate::sys::dll_dir;
 
 const INI_NAME: &str = "uw-options.ini";
-const HEADER: &str = "// Ultrawide options for VODKA. Edit, save, then start the game again.
+const HEADER: &str = "// Ultrawide options for VIcki. Edit, save, then start the game again.
 // Anything left empty (or missing) is ignored: its effect is simply not applied.
 // This file is created once; updates only add options that are missing, they never change your values.
 ";
@@ -154,7 +154,7 @@ pub struct Options {
     pub borderless: Borderless,
     /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
     pub loading_fill: bool,
-    /// VODKA sizes the back-buffer block, render-target heaps and page pool at stock-byte-checked sites.
+    /// VIcki sizes the back-buffer block, render-target heaps and page pool at stock-byte-checked sites.
     /// Leave those sites alone for its Resolution option and for ini settings its pools cover.
     pub hosted: bool,
 }
@@ -219,7 +219,7 @@ fn load_ini(path: &std::path::Path) -> String {
     text
 }
 
-/// VODKA: `screen` is the physical size of the display the game opens on; `None` = the primary one.
+/// VIcki: `screen` is the physical size of the display the game opens on; `None` = the primary one.
 pub fn options(screen: Option<(u32, u32)>) -> Options {
     let path = dll_dir().join(INI_NAME);
     auto_size(parse(&load_ini(&path)), || match screen {
@@ -252,7 +252,7 @@ fn screen_size() -> Option<(u32, u32)> {
 
 /// The primary monitor's size in pixels, if it is inside the range res_x/res_y accept.
 ///
-/// VODKA: asked per-monitor DPI aware. vodka.exe is not DPI aware at startup, so Windows answered with the size
+/// VIcki: asked per-monitor DPI aware. vicki.exe is not DPI aware at startup, so Windows answered with the size
 /// divided by the display scale (5120x2160 at 150% came back as 3413x1440) and the game was patched to that, then
 /// stretched to the monitor: HUD and text drawn at two thirds of the monitor's resolution.
 #[cfg(windows)]

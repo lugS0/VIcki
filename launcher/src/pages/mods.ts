@@ -182,7 +182,7 @@ function repositoryDialog(path: string, source?: ModSource | null): Promise<{ re
     <label><bdi>GitHub / Forgejo</bdi>
       <input name="repo" dir="ltr" required maxlength="240" autocomplete="off" autofocus spellcheck="false"
         placeholder="https://github.com/owner/repo" value="${esc(source?.repo ?? '')}"></label>
-    <p>${esc(t('Use owner/repo or an HTTPS repository URL on github.com, git.vodka.build or codeberg.org.'))}</p>
+    <p>${esc(t('Use owner/repo or an HTTPS repository URL on github.com or codeberg.org.'))}</p>
     <label>${esc(t('Installed version (optional)'))}
       <input name="version" dir="ltr" maxlength="255" placeholder="v1.0.0" value="${esc(source?.version ?? '')}"></label>
     <p>${esc(t('Links follow file paths. Review the link and version after replacing a file.'))}</p>

@@ -15,9 +15,9 @@ use std::time::Instant;
 
 const LIMIT: u64 = 4096;
 static TRACE: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("VODKA_TRACE_SAVE_SLOTS").as_deref() == Ok("1"));
+    LazyLock::new(|| std::env::var("VICKI_TRACE_SAVE_SLOTS").as_deref() == Ok("1"));
 static EVENTS: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("VODKA_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1"));
+    LazyLock::new(|| std::env::var("VICKI_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1"));
 static COUNT: AtomicU64 = AtomicU64::new(0);
 // A result may be consumed after deletion and even recreation of its slot.
 // Conservatively discard in-flight read evidence across any deletion.
@@ -119,7 +119,7 @@ pub extern "system" fn core_clock(code: u32) {
 }
 
 pub fn clock(event: Clock) {
-    observe(event, "vodka");
+    observe(event, "vicki");
 }
 
 // Pair returns only with an entry on the same thread. A nested load drops
@@ -421,7 +421,7 @@ mod tests {
     fn trace_only_successful_transfers_in_the_right_scope() {
         // The switch and sequence live for a process. No global environment
         // changes or log subscribers leak to other tests.
-        const CHILD: &str = "VODKA_TEST_SLOT_TRACE";
+        const CHILD: &str = "VICKI_TEST_SLOT_TRACE";
         if std::env::var_os(CHILD).is_none() {
             let test = format!(
                 "{}::trace_only_successful_transfers_in_the_right_scope",
@@ -431,8 +431,8 @@ mod tests {
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", &test])
                     .env(CHILD, "1")
-                    .env("VODKA_TRACE_SAVE_SLOTS", mode)
-                    .env("VODKA_EXPERIMENTAL_SAVE_EVENTS", experimental)
+                    .env("VICKI_TRACE_SAVE_SLOTS", mode)
+                    .env("VICKI_EXPERIMENTAL_SAVE_EVENTS", experimental)
                     .output()
                     .unwrap();
                 let out = String::from_utf8_lossy(&result.stdout);
@@ -497,7 +497,7 @@ mod tests {
         clock(Clock::AfterSave);
 
         let lines = log.0.lock().unwrap();
-        if std::env::var("VODKA_TRACE_SAVE_SLOTS").unwrap() == "0" {
+        if std::env::var("VICKI_TRACE_SAVE_SLOTS").unwrap() == "0" {
             assert!(lines.is_empty());
             drop(lines);
             if events_enabled() {

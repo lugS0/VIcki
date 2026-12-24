@@ -52,10 +52,10 @@ export function showPreset(id?: string): void {
 }
 
 // The logo, coarser or finer like the picture each preset gives.
-const letter = 'M622 644Q615 621 636 621H690Q708 621 715 640L766 780L825 655Q852 585 916 612Q929 619 922 632Q858 618 835 671Q882 637 907 666Q868 655 814 716Q865 681 893 696Q853 696 798 766Q830 734 875 732L818 841Q807 861 790 861H749Q721 861 708 831Z'
+const bat = 'M128 225C116 196 95 170 70 184Q72 154 40 160Q53 134 18 116Q38 96 19 63Q66 59 95 88L128 166L161 88Q190 59 237 63Q218 96 238 116Q203 134 216 160Q184 154 186 184C161 170 140 196 128 225Z'
 
 function drawArt(): void {
-  const path = new Path2D(letter)
+  const path = new Path2D(bat)
   for (const canvas of document.querySelectorAll<HTMLCanvasElement>('.look canvas')) {
     const context = canvas.getContext('2d')
     const id = canvas.dataset.art!
@@ -68,8 +68,7 @@ function drawArt(): void {
     const look = canvas.closest<HTMLElement>('.look')!
     const color = getComputedStyle(look).color
     const alpha = look.getAttribute('aria-checked') === 'true' ? 0.24 : 0.15
-    draw.scale(grid / 330, grid / 330)
-    draw.translate(-604, -575)
+    draw.scale(grid / 256, grid / 256)
     draw.fillStyle = draw.strokeStyle = color
     draw.fill(path)
     if (id === 'quality') {
@@ -78,9 +77,9 @@ function drawArt(): void {
       draw.globalCompositeOperation = 'destination-out'
       draw.lineWidth = 5
       draw.beginPath()
-      for (let x = -40; x < 60; x++) {
-        draw.moveTo(560 + x * 15, 900)
-        draw.lineTo(640 + x * 15, 560)
+      for (let x = -5; x < 22; x++) {
+        draw.moveTo(x * 12, 256)
+        draw.lineTo(60 + x * 12, 0)
       }
       draw.stroke()
       draw.restore()

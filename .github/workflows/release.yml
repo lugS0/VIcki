@@ -1,4 +1,4 @@
-name: Release Six VODKA
+name: Release VIcki
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'lugS0/six-vodka' && github.event.created && !github.event.deleted && !github.event.forced
+    if: github.repository == 'lugS0/VIcki' && github.event.created && !github.event.deleted && !github.event.forced
     runs-on: windows-2025
     timeout-minutes: 120
     permissions:
@@ -88,7 +88,7 @@ jobs:
         with:
           name: windows-${{ github.run_attempt }}
           path: |
-            dist/vodka-win64.zip
+            dist/vicki-win64.zip
             dist/SHA256SUMS.txt
             dist/release-notes.md
           if-no-files-found: error
@@ -127,8 +127,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$VODKA_SOURCE_COMMIT"
           test -n "$VODKA_BUILD_ID"
           cd "$RUNNER_TEMP/windows"
-          test "$(tr -d '\r' < SHA256SUMS.txt)" = "$(sha256sum vodka-win64.zip)"
-          unzip -q vodka-win64.zip -d "$RUNNER_TEMP/portable"
+          test "$(tr -d '\r' < SHA256SUMS.txt)" = "$(sha256sum vicki-win64.zip)"
+          unzip -q vicki-win64.zip -d "$RUNNER_TEMP/portable"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -144,7 +144,7 @@ jobs:
             xvfb xauth dbus-x11 x11-utils fonts-dejavu-core
           npm install --prefix "$RUNNER_TEMP/release-tools" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund pnpm@12.29.0
           echo "$RUNNER_TEMP/release-tools/node_modules/.bin" >> "$GITHUB_PATH"
-          echo "RUSTFLAGS=--remap-path-prefix=$PWD=/six-vodka --remap-path-prefix=$HOME=/user" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=--remap-path-prefix=$PWD=/vicki --remap-path-prefix=$HOME=/user" >> "$GITHUB_ENV"
 
       - name: Build and test the native Linux launcher
         shell: bash
@@ -165,7 +165,7 @@ jobs:
           sha=$(sha256sum < "$native")
           portable="$RUNNER_TEMP/portable"
           mkdir -p dist
-          archive=dist/vodka-linux-x86_64.tar.gz
+          archive=dist/vicki-linux-x86_64.tar.gz
           python3 -I -B linux/package.py "$portable" "$archive" --native "$native" --sha256 "${sha%% *}" \
             --commit "$VODKA_SOURCE_COMMIT" --version "${GITHUB_REF_NAME#v}" --build-id "$VODKA_BUILD_ID"
           dbus-run-session -- xvfb-run -a python3 -I -B linux/tests/native_smoke.py \
@@ -178,7 +178,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ github.run_attempt }}
-          path: dist/vodka-linux-x86_64.tar.gz
+          path: dist/vicki-linux-x86_64.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -216,15 +216,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
           $repo = $env:GITHUB_REPOSITORY
-          if ($repo -cne 'lugS0/six-vodka' -or $tag -cnotmatch '^v\d+\.\d+\.\d+(-(beta|rc)\.\d+)?$') {
+          if ($repo -cne 'lugS0/VIcki' -or $tag -cnotmatch '^v\d+\.\d+\.\d+(-(beta|rc)\.\d+)?$') {
             throw 'Unexpected repository or tag.'
           }
-          $zip = 'vodka-win64.zip'
+          $zip = 'vicki-win64.zip'
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ((Get-Content -LiteralPath SHA256SUMS.txt -Raw).TrimEnd() -cne "$hash  $zip") {
             throw 'The Windows ZIP checksum does not match.'
           }
-          $linux = 'vodka-linux-x86_64.tar.gz'
+          $linux = 'vicki-linux-x86_64.tar.gz'
           $linuxHash = (Get-FileHash -LiteralPath "linux/$linux" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($linuxHash -cne $env:LINUX_SHA256) { throw 'The Linux archive checksum does not match.' }
           @("$hash  $zip", "$linuxHash  $linux") | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
@@ -233,4 +233,4 @@ jobs:
           if ($LASTEXITCODE -or $remote -cne $env:BUILD_COMMIT) { throw 'Tag moved or disappeared.' }
           $flags = @()
           if ($tag.Contains('-')) { $flags = @('--prerelease', '--latest=false') }
-          gh release create $tag --repo $repo --verify-tag --title "Six VODKA $tag" --notes-file release-notes.md @flags $zip "linux/$linux" SHA256SUMS.txt
+          gh release create $tag --repo $repo --verify-tag --title "VIcki $tag" --notes-file release-notes.md @flags $zip "linux/$linux" SHA256SUMS.txt

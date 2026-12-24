@@ -163,15 +163,27 @@ pub(super) fn prepare_command_for_gpu(
 /// override before resolving Linux paths or writing Play settings. A typo in
 /// the test shortcut must never send saves back to the regular profile.
 pub(super) fn launch_context(config: &mut Config, kind: Kind) -> Result<LaunchContext> {
+    if kind == Kind::Play {
+        // An old validation shortcut must not silently launch the regular profile.
+        for (old, current) in [
+            ("VODKA_VALIDATION_DATA_DIR", "VICKI_VALIDATION_DATA_DIR"),
+            ("VODKA_VALIDATION_MODS_DIR", "VICKI_VALIDATION_MODS_DIR"),
+        ] {
+            ensure!(
+                std::env::var_os(old).is_none() || std::env::var_os(current).is_some(),
+                "Rename {old} to {current} in your validation shortcut before playing"
+            );
+        }
+    }
     if kind == Kind::Play
-        && let Some(value) = std::env::var_os("VODKA_VALIDATION_DATA_DIR")
+        && let Some(value) = std::env::var_os("VICKI_VALIDATION_DATA_DIR")
     {
         let path = PathBuf::from(value);
         ensure!(
             path.is_absolute() && path.is_dir(),
-            "VODKA_VALIDATION_DATA_DIR must be an existing absolute directory"
+            "VICKI_VALIDATION_DATA_DIR must be an existing absolute directory"
         );
-        config.paths.data_dir = config::data_dir(&path).context("VODKA_VALIDATION_DATA_DIR")?;
+        config.paths.data_dir = config::data_dir(&path).context("VICKI_VALIDATION_DATA_DIR")?;
     }
     LaunchContext::new(config, kind)
 }
@@ -308,7 +320,7 @@ fn build_for_adapter(
         );
         #[cfg(windows)]
         anyhow::bail!(
-            "Missing 'shader-replace' folder next to vodka.exe ({}). Extract the full vodka-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
+            "Missing 'shader-replace' folder next to vicki.exe ({}). Extract the full vicki-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
             root.join("shader-replace").display()
         );
     };
@@ -475,10 +487,10 @@ fn build_for_adapter(
     // custom folder is reported in Mods and can be cleared there.
     if kind == Kind::Play || !crate::platform::WRAPPED {
         if kind == Kind::Play
-            && let Some(path) = std::env::var_os("VODKA_VALIDATION_MODS_DIR")
+            && let Some(path) = std::env::var_os("VICKI_VALIDATION_MODS_DIR")
         {
             let dir = crate::mods::validate_extra_dir(config, Path::new(&path))
-                .context("VODKA_VALIDATION_MODS_DIR")?;
+                .context("VICKI_VALIDATION_MODS_DIR")?;
             child
                 .env("LARP_MODS_DIR", dir)
                 .env_remove(NATIVE_MODS_OVERRIDE);
@@ -605,11 +617,11 @@ fn build_for_adapter(
     }
     child
         .env(
-            "VODKA_STRICT_MOD_SAVES",
+            "VICKI_STRICT_MOD_SAVES",
             if launch.strict_mod_saves { "1" } else { "0" },
         )
         .env(
-            "VODKA_MOD_SAVE_NOTIFICATIONS",
+            "VICKI_MOD_SAVE_NOTIFICATIONS",
             if launch.mod_save_notifications { "1" } else { "0" },
         );
     // The Linux launcher cannot list the displays, so it has no such choice.
@@ -654,7 +666,7 @@ mod sdl_switch_tests {
         let mut config = Config {
             paths: config::Paths {
                 game_dir: game,
-                larp_exe: root.join("vodka.exe"),
+                larp_exe: root.join("vicki.exe"),
                 data_dir: temp.path().join("data"),
                 cache_dir: temp.path().join("cache"),
                 ..Default::default()

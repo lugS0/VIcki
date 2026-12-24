@@ -1,6 +1,6 @@
 //! Listen for two completed game updates, then unsubscribe.
 use std::{ffi::c_void, sync::OnceLock};
-use vodka_mod_api::{GameEventV1, GameEventsV1, Host, HostV1, LOG_INFO, OK, READY, TICK};
+use vicki_mod_api::{GameEventV1, GameEventsV1, Host, HostV1, LOG_INFO, OK, READY, TICK};
 
 // READY finishes before the update thread starts.
 static SUBSCRIPTION: OnceLock<(&GameEventsV1, u64)> = OnceLock::new();
@@ -55,9 +55,9 @@ unsafe extern "system" fn on_ready(user: *mut c_void, event: u32) {
 }
 
 /// # Safety
-/// VODKA supplies the process-lifetime host table and context.
+/// VIcki supplies the process-lifetime host table and context.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn vodka_plugin_init_v1(raw: *const HostV1) -> bool {
+pub unsafe extern "system" fn vicki_plugin_init_v1(raw: *const HostV1) -> bool {
     let Ok(host) = (unsafe { Host::from_raw(raw) }) else {
         return false;
     };

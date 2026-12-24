@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn load_save_backup_and_options_round_trip() {
         let dir = tempdir().unwrap();
-        let exe = dir.path().join("vodka.exe");
+        let exe = dir.path().join("vicki.exe");
         let data = dir.path().join("data");
         fs::write(&exe, []).unwrap();
 

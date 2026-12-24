@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 class PublicZip(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="Six public ZIP ")
+        folder = tempfile.TemporaryDirectory(prefix="VIckiMOD public ZIP ")
         self.addCleanup(folder.cleanup)
         self.repo = Path(folder.name)
         self.dist = self.repo / "dist"
-        self.tree = self.dist / "vodka-win64"
+        self.tree = self.dist / "vicki-win64"
         self.revision = "a" * 40
         self.marker = "aaaaaaaaaaaa-20261216112233"
         for name in STATIC:
@@ -70,8 +70,8 @@ class PublicZip(unittest.TestCase):
         self.assertEqual(output.read_bytes(), f"build_id={self.marker}\n".encode())
 
     def test_reject_extras_even_with_new_checksums(self):
-        for extra in ("mods/", "mods/six_core.dll", "a.asi", "D3D12/D3D12Core.dll", "SDL3.dll",
-                      "launcher-config.json", "cache/old.bin", "data/save", "log.txt", "VODKA.EXE"):
+        for extra in ("mods/", "mods/vickimod_core.dll", "a.asi", "D3D12/D3D12Core.dll", "SDL3.dll",
+                      "launcher-config.json", "cache/old.bin", "data/save", "log.txt", "vicki.EXE"):
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "allowlist|directory|unsafe ZIP"):
                 self.pack(extra)
                 self.check()
@@ -81,14 +81,14 @@ class PublicZip(unittest.TestCase):
             self.revision = "b" * 40
             self.check()
         self.revision = "a" * 40
-        (self.tree / "vodka.exe").write_bytes(b"VODKA-BUILD-ID:aaaaaaaaaaaa-20261216112234;")
+        (self.tree / "vicki.exe").write_bytes(b"VODKA-BUILD-ID:aaaaaaaaaaaa-20261216112234;")
         self.pack()
         with self.assertRaisesRegex(ValueError, "mixed build IDs"):
             self.check()
 
     def test_reject_builder_paths_in_either_program(self):
-        for name, value in (("vodka.exe", str(self.repo).encode()),
-                            ("vodka-launcher.exe", self.repo.as_posix().upper().encode("utf-16le"))):
+        for name, value in (("vicki.exe", str(self.repo).encode()),
+                            ("vicki-launcher.exe", self.repo.as_posix().upper().encode("utf-16le"))):
             binary = self.tree / name
             original = binary.read_bytes()
             binary.write_bytes(original + value)

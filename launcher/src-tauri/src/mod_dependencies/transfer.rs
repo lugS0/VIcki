@@ -81,7 +81,7 @@ pub(super) fn request(url: &str) -> Result<RequestBuilder> {
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(60))
         .timeout(Duration::from_secs(1800))
-        .user_agent(concat!("Six-VODKA-Launcher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("VIcki-Launcher/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| anyhow!("Could not initialize mod dependency downloads."))?;
     Ok(client

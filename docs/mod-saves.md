@@ -8,11 +8,14 @@ still belong in the separate [settings service](mod-host.md).
 ## Opt in for validation
 
 Use a copy of your data and back up your saves before testing. Set both
-`VODKA_EXPERIMENTAL_SAVE_EVENTS=1` and `VODKA_MOD_SAVES=1` before starting
-the launcher. The launcher reads `VODKA_VALIDATION_DATA_DIR` and
-`VODKA_VALIDATION_MODS_DIR` for Play. Use separate existing absolute
+`VICKI_EXPERIMENTAL_SAVE_EVENTS=1` and `VICKI_MOD_SAVES=1` before starting
+the launcher. The launcher reads `VICKI_VALIDATION_DATA_DIR` and
+`VICKI_VALIDATION_MODS_DIR` for Play. Use separate existing absolute
 directories, with the mods directory outside the installation and game.
 The validation mods directory replaces both normal scan locations.
+Update older validation shortcuts to use the `VICKI_` prefix for both
+folder overrides. Play stops if a legacy folder override is present
+without its replacement, so a test cannot silently use your regular profile.
 The launcher’s save and mod management pages still target the normal installation.
 Close any existing launcher first.
 
@@ -20,16 +23,16 @@ Use **Mods → Block incomplete mod saves** to reject a gameplay save when a
 registered participant fails. The default lets the game save and records
 a failure for that participant. Other participants can still restore.
 **Show mod save warnings** defaults on. The launcher reports issues after
-play. Check runtime logs for `VODKA_MOD_SAVE_WARNING` and
-`VODKA_MOD_SAVE_BLOCKED`. For a direct runtime launch use
-`VODKA_STRICT_MOD_SAVES=1` to enable blocking. A plugin that failed to load
+play. Check runtime logs for `VICKI_MOD_SAVE_WARNING` and
+`VICKI_MOD_SAVE_BLOCKED`. For a direct runtime launch use
+`VICKI_STRICT_MOD_SAVES=1` to enable blocking. A plugin that failed to load
 or register cannot veto a save. Overwriting a slot without a participant
 drops that participant's previous data. Avoid switching mod sets mid-test.
 
 ## Plugin contract
 
-Use [Rust](../crates/vodka-mod-api/src/lib.rs) or the
-[C header](examples/vodka_mod_api.h). The following calls use the original
+Use [Rust](../crates/vicki-mod-api/src/lib.rs) or the
+[C header](examples/vicki_mod_api.h). The following calls use the original
 host context. Each namespace derives from the loaded plugin filename.
 Renaming the plugin changes its identity. Choose a unique, stable name.
 
@@ -72,7 +75,7 @@ and exceptions crossing the ABI cannot be isolated by these checks.
 
 Only a final nonempty write of `Save Game Data` to `SARC` plus four digits
 requests fresh data. Header and display edits carry the existing image.
-The game and private `vodka.mods` file share the staged version directory,
+The game and private `vicki.mods` file share the staged version directory,
 flush and publication by rename. The file is outside the game's blob list
 and quota. It uses bounded, checksummed records and zero-length failure
 markers. It is an internal format. Copy the complete game save directory

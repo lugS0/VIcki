@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { DEFAULT_PRESET } from '../src/palette.ts'
 import { settingCopy } from '../src/pages/settings/copy.ts'
 import * as controls from '../src/controls.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
@@ -455,7 +456,7 @@ function resetFixture() {
     boot: { defaultLaunch: { console: 'series-s', resolution: 'default' } },
     values: { frame_rate: '30', draw_scale: '85%', bvh_quality: 'high' }, pendingSettingWrites: { frame_rate: '60' },
     bindingDefaults, bindingChanged, bindingsState: { ...bindingDefaults, invertY: true, keys: defaultKeys },
-    hasCustomTokenOverrides: () => false, detectActivePreset: () => 'ember', readUiScale: () => 'auto',
+    hasCustomTokenOverrides: () => false, DEFAULT_PRESET, detectActivePreset: () => 'vice', readUiScale: () => 'auto',
     activeConsoleProfile: () => 'series-x', clearTrimUndo(all) { state.cleared = all },
     confirmSection: async () => false, saveConfig: () => calls.push('config'),
     flushSettingWrites: () => calls.push({ ...state.pendingSettingWrites }), drawSettingsTabContent() {},

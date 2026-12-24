@@ -893,7 +893,7 @@ export function renderNativeKeymapTab(): string {
     <div class="nk-shell">
       <div class="kb-toolbar">
         <div class="kb-toolbar-meta">
-          <span class="kb-toolbar-path" title="${esc(payloadMeta.path)}">${esc(payloadMeta.path)}${payloadMeta.exists ? '' : ' (VODKA PC default preset — saved on edit)'}</span>
+          <span class="kb-toolbar-path" title="${esc(payloadMeta.path)}">${esc(payloadMeta.path)}${payloadMeta.exists ? '' : ' (VIcki PC default preset — saved on edit)'}</span>
           <div class="nk-banner-actions">
             <span class="nk-pill"><strong>${stats.bound}</strong>/${stats.total} Bound</span>
             <span class="nk-pill"><strong>${stats.overrides}</strong> Overrides</span>
@@ -901,8 +901,8 @@ export function renderNativeKeymapTab(): string {
           </div>
         </div>
         <div class="nk-banner-actions">
-          <button type="button" class="btn sm" data-nk-preset="vodka">VODKA PC</button>
-          <button type="button" class="btn sm ghost" data-nk-preset="vodka_tkl">VODKA PC (TKL)</button>
+          <button type="button" class="btn sm" data-nk-preset="vodka">VIcki PC</button>
+          <button type="button" class="btn sm ghost" data-nk-preset="vodka_tkl">VIcki PC (TKL)</button>
           <button type="button" class="btn sm ghost" data-nk-preset="gta5">GTA V PC</button>
           <button type="button" class="btn sm ghost" data-nk-preset="gta5_tkl">GTA V PC (TKL)</button>
           <button type="button" class="btn sm ghost" data-nk-preset="default">Engine Default</button>

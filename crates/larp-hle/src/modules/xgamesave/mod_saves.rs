@@ -12,13 +12,13 @@ use std::{
 pub const MAX_BYTES: usize = 1024 * 1024;
 const LIMIT: usize = 16;
 const MAX_FILE: usize = LIMIT * (MAX_BYTES + 160) + 40;
-const MAGIC: &[u8] = b"VODKAMS1";
-const FILE: &str = "vodka.mods";
+const MAGIC: &[u8] = b"VICKIMS1";
+const FILE: &str = "vicki.mods";
 static ENABLED: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("VODKA_MOD_SAVES").as_deref() == Ok("1") && slot_trace::events_enabled()
+    std::env::var("VICKI_MOD_SAVES").as_deref() == Ok("1") && slot_trace::events_enabled()
 });
 static STRICT: LazyLock<bool> =
-    LazyLock::new(|| enabled() && std::env::var("VODKA_STRICT_MOD_SAVES").as_deref() == Ok("1"));
+    LazyLock::new(|| enabled() && std::env::var("VICKI_STRICT_MOD_SAVES").as_deref() == Ok("1"));
 pub fn enabled() -> bool {
     *ENABLED
 }
@@ -86,9 +86,9 @@ pub fn register(
 
 fn warning(id: &str, strict: bool) {
     let marker = if strict {
-        "VODKA_MOD_SAVE_BLOCKED"
+        "VICKI_MOD_SAVE_BLOCKED"
     } else {
-        "VODKA_MOD_SAVE_WARNING"
+        "VICKI_MOD_SAVE_WARNING"
     };
     tracing::warn!(plugin = id, "{marker}");
     eprintln!("{marker} {id}");
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn private_snapshots_follow_only_game_data() {
-        let key = "VODKA_TEST_MOD_SAVE";
+        let key = "VICKI_TEST_MOD_SAVE";
         if std::env::var_os(key).is_none() {
             for strict in ["0", "1"] {
                 let name = format!(
@@ -304,9 +304,9 @@ mod tests {
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", &name])
                     .env(key, "1")
-                    .env("VODKA_MOD_SAVES", "1")
-                    .env("VODKA_EXPERIMENTAL_SAVE_EVENTS", "1")
-                    .env("VODKA_STRICT_MOD_SAVES", strict)
+                    .env("VICKI_MOD_SAVES", "1")
+                    .env("VICKI_EXPERIMENTAL_SAVE_EVENTS", "1")
+                    .env("VICKI_STRICT_MOD_SAVES", strict)
                     .output()
                     .unwrap();
                 let out = String::from_utf8_lossy(&result.stdout);

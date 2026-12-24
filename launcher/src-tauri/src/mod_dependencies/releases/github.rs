@@ -12,10 +12,10 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-const API: &str = "https://api.github.com/repos/lugS0/six-mods/releases?per_page=100";
-const INDEX_SIG: &str = "six-mods-index.json.sig";
-const MANIFEST_SIG: &str = "vodka-mod.json.sig";
-const FAILED: &str = "Could not check Six Mods releases on GitHub.";
+const API: &str = "https://api.github.com/repos/lugS0/VIckiMOD/releases?per_page=100";
+const INDEX_SIG: &str = "vickimod-index.json.sig";
+const MANIFEST_SIG: &str = "vicki-mod.json.sig";
+const FAILED: &str = "Could not check VIckiMOD releases on GitHub.";
 
 #[derive(Deserialize)]
 struct Release {
@@ -36,7 +36,7 @@ struct Asset {
 }
 
 fn split_package(name: &str) -> bool {
-    name.strip_prefix("six-")
+    name.strip_prefix("vickimod-")
         .and_then(|s| s.strip_suffix("-win64.zip"))
         .is_some_and(|id| PACKAGES.contains(&id))
 }
@@ -98,7 +98,7 @@ fn select(raw: &[u8], include_rc: bool) -> Result<Option<Selected>> {
             INDEX | MANIFEST => MAX_MANIFEST_BYTES,
             INDEX_SIG | MANIFEST_SIG => MAX_SIGNATURE_BYTES,
             "SHA256SUMS.txt" => 64 * 1024,
-            "six-mods-win64.zip" => MAX_PACKAGE_BYTES,
+            "vickimod-win64.zip" => MAX_PACKAGE_BYTES,
             _ => {
                 ensure!(split_package(name), INVALID);
                 MAX_PACKAGE_BYTES
@@ -118,7 +118,7 @@ fn select(raw: &[u8], include_rc: bool) -> Result<Option<Selected>> {
             .all(|name| sizes.contains_key(*name))
             && PACKAGES
                 .iter()
-                .all(|id| sizes.contains_key(&format!("six-{id}-win64.zip"))),
+                .all(|id| sizes.contains_key(&format!("vickimod-{id}-win64.zip"))),
         INVALID
     );
     // GitHub release prose is outside the signed catalog. Keep it display-only.
@@ -153,7 +153,7 @@ impl Selected {
         ensure!(
             list.packages.len() == PACKAGES.len()
                 && PACKAGES.iter().all(|id| {
-                    let name = format!("six-{id}-win64.zip");
+                    let name = format!("vickimod-{id}-win64.zip");
                     list.packages
                         .iter()
                         .any(|p| p.file == name && self.sizes[&name] == p.bytes)
@@ -198,7 +198,7 @@ async fn lookup() -> Result<Option<Metadata>> {
         .https_only(true)
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("Six-VODKA-Launcher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("VIcki-Launcher/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| anyhow!(FAILED))?
         .get(API)

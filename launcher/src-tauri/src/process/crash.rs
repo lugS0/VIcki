@@ -94,7 +94,7 @@ const BACK_UP_SAVES: &str = "Back up your saves first.";
 const LOGS: &str = "Use System → Logs → Open Logs Folder to check the last error before the game closed.";
 const VERIFY: &str =
     "Check the selected game folder and verify the files against your original copy.";
-const UPDATE: &str = "Check for a VODKA update and try again.";
+const UPDATE: &str = "Check for a VIcki update and try again.";
 const REPORT: &str = "If it happens again, copy diagnostics and include them in a bug report.";
 const DETAILS: &str = "The next runs record light crash details for a report. You can turn this off in Settings → Advanced.";
 const CARD_WAIT: &str = "At one point the game waited 20 seconds or longer for the graphics card.";
@@ -114,7 +114,7 @@ const LOW_MEMORY_STEPS: &[&str] = if crate::platform::WRAPPED {
 const ACCESS: u32 = 0xc000_0005;
 const RTSS_CAUSE: &str = "RivaTuner Statistics Server (RTSS) hooked into DLSS Frame Generation and caused the crash.";
 const RTSS_STEPS: &[&str] = &[
-    "Close RTSS or set Application detection level to None for vodka.exe, then restart the game. MSI Afterburner can stay open without its overlay.",
+    "Close RTSS or set Application detection level to None for vicki.exe, then restart the game. MSI Afterburner can stay open without its overlay.",
     "If the game still crashes, try disabling Frame Generation.",
 ];
 /// Background shader compilation faults seen on driver 621.47, with and
@@ -131,10 +131,10 @@ const RULES: &[Rule] = &[
     Rule("llvm-memory", |e| e.header.starts_with("llvm error: out of memory"), Likely, "The compiler ran out of memory.", &["Close memory-intensive apps.", SYSTEM]),
     Rule("agility", |e| e.startup == Some(StartupError::Agility), Likely, "Direct3D reported an invalid SDK configuration.", &[if crate::platform::WRAPPED { "Check the runner and vkd3d-proton in System." } else { "Check the Agility SDK in System → Runtimes." }]),
     Rule("d3d12", |e| matches!(e.startup, Some(StartupError::D3d12(_) | StartupError::EnhancedBarriers)), Likely, "Direct3D 12 could not start with the required features.", &[SYSTEM, LOGS]),
-    Rule("game-build", |e| e.startup == Some(StartupError::GameBuild) || e.unknown_build && e.image == Some(ImageError::Load), Likely, "VODKA could not recognize this game build.", &[VERIFY, UPDATE]),
-    Rule("malformed-image", |e| e.image == Some(ImageError::Malformed), Likely, "VODKA could not read the executable image.", &[SYSTEM, VERIFY]),
+    Rule("game-build", |e| e.startup == Some(StartupError::GameBuild) || e.unknown_build && e.image == Some(ImageError::Load), Likely, "VIcki could not recognize this game build.", &[VERIFY, UPDATE]),
+    Rule("malformed-image", |e| e.image == Some(ImageError::Malformed), Likely, "VIcki could not read the executable image.", &[SYSTEM, VERIFY]),
     Rule("load-image", |e| e.image == Some(ImageError::Load), Likely, "Windows could not load the cached game image.", &[LOGS, VERIFY, UPDATE]),
-    Rule("panic", |e| e.panic, Likely, "VODKA stopped on an internal error.", &[UPDATE]),
+    Rule("panic", |e| e.panic, Likely, "VIcki stopped on an internal error.", &[UPDATE]),
     Rule("archive", |e| e.archive, Likely, "The game repeatedly failed to read an archive.", &[VERIFY, "Check the storage drive for errors."]),
     Rule("low-memory", |e| e.low_memory, Likely, "Something is using memory the game needs, so the game could not start.", LOW_MEMORY_STEPS),
     Rule("gpu-wait", |e| e.watchdog && e.card_wait, Likely, CARD_WAIT, &[SYSTEM, PROFILE]),
@@ -452,7 +452,7 @@ mod tests {
     fn issue_2624_stderr() -> Vec<String> {
         let first = DRIVER_AV.replace("unhandled", "first-chance");
         let mut lines = vec![first.clone(), "  rax 0x0 rbx 0x444".into()];
-        let frames = ["nvwgf2umx.dll+0x460be7", "nvwgf2umx.dll+0x7c8bc7", "vodka.exe+0x5e6b71", "vodka.exe+0x5e5ab6"];
+        let frames = ["nvwgf2umx.dll+0x460be7", "nvwgf2umx.dll+0x7c8bc7", "vicki.exe+0x5e6b71", "vicki.exe+0x5e5ab6"];
         lines.extend(frames.iter().enumerate().map(|(i, f)| format!("  #{i:<2} {f}")));
         lines.push(DRIVER_AV.into());
         lines.push("  rax 0x0 rbx 0x444".into());
@@ -647,8 +647,8 @@ mod tests {
         let crash = classify(Some(FAST_FAIL as i32), &diagnostics, tail, &Default::default(), None, None);
         assert_eq!((crash.id, crash.exception_code, crash.faulting_module), ("panic", None, None));
         // On stderr a later fault replaces an earlier one of the same child.
-        let crash = card(FAST_FAIL, &[DRIVER_AV, "larp: unhandled exception 0xc0000409 at vodka.exe+0x10"], None);
-        assert_eq!((crash.exception_code, crash.faulting_module.as_deref()), (None, Some("vodka.exe")));
+        let crash = card(FAST_FAIL, &[DRIVER_AV, "larp: unhandled exception 0xc0000409 at vicki.exe+0x10"], None);
+        assert_eq!((crash.exception_code, crash.faulting_module.as_deref()), (None, Some("vicki.exe")));
     }
 
     #[test]

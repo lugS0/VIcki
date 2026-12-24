@@ -17,7 +17,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub(super) const RECEIPT: &str = "six-mods-install.json";
+pub(super) const RECEIPT: &str = "vickimod-install.json";
 
 pub(super) struct Change {
     pub path: String,
@@ -207,7 +207,7 @@ pub(super) struct Inspector {
 impl Inspector {
     fn exact(&mut self, dir: &Path, part: &str, item: &str) -> Result<bool> {
         let key = slot(part);
-        if dir.ends_with("mods/six_mods/vehicle-assets") {
+        if dir.ends_with("mods/vickimod/vehicle-assets") {
             if self.assets.as_ref().is_none_or(|(path, _)| path != dir) {
                 let mut names = Names::new();
                 for entry in fs::read_dir(dir)? {

@@ -27,7 +27,7 @@ pub(crate) fn authorize_update() -> Reply<()> {
     if UPDATES {
         Ok(())
     } else {
-        Err("Use the manual Six VODKA release archive".into())
+        Err("Use the manual VIcki release archive".into())
     }
 }
 pub(crate) fn runtime_allowed(id: &str) -> bool {

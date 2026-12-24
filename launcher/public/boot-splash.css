@@ -1,6 +1,6 @@
 html, body {
   margin: 0;
-  background: #0c0b0a;
+  background: #0b0714;
 }
 
 .boot-splash {
@@ -9,7 +9,7 @@ html, body {
   z-index: 9999;
   display: grid;
   place-items: center;
-  background: linear-gradient(180deg, var(--bg-elevated, #141210), var(--bg, #0c0b0a) 55%);
+  background: radial-gradient(ellipse at center, var(--bg-elevated, #140d21), var(--bg, #0b0714) 70%);
   opacity: 1;
 }
 
@@ -26,7 +26,7 @@ html, body {
   display: block;
   width: 124px;
   height: 124px;
-  aspect-ratio: 360 / 363;
+  filter: drop-shadow(0 10px 32px #db329b30);
 }
 
 .boot-splash-word {
@@ -36,8 +36,26 @@ html, body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .boot-splash:not(.is-playing) .dawn-sky,
+  .boot-splash:not(.is-playing) .boot-splash-mark,
   .boot-splash:not(.is-playing) .boot-splash-word {
     opacity: 0;
+  }
+}
+
+.boot-splash.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .boot-splash.is-playing .boot-splash-mark {
+    animation: rise 380ms cubic-bezier(.2,.82,.22,1) backwards;
+  }
+  .boot-splash.is-playing .boot-splash-word {
+    animation: rise 300ms 180ms ease-out backwards;
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px) scale(.94); }
   }
 }

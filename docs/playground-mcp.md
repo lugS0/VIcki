@@ -1,13 +1,13 @@
 # Live playground diagnostics
 
 The [developer bridge](../scripts/playground/bridge.py) lets a local tool
-read validation snapshots and send fixed requests to Six Playground.
+read validation snapshots and send fixed requests to VIckiMOD Playground.
 Use it with a disposable validation profile. The plugin must be running
 for a live result. Ordinary installations do not provide this interface.
 
 ## Try it from a terminal
 
-Run Python 3.14 from the VODKA repository. Set `$root` to the dedicated
+Run Python 3.14 from the VIcki repository. Set `$root` to the dedicated
 `playground` directory inside the validation profile. The example assumes
 the profile is a sibling of the repository.
 
@@ -31,9 +31,9 @@ the Python executable, bridge and validation directory. An example for
 clients using TOML follows. Substitute the three paths with your own.
 
 ```toml
-[mcp_servers.six_playground]
+[mcp_servers.vickimod_playground]
 command = "/absolute/path/to/python"
-args = ["-I", "-B", "/absolute/path/to/vodka/scripts/playground/bridge.py", "--root", "/absolute/path/to/validation-7d/playground", "stdio"]
+args = ["-I", "-B", "/absolute/path/to/VIcki/scripts/playground/bridge.py", "--root", "/absolute/path/to/validation-7d/playground", "stdio"]
 ```
 
 The client launches the bridge. Start with `playground_state` and send
@@ -62,8 +62,8 @@ Check the advertised tool schemas before use. Standard MCP `ping` checks the bri
 ## Managed Windows validation
 
 The [controller](../scripts/playground/session.py) expects the dedicated
-copied profile, matching local wrapper, and sibling Six Mods and VODKA
-repositories. A normal installation has no managed wrapper. Keep the game
+copied profile, matching local wrapper, and sibling VIckiMOD and VIcki
+repositories. Use a fresh validation manifest that pins `vicki-runtime/vicki-playground.exe` and the matching plugins and scripts. A normal installation has no managed wrapper. Keep the game
 visible with both menus closed. A managed session can run in the background.
 Avoid switching focus during a trial. The game may save changes to this copy.
 
@@ -77,8 +77,8 @@ python -I -B scripts/playground/bridge.py --root $root capabilities
 ```
 
 Build runs focused Rust tests and records release hashes. It enables
-`six-core/validation` in a separate `six-mods/target/playground` directory.
-The [player Core](https://github.com/lugS0/six-mods/blob/main/docs/sdk-readiness.md#build-and-runtime-gates)
+`vickimod-core/validation` in a separate `VIckiMOD/target/playground` directory.
+The [player Core](https://github.com/lugS0/VIckiMOD/blob/main/docs/sdk-readiness.md#build-and-runtime-gates)
 excludes experimental writes. The validation build still requires the
 copied profile, runtime opt-ins and a matching session. Keep the two
 builds separate and rerun `build` before updating an older installation.
@@ -104,7 +104,7 @@ Use the `playground_` prefix in MCP.
 | `player`, `clock` | Position, heading, game conditions and host tick freshness. |
 | `save` | Latest inferred load, committed destination and deletion. |
 | `containers`, `inventory` | Equipped counts, route, raw tree and optional `names` dictionary indexed by decimal item ID. |
-| `interactions` | Submitted Six prompts, watched actions, projected markers and renderer status without consuming any input. These submissions do not prove a frame was displayed. |
+| `interactions` | Submitted VIckiMOD prompts, watched actions, projected markers and renderer status without consuming any input. These submissions do not prove a frame was displayed. |
 | `world` | Tracked objects, distances, relative bearings, preview resolution, saved physical site and bag handoff. |
 | `nearby` | Up to eight observed objects, including equipped objects, monitored previews and recent spawn requests within 30 m. Only `present: true` confirms a sampled object. |
 | `camera` | Gameplay director translation in local coordinates and latest sampled right-stick ticket. This is independent of view direction or visibility. |
@@ -157,6 +157,10 @@ respawned. Check the physical site and its native preview in `world`.
 
 ### Optional validation camera
 
+Use a profile provisioned for `vicki-playground.exe` with a matching wrapper
+and recorded hashes. The update command verifies those files before making
+changes. A profile pinned to an earlier executable needs separate setup.
+
 Build the separate Windows test executable with Cargo feature
 `playground-camera`. The normal release omits the camera export.
 Use the same toolchain, target CPU and shader inputs as the installed runtime.
@@ -166,8 +170,8 @@ the validation executable with the plugins and restores them on failure.
 
 ```powershell
 cargo test --locked --offline --target x86_64-pc-windows-msvc -p larp-hle --features playground-camera --lib modules::gameinput
-cargo build --locked --offline --target x86_64-pc-windows-msvc --release -p larp --bin vodka --features playground-camera
-$hash = (Get-FileHash target/x86_64-pc-windows-msvc/release/vodka.exe).Hash.ToLowerInvariant()
+cargo build --locked --offline --target x86_64-pc-windows-msvc --release -p larp --bin vicki --features playground-camera
+$hash = (Get-FileHash target/x86_64-pc-windows-msvc/release/vicki.exe).Hash.ToLowerInvariant()
 python -I -B scripts/playground/session.py --root $root update --camera-sha256 $hash
 ```
 
@@ -217,7 +221,7 @@ at most twelve fixed steps. Substitute the actual session ID.
   slots. Use this suite, `collection_pair` or `inventory_pair` once per
   launch because they share the same inventory allowances.
 - `collection_pair` uses a temporary loose site, `collectsite`, cleanup and
-  a verified one-unit removal. Set `SIX_SITE_COLLECTION_TEST=1` in the
+  a verified one-unit removal. Set `VICKIMOD_SITE_COLLECTION_TEST=1` in the
   managed wrapper. The addition shares its session allowance with `addunit`.
   It requires a matching equipped stack. Check the receipt, other bag,
   collection time and respawn timer. A refusal stops the suite, leaving
@@ -258,7 +262,7 @@ grace period. A failed check or blocked command ends the check immediately.
 
 The validation wrapper can start [monitor.py](../scripts/playground/monitor.py)
 as a child with the game environment, including the new
-`SIX_PLAYGROUND_SESSION`. Give it two positional arguments, the playground
+`VICKIMOD_PLAYGROUND_SESSION`. Give it two positional arguments, the playground
 directory and a unique output path for its JSONL report. Pass a pipe as
 stdin and keep the pipe open until the game exits. Close it in a finally
 block and wait for the child to exit. The monitor starts its own local
@@ -333,7 +337,7 @@ between events. They can include a first reading, a temporary loss of data
 or a character change. A missing balance is unknown. An empty bag array
 alone cannot prove the player holds no loot. A debit or posting is
 diagnostic evidence. Confirm merchant names in the game's own transaction
-history. The optional `payment` record carries the Six label, icon, memo,
+history. The optional `payment` record carries the VIckiMOD label, icon, memo,
 signed amount, trial, submission and report. The phone may display a
 different label. The optional `pickup` record includes selection, station
 and bag trial state. Its optional `equipment` snapshot lists counts in the
@@ -348,7 +352,7 @@ The inventory view also includes optional `inventory_tree` and `world_loot`
 records for the content experiment. A partial tree is observational.
 A saved site and a native pickup are independent. Only explicit managed trials can request a payment or item change.
 
-On the copied validation profile, `SIX_MERCHANT_TRACE=1` with a Playground
+On the copied validation profile, `VICKIMOD_MERCHANT_TRACE=1` with a Playground
 session enables a bounded trace of specific English stock labels. Open the
 checking history for a few seconds. Look for `merchant stock label` in the
 runtime log. A candidate shows a text lookup and key. It does not identify
@@ -414,8 +418,8 @@ capture or an in-game visual check. `inspectsite` tests the inspection
 logic directly. It does not press the native button.
 
 The optional `world_indicators` host service accepts up to 16 normalized
-screen points and a short UTF-8 caption from Six Core in the 7d profile
-with `VODKA_WORLD_INDICATORS=1`. Empty submissions clear the pass and
+screen points and a short UTF-8 caption from VIckiMOD Core in the 7d profile
+with `VICKI_WORLD_INDICATORS=1`. Empty submissions clear the pass and
 stale points expire after 250 ms. Playground submits at most three points. The marker is drawn in the game output
 without depth testing. No extra desktop window is involved.
 
@@ -438,7 +442,7 @@ promptly. The pickup is temporary.
 
 Use `playground_inspectprop` with either kind. When `physical.bound` is
 false, `physical.contents` describes only the attached test manifest.
-With both `SIX_PHYSICAL_BAG_PROBE=1` and `SIX_PHYSICAL_BAG_FILL=1`, the
+With both `VICKIMOD_PHYSICAL_BAG_PROBE=1` and `VICKIMOD_PHYSICAL_BAG_FILL=1`, the
 validation plugin can try filling a newly created bag. Check for
 `physical.bound: true` and `physical.source: native_inventory` while the
 same serial is present. The `bag_inspect` suite also works in manifest-only
@@ -479,7 +483,7 @@ and inspect its contents independently of the bag already equipped.
 
 ### Whole-bag pickup
 
-Enable `SIX_PHYSICAL_BAG_HANDOFF=1` alongside the native fill and probe
+Enable `VICKIMOD_PHYSICAL_BAG_HANDOFF=1` alongside the native fill and probe
 switches in a managed validation session. Check `playground_world` for
 `physical.handoff_enabled`, a present bag, `bound` true and
 `source` set to `native_inventory`. Confirm both equipment slots are empty in
@@ -521,7 +525,7 @@ entities for world objects, vehicles, props and pickups. A preview draw
 cannot validate model registration, physics or a native spawn. Keep DX12
 drawing confined to interface elements and explicit developer visualization.
 
-Set `VODKA_WORLD_PROPS=1` and `SIX_PLAYGROUND_PERMIT=1` only in the managed
+Set `VICKI_WORLD_PROPS=1` and `VICKIMOD_PLAYGROUND_PERMIT=1` only in the managed
 wrapper. The optional world_props v1 service accepts one bounded indexed
 mesh and RGBA texture from the Playground plugin. It runs after DLSS or
 FSR upscaling and reads scene depth. A depth mode of 1 is conventional,
@@ -594,17 +598,17 @@ restarting validation. A verified freeze flag does not prove collision.
 
 ## Registered prop checks
 
-Install the two [Six Playground sample pairs](https://github.com/lugS0/six-mods/blob/main/docs/native-archetypes.md)
-beside `six_playground.asi` under `six_playground/native/`. Start managed
-Playground with `VODKA_NATIVE_ASSETS=1`. Use `playground_nativeassets`
+Install the two [VIckiMOD Playground sample pairs](https://github.com/lugS0/VIckiMOD/blob/main/docs/native-archetypes.md)
+beside `vickimod_playground.asi` under `vickimod_playground/native/`. Start managed
+Playground with `VICKI_NATIVE_ASSETS=1`. Use `playground_nativeassets`
 to check both keys and status 3 before starting the `registered_objects`
 suite. The suite uses the original single-object service to create and
 remove each model in turn.
 
 | Command | Expected model | Key |
 | --- | --- | --- |
-| `playground_spawncase` | `six_playground_case` | `340650a609eb6958` |
-| `playground_spawnsupply` | `six_playground_supply` | `84d7e5e80f73e652` |
+| `playground_spawncase` | `vickimod_playground_case` | `a73f5e1978af7aeb` |
+| `playground_spawnsupply` | `vickimod_playground_kit` | `6c97c05652d8fb44` |
 
 The existing inspect, open, transform, keep, restore and removal commands
 apply to either prop. Restoring a saved placement requires its exact model.

@@ -24,7 +24,7 @@ impl Provider {
     /// conform to docs/texture-mods.md, including synchronous emission and
     /// thread safety across simultaneous opens.
     pub unsafe fn discover(module: *mut c_void, name: String) -> Option<Self> {
-        let export = unsafe { GetProcAddress(module, c"vodka_texture_ranges_v1".as_ptr().cast()) }?;
+        let export = unsafe { GetProcAddress(module, c"vicki_texture_ranges_v1".as_ptr().cast()) }?;
         // SAFETY: the versioned export specifies the exact calling convention.
         let query = unsafe { std::mem::transmute::<_, Query>(export) };
         tracing::info!(provider = %name, "dstorage: registered texture provider");

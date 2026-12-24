@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Check version metadata, or synchronize the Six version and prepare a changelog heading.
+Check version metadata, or synchronize the VIcki version and prepare a changelog heading.
 .EXAMPLE
 .\scripts\set-version.ps1 -Check
 .EXAMPLE
@@ -17,4 +17,4 @@ param(
 $ErrorActionPreference = 'Stop'
 $argument = if ($PSCmdlet.ParameterSetName -eq 'Set') { $Version } else { '--check' }
 & python -I -B (Join-Path $PSScriptRoot 'set_version.py') $argument
-if ($LASTEXITCODE -ne 0) { throw 'Six VODKA version check or synchronization failed.' }
+if ($LASTEXITCODE -ne 0) { throw 'VIcki version check or synchronization failed.' }

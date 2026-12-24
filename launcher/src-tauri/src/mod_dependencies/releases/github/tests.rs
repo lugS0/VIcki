@@ -8,12 +8,12 @@ fn release(tag: &str) -> Value {
         INDEX_SIG,
         MANIFEST,
         MANIFEST_SIG,
-        "six-mods-win64.zip",
+        "vickimod-win64.zip",
         "SHA256SUMS.txt",
     ]
     .into_iter()
     .map(String::from)
-    .chain(PACKAGES.map(|id| format!("six-{id}-win64.zip")))
+    .chain(PACKAGES.map(|id| format!("vickimod-{id}-win64.zip")))
     {
         assets.push(json!({
             "name":name,
@@ -96,7 +96,7 @@ fn broken_latest_release_never_falls_back_or_echoes_urls() {
         ("/assets/3/size", json!(0)),
         ("/assets/6/size", json!(MAX_PACKAGE_BYTES + 1)),
         ("/assets/7/state", json!("starter")),
-        ("/assets/8/name", json!("SIX-COOP-WIN64.ZIP")),
+        ("/assets/8/name", json!("VICKIMOD-COOP-WIN64.ZIP")),
         (
             "/assets/9/browser_download_url",
             json!("https://example.org/?private=secret"),
@@ -125,7 +125,7 @@ fn broken_latest_release_never_falls_back_or_echoes_urls() {
 #[test]
 fn zip_sizes_must_match_the_index_and_cancellation_precedes_network() -> Result<()> {
     let release = choose(&[release("v1.0.0")], false)?.unwrap();
-    let mut index = json!({"packages":PACKAGES.map(|id|json!({"file":format!("six-{id}-win64.zip"),"bytes":100}))});
+    let mut index = json!({"packages":PACKAGES.map(|id|json!({"file":format!("vickimod-{id}-win64.zip"),"bytes":100}))});
     release.check_sizes(&serde_json::to_vec(&index)?)?;
     index["packages"][9]["bytes"] = 101.into();
     assert!(release.check_sizes(&serde_json::to_vec(&index)?).is_err());

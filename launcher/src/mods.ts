@@ -112,7 +112,7 @@ export function renderMods(list: ModList | undefined, extra: string, launch: Mod
     ${list.warnings.length ? `<details class="mod-warning"><summary>${esc(t('Check your mod folders.'))}</summary>
       ${list.warnings.map(warning => `<bdi class="mod-path">${esc(t(warning))}</bdi>`).join('')}</details>` : ''}
     <section class="mod-group${disabled ? ' is-off' : ''}">
-      ${list.folders.length ? native : `<p class="mod-note">${esc(t('Check the game folder and VODKA core in Settings → Launcher → Folders.'))}</p>`}
+      ${list.folders.length ? native : `<p class="mod-note">${esc(t('Check the game folder and VIcki core in Settings → Launcher → Folders.'))}</p>`}
     </section>
     ${visePanel}
     <section class="mod-group">
@@ -137,7 +137,7 @@ export function renderMods(list: ModList | undefined, extra: string, launch: Mod
     <aside class="side-card">
       <h2>${esc(t('Add a mod'))}</h2>
       <button type="button" class="btn primary" id="mods-install" data-action="mods-install" ${busy ? 'disabled' : ''}>${icons.mods}${esc(t('Install mod'))}</button>
-      <p>${esc(t('You can also update, repair or uninstall Six Mods here.'))}</p>
+      <p>${esc(t('You can also update, repair or uninstall VIckiMOD here.'))}</p>
       <h2>${esc(t('Mod updates'))}</h2>
       <button type="button" class="btn" data-action="mods-check" id="mods-check" ${busy || !linked ? 'disabled' : ''}>${icons.refresh}${esc(t('Check for updates'))}</button>
       ${linked ? '' : `<p>${esc(t('Link a public repository to check for stable releases.'))}</p>`}

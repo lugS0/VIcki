@@ -1,31 +1,31 @@
 use super::*;
 
 #[test]
-#[ignore = "Set VODKA_TEST_SPLIT_RELEASE to a signed Six Mods release directory"]
+#[ignore = "Set VICKI_TEST_SPLIT_RELEASE to a signed VIckiMOD release directory"]
 fn local_split_release() -> Result<()> {
     isolated_install(check)
 }
 
 fn check(dir: &Path) -> Result<()> {
     let source = PathBuf::from(
-        std::env::var_os("VODKA_TEST_SPLIT_RELEASE").context("Missing release folder")?,
+        std::env::var_os("VICKI_TEST_SPLIT_RELEASE").context("Missing release folder")?,
     );
     let downloads = dir.join("downloads");
     fs::create_dir(&downloads)?;
     let copy = |name: &str| fs::copy(source.join(name), downloads.join(name));
     for name in [
-        "six-mods-index.json",
-        "six-mods-index.json.sig",
-        "vodka-mod.json",
-        "vodka-mod.json.sig",
-        "six-core-win64.zip",
-        "six-gps-win64.zip",
-        "six-story-win64.zip",
+        "vickimod-index.json",
+        "vickimod-index.json.sig",
+        "vicki-mod.json",
+        "vicki-mod.json.sig",
+        "vickimod-core-win64.zip",
+        "vickimod-gps-win64.zip",
+        "vickimod-story-win64.zip",
     ] {
         copy(name)?;
     }
-    let index = downloads.join("six-mods-index.json");
-    let manifest = downloads.join("vodka-mod.json");
+    let index = downloads.join("vickimod-index.json");
+    let manifest = downloads.join("vicki-mod.json");
     let review = mod_dependencies::review(&manifest, &index, None)?;
     assert_eq!(review.trust, Trust::Signed);
     let digest = review
@@ -36,13 +36,13 @@ fn check(dir: &Path) -> Result<()> {
         Package::open(&manifest, &index, &review.manifest, &choices, input)
     };
     assert!(open(&["vehicles"], None).is_err());
-    let story = downloads.join("six-story-win64.zip");
+    let story = downloads.join("vickimod-story-win64.zip");
     fs::write(&story, b"changed")?;
     assert!(open(&["gps", "story"], None).is_err());
-    copy("six-story-win64.zip")?;
+    copy("vickimod-story-win64.zip")?;
     let runtime = test_runtime(dir)?;
     let mut config = Config::default();
-    config.paths.larp_exe = runtime.join("vodka.exe");
+    config.paths.larp_exe = runtime.join("vicki.exe");
     fs::write(&config.paths.larp_exe, b"fixture")?;
     fs::write(
         dir.join("launcher-config.json"),
@@ -66,9 +66,9 @@ fn check(dir: &Path) -> Result<()> {
             &report,
         )
     };
-    let receipt = runtime.join("six-mods-install.json");
-    let gps = runtime.join("mods/six_gps.asi");
-    let parked = runtime.join("mods/six_gps.asi.off");
+    let receipt = runtime.join("vickimod-install.json");
+    let gps = runtime.join("mods/vickimod_gps.asi");
+    let parked = runtime.join("mods/vickimod_gps.asi.off");
     let first = || open(&["gps", "story"], None);
     assert_eq!(first()?.preview(&config)?.package_sha256, digest);
     // Break the final staged plugin after all approvals. Earlier changes,
@@ -78,18 +78,18 @@ fn check(dir: &Path) -> Result<()> {
         let work = fs::read_dir(&runtime)
             .unwrap()
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with(".six-install-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with(".vickimod-install-"))
             .unwrap();
-        fs::write(work.path().join("stage/mods/six_story.asi"), b"changed").unwrap();
+        fs::write(work.path().join("stage/mods/vickimod_story.asi"), b"changed").unwrap();
     });
     assert!(failure.is_err() && !gps.exists() && !receipt.exists());
-    assert!(!runtime.join("mods/six_core.dll").exists());
+    assert!(!runtime.join("mods/vickimod_core.dll").exists());
     let quiet = |stage| assert_eq!(stage, "installing");
     assert_eq!(execute(first()?, &quiet)?.installed, 12);
     fs::rename(&gps, &parked)?;
-    fs::remove_file(downloads.join("six-gps-win64.zip"))?;
+    fs::remove_file(downloads.join("vickimod-gps-win64.zip"))?;
     fs::remove_file(story)?;
-    let settings = runtime.join("mods/six_mods/gps.json");
+    let settings = runtime.join("mods/vickimod/gps.json");
     fs::write(&settings, b"preserve")?;
     let mut ids = vec![
         "activities",
@@ -100,7 +100,7 @@ fn check(dir: &Path) -> Result<()> {
         "vehicles",
     ];
     for id in ids.iter().chain(["interiors"].iter()) {
-        copy(&format!("six-{id}-win64.zip"))?;
+        copy(&format!("vickimod-{id}-win64.zip"))?;
     }
     let local = dir.join("catalog.json");
     fs::write(
@@ -120,11 +120,11 @@ fn check(dir: &Path) -> Result<()> {
     assert_eq!(record["files"].as_object().unwrap().len(), 20);
     assert_eq!(record["selections"].as_array().unwrap().len(), 11);
     assert_eq!(record["packagePins"].as_object().unwrap().len(), 10);
-    if let Some(next) = std::env::var_os("VODKA_TEST_SPLIT_UPDATE") {
+    if let Some(next) = std::env::var_os("VICKI_TEST_SPLIT_UPDATE") {
         use sha2::{Digest, Sha256};
         let source = PathBuf::from(next);
-        let manifest = source.join("vodka-mod.json");
-        let index = source.join("six-mods-index.json");
+        let manifest = source.join("vicki-mod.json");
+        let index = source.join("vickimod-index.json");
         let review = mod_dependencies::review(&manifest, &index, None)?;
         let catalog = runtime.join(managed::CATALOG);
         let before = fs::read(&catalog)?;
@@ -132,7 +132,7 @@ fn check(dir: &Path) -> Result<()> {
             managed::commands::installed_release(&launcher, &CancellationToken::new())?.unwrap();
         let choices = mod_plan::index::PACKAGES.map(str::to_owned);
         let pkg = Package::open(&manifest, &index, &review.manifest, &choices, None)?;
-        let gps_hash = pkg.payload["mods/six_gps.asi"].clone();
+        let gps_hash = pkg.payload["mods/vickimod_gps.asi"].clone();
         let preview = pkg.preview(&config)?;
         assert_eq!(preview.receipt_sha256, Some(old.receipt_sha256));
         assert_eq!(preview.previous_version, Some(old.version));
@@ -168,7 +168,7 @@ fn check(dir: &Path) -> Result<()> {
                     .exists()
             );
         }
-        assert!(runtime.join("mods/six_core.dll").is_file());
+        assert!(runtime.join("mods/vickimod_core.dll").is_file());
         assert_eq!(fs::read(&catalog)?, before);
         let restore = Package::open(&manifest, &index, &review.manifest, &ids, None)?;
         assert_eq!(

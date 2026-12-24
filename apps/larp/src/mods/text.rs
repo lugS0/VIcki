@@ -45,7 +45,7 @@ pub(super) unsafe fn discover(module: *mut c_void, name: String) {
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     // SAFETY: the loader retains this native module for the entire process.
-    let added = unsafe { GetProcAddress(module, c"vodka_labels_v1".as_ptr().cast()) };
+    let added = unsafe { GetProcAddress(module, c"vicki_labels_v1".as_ptr().cast()) };
     if !added.is_null() {
         // SAFETY: providers implementing this symbol use the additive label ABI.
         let query = unsafe { std::mem::transmute::<*mut c_void, labels::Query>(added) };
@@ -54,7 +54,7 @@ pub(super) unsafe fn discover(module: *mut c_void, name: String) {
             .unwrap_or_else(|e| e.into_inner())
             .push((name.clone(), query));
     }
-    let address = unsafe { GetProcAddress(module, c"vodka_text_v1".as_ptr().cast()) };
+    let address = unsafe { GetProcAddress(module, c"vicki_text_v1".as_ptr().cast()) };
     if !address.is_null() {
         // SAFETY: this optional export promises the v1 calling convention.
         let query = unsafe { std::mem::transmute::<*mut c_void, Query>(address) };
@@ -322,11 +322,11 @@ mod tests {
     #[test]
     #[ignore = "requires a trusted local text provider in an isolated profile"]
     fn local_text_provider() {
-        let dll = std::path::PathBuf::from(std::env::var_os("VODKA_TEST_ASSET_DLL").unwrap());
+        let dll = std::path::PathBuf::from(std::env::var_os("VICKI_TEST_ASSET_DLL").unwrap());
         crate::mods::load_library(&dll, &mut Vec::new()).unwrap();
         let providers = std::mem::take(&mut *PROVIDERS.lock().unwrap());
         let batch = collect(providers);
-        let expected = std::env::var("VODKA_TEST_LABEL_COUNT")
+        let expected = std::env::var("VICKI_TEST_LABEL_COUNT")
             .unwrap()
             .parse::<usize>()
             .unwrap();
@@ -347,7 +347,7 @@ mod tests {
             }
         }
         println!("Verified {expected} text callbacks");
-        if let Some(cases) = std::env::var_os("VODKA_TEST_TEXT_CASES") {
+        if let Some(cases) = std::env::var_os("VICKI_TEST_TEXT_CASES") {
             let cases = std::fs::read_to_string(cases).unwrap();
             for line in cases.lines() {
                 let mut row = line.splitn(3, '\t');
@@ -452,7 +452,7 @@ mod tests {
                 || tables.is_null()
                 || unsafe { *tables.add(1) } != 202
                 || key == 9
-                || (key == 0x049c11a4 && unsafe { *tables } == 101)
+                || (key == 0x20b8c4ee && unsafe { *tables } == 101)
             {
                 return std::ptr::null();
             }
@@ -478,7 +478,7 @@ mod tests {
             );
         }
         labels::verify_reader(OVERRIDES.get().unwrap());
-        let key = 0x049c11a4;
+        let key = 0x20b8c4ee;
         assert!(unsafe { lookup(0, tables.as_ptr(), key) }.is_null());
         let custom = unsafe { lookup(2, tables.as_ptr(), key) };
         assert!(!custom.is_null());

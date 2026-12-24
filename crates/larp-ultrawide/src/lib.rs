@@ -30,7 +30,7 @@ pub struct Started {
     pub res: Option<(u32, u32)>,
     /// UI target including hud_scale and the pause map adjustment.
     pub ui: Option<(u32, u32)>,
-    /// VODKA owns the heap, alias pool and back-buffer sizes.
+    /// VIcki owns the heap, alias pool and back-buffer sizes.
     pub hosted: bool,
     /// True when any memory patch was asked for (and the patcher thread started).
     pub patching: bool,
@@ -54,14 +54,14 @@ pub fn start(dir: PathBuf, game_dir: Option<PathBuf>) -> Started {
     start_at(dir, game_dir, None, || None)
 }
 
-/// [`start`] uses VODKA's pools where they cover the ini settings. With
-/// an explicit `custom` size, always use VODKA's pools and apply only
-/// the resolution, aspect and UI patches at that size, for VODKA's own
+/// [`start`] uses VIcki's pools where they cover the ini settings. With
+/// an explicit `custom` size, always use VIcki's pools and apply only
+/// the resolution, aspect and UI patches at that size, for VIcki's own
 /// Resolution option asking for a size the title does not list. The launcher
 /// and Benchmark offer 24 sizes across 16:9, 16:10, 21:9, 32:9, 3:2 and 4:3.
 /// An explicit size takes precedence over Ultrawide options (uw-options.ini).
 /// `uw-options.ini` is then neither read nor made, and the back-buffer
-/// block, the render-target heaps and the page pool are left to VODKA
+/// block, the render-target heaps and the page pool are left to VIcki
 /// ([`options::Options::hosted`]).
 ///
 /// `screen` answers the physical size of the display the game opens on, for
@@ -102,7 +102,7 @@ pub fn start_at(
     Started { res: o.res, ui, hosted: o.hosted, patching, ini: dir.join("uw-options.ini") }
 }
 
-/// VODKA: whether the patches [`start_at`] asked for are in the game, for
+/// VIcki: whether the patches [`start_at`] asked for are in the game, for
 /// sizing memory from them: true once every patch of its list is written
 /// (waiting while they are being written); otherwise false, and the
 /// patcher then writes none for the rest of the run (no late patch to a
@@ -120,7 +120,7 @@ pub fn host_covers_size(res: (u32, u32)) -> bool {
 /// The size the UI is laid out at for a `res` output with the default
 /// `hud_scale`, including the pause map adjustment, which the Series S
 /// UI plane's target is sized to:
-/// VODKA's back-buffer budget for a [`start_at`] `hosted` run makes room for it.
+/// VIcki's back-buffer budget for a [`start_at`] `hosted` run makes room for it.
 pub fn ui_size(res: (u32, u32)) -> (u32, u32) {
     let o = options::Options {
         res: Some(res),

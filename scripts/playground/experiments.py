@@ -40,8 +40,8 @@ PHYSICAL = (*SPAWN, "inspectprop", "collectprop", "clearprop", "forgetprop", "ta
 INACTIVE = ("idle", "cleared", "confirmed", "equipped", "failed")
 LOOSE_ITEMS = {0xBEFB879F: "Weed", 0x0E75D177: "Marked Bills"}
 FILLABLE_BAG = 0x0F8B3AA4
-BAG_CONTENTS = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2}
-JEWEL_CONTENTS = {"six.loot_961ede90": 1, "six.loot_c7e59bac": 1, "six.loot_f0c21b48": 1}
+BAG_CONTENTS = {"vickimod.loot_befb879f": 3, "vickimod.loot_0e75d177": 2}
+JEWEL_CONTENTS = {"vickimod.loot_961ede90": 1, "vickimod.loot_c7e59bac": 1, "vickimod.loot_f0c21b48": 1}
 BAG_RECIPES = ((BAG_CONTENTS, {"Weed": 3, "Marked Bills": 2}),
                (JEWEL_CONTENTS, {"Jewelry 961E": 1, "Jewelry C7E5": 1, "Precious Jewelry": 1}))
 # These tools accept destinations directly and must never run as suite steps.
@@ -52,8 +52,8 @@ TRAVEL = {
     "set_waypoint": "Set the managed player's map waypoint to world coordinates and check it.",
     "return_to_previous_position": "Return to the last departure point for this player in the managed world.",
 }
-REGISTERED = {"spawncase": ("six_playground_case", "340650a609eb6958"),
-              "spawnsupply": ("six_playground_supply", "84d7e5e80f73e652")}
+REGISTERED = {"spawncase": ("vickimod_playground_case", "a73f5e1978af7aeb"),
+              "spawnsupply": ("vickimod_playground_kit", "6c97c05652d8fb44")}
 ENTITIES = {
     "streampair": "Enable distance streaming on the retained, verified pair.",
     "stopstream": "Stop streaming and verify release of both props while retaining placements.",
@@ -74,7 +74,7 @@ OBJECTS = {
     "spawncase": "Spawn the registered tall case and check the exact native model.",
     "spawnsupply": "Spawn the registered low supply case and check the exact native model.",
     "spawnobject": "Request one temporary stock RAGE crate on level ground ahead.",
-    "spawncustom": "Request the pinned six_7u_crate archetype when loaded.",
+    "spawncustom": "Request the pinned vickimod_7u_crate archetype when loaded.",
     "moveobject": "Translate the verified crate 0.8 m right and turn 45 degrees.",
     "thawobject": "Enable native motion on the temporary object.",
     "freezeobject": "Freeze and confirm the native object.",
@@ -96,7 +96,7 @@ AUTOMATION = {
     "focus": "Frame the active pickup, crate, marker, demo vehicle or nearby plan using bounded camera gestures.",
     "spawncrates": "Draw two depth-tested validation crates and verify both instance records.",
     "permitentry": "Offer a one-dollar validation entry fee. Payment requires physical player confirmation.",
-    "spawncrate": "Submit a temporary Six crate to the world renderer and wait for a depth-tested draw.",
+    "spawncrate": "Submit a temporary VIckiMOD crate to the world renderer and wait for a depth-tested draw.",
     "inspectcrate": "Inspect the active visual crate and verify its draw.",
     "clearcrate": "Withdraw the current visual crate and verify renderer cleanup.",
     "reviewcash": "Route the next F11 to a $1 curb permit review. Only the player can approve.",
@@ -386,7 +386,7 @@ def prop_record(state, stage):
                           or data.get("source") != "native_inventory"):
         return None
     if data.get("kind") == "loose" and item in LOOSE_ITEMS:
-        expected = {f"six.loot_{item:08x}": 1}
+        expected = {f"vickimod.loot_{item:08x}": 1}
     elif data.get("kind") == "bag" and item == FILLABLE_BAG:
         expected = data.get("contents")
         if not bag_items(expected):
@@ -419,7 +419,7 @@ def site_identity(site):
                                             for k in "xyz"):
         return None
     if kind == "bag" and bag_items(contents) or (
-            kind == "loose" and any(contents == {f"six.loot_{item:08x}": 1} for item in LOOSE_ITEMS)):
+            kind == "loose" and any(contents == {f"vickimod.loot_{item:08x}": 1} for item in LOOSE_ITEMS)):
         return kind, pos, contents, site.get("destination")
 
 
@@ -619,7 +619,7 @@ def guard_feature(step, state, unavailable):
         allowed = {"spawncrates": ("idle", "removed"), "spawncrate": ("idle", "removed"), "clearcrate": ("drawn", "submitted", "failed"),
                    "inspectcrate": ("drawn",)}
         if (c.get("enabled") is not True or c.get("stage") not in allowed[step]
-                or c.get("asset") != "six_playground.crate" or type(c.get("serial")) is not int):
+                or c.get("asset") != "vickimod_playground.crate" or type(c.get("serial")) is not int):
             raise unavailable("World renderer or crate is not ready for this action")
         return
     p = dig(state, "diagnostics", "permit") or {}
@@ -643,7 +643,7 @@ def feature_proof(step, before, after):
         if c.get("stage") == "failed":
             return "fail", c
         if (type(serial) is not int or serial <= 0 or c.get("enabled") is not True
-                or c.get("asset") != "six_playground.crate"):
+                or c.get("asset") != "vickimod_playground.crate"):
             return None
         if step == "spawncrates" and (c.get("count") != 2 or not isinstance(c.get("instances"), list)
                                          or len(c["instances"]) != 2

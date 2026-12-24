@@ -9,13 +9,13 @@ use crate::{
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-const PLUGIN: &str = "mods/six_vehicles.asi";
-const CORE: &str = "mods/six_core.dll";
+const PLUGIN: &str = "mods/vickimod_vehicles.asi";
+const CORE: &str = "mods/vickimod_core.dll";
 
 // Build a tiny fixture at the post-authentication boundary. These ZIPs are
 // never eligible for installation through the public command.
 fn package(version: &str, choice: &str) -> Result<Package> {
-    let mut doc: serde_json::Value = serde_json::from_str(trust::SIX_MODS)?;
+    let mut doc: serde_json::Value = serde_json::from_str(trust::VICKIMOD)?;
     if let Some(to) = mod_plan::index::plugin_destination(choice)
         && !matches!(choice, "interiors" | "vehicles")
     {
@@ -24,7 +24,7 @@ fn package(version: &str, choice: &str) -> Result<Package> {
             .unwrap()
             .push(serde_json::json!({
                 "id": choice, "name": choice, "requires": ["core"],
-                "install": [{"from": format!("optional/six_{choice}.asi"), "to": to}]
+                "install": [{"from": format!("optional/vickimod_{choice}.asi"), "to": to}]
             }));
     }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -53,8 +53,8 @@ fn package(version: &str, choice: &str) -> Result<Package> {
     let archive = zip.finish()?.into_inner();
     doc["package"]["sha256"] = hash(&archive).into();
     let dir = tempfile::tempdir()?;
-    let json = dir.path().join("vodka-mod.json");
-    let path = dir.path().join("six-mods-win64.zip");
+    let json = dir.path().join("vicki-mod.json");
+    let path = dir.path().join("vickimod-win64.zip");
     fs::write(&path, archive)?;
     fs::write(&json, doc.to_string())?;
     let review = mod_dependencies::review(&json, &path, None)?;
@@ -132,13 +132,13 @@ fn uninstall(root: &Path, data: bool) -> Result<Removed> {
 }
 
 #[test]
-#[ignore = "Set SIX_MODS_PREVIEW to the unsigned Six Mods build output"]
-fn six_mods_preview_clean_install() -> Result<()> {
+#[ignore = "Set VICKIMOD_PREVIEW to the unsigned VIckiMOD build output"]
+fn vickimod_preview_clean_install() -> Result<()> {
     use super::super::Trust;
 
-    let dir = PathBuf::from(std::env::var_os("SIX_MODS_PREVIEW").context("Missing preview")?);
-    let json = dir.join("vodka-mod.json");
-    let zip = dir.join("six-mods-win64.zip");
+    let dir = PathBuf::from(std::env::var_os("VICKIMOD_PREVIEW").context("Missing preview")?);
+    let json = dir.join("vicki-mod.json");
+    let zip = dir.join("vickimod-win64.zip");
     let review = mod_dependencies::review(&json, &zip, None)?;
     assert_eq!(review.trust, Trust::Unverified);
     let selections = ["vehicles".to_owned()];
@@ -169,7 +169,7 @@ fn six_mods_preview_clean_install() -> Result<()> {
     for (path, digest) in &package.payload {
         assert_eq!(&hash(&fs::read(root.join(path))?), digest);
     }
-    assert!(!root.join("mods/six_interiors.asi").exists());
+    assert!(!root.join("mods/vickimod_interiors.asi").exists());
     assert!(!root.join("tools").exists());
     let repeated = apply(root, &package, None)?;
     assert_eq!((repeated.installed, repeated.reused), (0, count));
@@ -267,8 +267,8 @@ fn adding_split_plugins_preserves_ownership_disablement_and_required_assets() ->
     fs::write(root.join(CORE), b"unchanged")?;
     let interiors = split_package("interiors")?;
     apply(root, &interiors, Some(b"generated"))?;
-    let parked = "mods/six_interiors.asi.off";
-    fs::rename(root.join("mods/six_interiors.asi"), root.join(parked))?;
+    let parked = "mods/vickimod_interiors.asi.off";
+    fs::rename(root.join("mods/vickimod_interiors.asi"), root.join(parked))?;
     for id in [
         "activities",
         "coop",
@@ -312,7 +312,7 @@ fn partial_install_requires_the_same_index_and_intact_omitted_plugins() -> Resul
     gps.digest = hash(b"other release");
     assert!(apply(root, &gps, None).is_err());
     let gps = split_package("gps")?;
-    for path in ["mods/six_interiors.asi", CATALOG] {
+    for path in ["mods/vickimod_interiors.asi", CATALOG] {
         let target = root.join(path);
         let bytes = fs::read(&target)?;
         fs::write(&target, b"modified")?;
@@ -321,7 +321,7 @@ fn partial_install_requires_the_same_index_and_intact_omitted_plugins() -> Resul
         assert!(apply(root, &gps, None).is_err());
         fs::write(&target, bytes)?;
     }
-    assert!(!root.join("mods/six_gps.asi").exists());
+    assert!(!root.join("mods/vickimod_gps.asi").exists());
     assert_eq!(fs::read(root.join(receipt::FILE))?, original);
     Ok(())
 }
@@ -331,7 +331,7 @@ fn update_and_repair_preserve_disabled_plugins_and_unmanaged_files() -> Result<(
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     fs::create_dir_all(root.join(DATA))?;
-    let settings = root.join("mods/six_mods/vehicles.json");
+    let settings = root.join("mods/vickimod/vehicles.json");
     fs::write(&settings, b"my settings")?;
     fs::write(root.join(CORE), b"unchanged")?;
     let first = package("0.1.0", "vehicles")?;
@@ -339,7 +339,7 @@ fn update_and_repair_preserve_disabled_plugins_and_unmanaged_files() -> Result<(
     assert_eq!((initial.installed, initial.reused), (10, 1));
     let parked = format!("{PLUGIN}.disabled");
     fs::rename(root.join(PLUGIN), root.join(&parked))?;
-    let example = "mods/six_mods/gps.example.json";
+    let example = "mods/vickimod/gps.example.json";
     fs::remove_file(root.join(example))?;
     let current = state(root)?.status(root, None)?.unwrap();
     assert_eq!(current.owned, 10);
@@ -436,10 +436,10 @@ fn receipt_cannot_target_settings_or_invent_generated_vehicle_files() -> Result<
     let original = state(root)?.record.unwrap();
     for path in [
         "../settings.json",
-        "mods/six_mods/vehicles.json",
+        "mods/vickimod/vehicles.json",
         "mods/other.asi",
-        "mods/six_gps.asi",
-        "mods/six_mods/vehicle-assets/stream/keep.bin",
+        "mods/vickimod_gps.asi",
+        "mods/vickimod/vehicle-assets/stream/keep.bin",
         CATALOG,
     ] {
         let mut record = original.clone();
@@ -477,13 +477,13 @@ fn keep_core_for_dll_plugins_in_both_mod_folders() -> Result<()> {
     apply(root, &pkg, None)?;
     let installed = state(root)?;
     assert!(installed.unmanaged_plugins(root, None)?.is_empty());
-    fs::write(extra.path().join("six_gps.dll.off"), b"other plugin")?;
+    fs::write(extra.path().join("vickimod_gps.dll.off"), b"other plugin")?;
     assert!(
         !installed
             .unmanaged_plugins(root, Some(extra.path()))?
             .is_empty()
     );
-    fs::write(root.join("mods/six_story.dll.disabled"), b"local plugin")?;
+    fs::write(root.join("mods/vickimod_story.dll.disabled"), b"local plugin")?;
     assert_eq!(uninstall(root, true)?.removed, 0);
     assert_eq!(fs::read(root.join(CORE))?, b"unchanged");
     Ok(())
@@ -492,14 +492,14 @@ fn keep_core_for_dll_plugins_in_both_mod_folders() -> Result<()> {
 #[test]
 fn managed_plan_counts_only_files_that_need_preparation() -> Result<()> {
     let choices = [NAMES.to_owned(), "interiors".into()];
-    let mut plan = mod_plan::plan_for_reuse(trust::SIX_MODS, &choices)?;
+    let mut plan = mod_plan::plan_for_reuse(trust::VICKIMOD, &choices)?;
     assert_eq!(plan.downloads.len(), 2);
     assert_eq!(plan.asset_keys()[LOGOS].inputs.len(), 2);
     let mut current = Snapshot::default();
     let mut record = Receipt::new(&package("0.1.0", "core")?);
     let mut logos = split_package(NAMES)?;
     current.record = Some(Receipt::new(&logos));
-    logos.plan = mod_plan::plan_for_reuse(trust::SIX_MODS, &[LOGOS.into()])?;
+    logos.plan = mod_plan::plan_for_reuse(trust::VICKIMOD, &[LOGOS.into()])?;
     assert!(current.reuse_package(&logos).is_err());
     record.selections.clear();
     record
@@ -524,11 +524,11 @@ fn managed_plan_counts_only_files_that_need_preparation() -> Result<()> {
         },
     );
     current.record = Some(record);
-    let plugin_only = mod_plan::plan(trust::SIX_MODS, &["vehicles".into()])?;
+    let plugin_only = mod_plan::plan(trust::VICKIMOD, &["vehicles".into()])?;
     assert!(current.reuse(&plugin_only).is_err());
     let reused = current.reuse(&plan)?;
     assert_eq!(reused, [LOGOS]);
-    let legacy = mod_plan::plan_for_reuse(trust::SIX_MODS_WINDOWS_LOGOS, &choices)?;
+    let legacy = mod_plan::plan_for_reuse(trust::VICKIMOD_WINDOWS_LOGOS, &choices)?;
     assert_eq!(current.reuse(&legacy)?, [LOGOS]);
     current.files.get_mut(&path).unwrap().sha256 = None;
     assert_eq!(current.reuse(&legacy).is_ok(), cfg!(windows));
@@ -593,7 +593,7 @@ pub(in crate::mod_install) fn check_removal(
     let cancel = CancellationToken::new();
     let before = status()?;
     let plugin_id = plugin
-        .strip_prefix("mods/six_")
+        .strip_prefix("mods/vickimod_")
         .unwrap()
         .strip_suffix(".asi")
         .unwrap();

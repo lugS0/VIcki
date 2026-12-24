@@ -1092,9 +1092,9 @@ fn load() -> Table {
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var_os("LARP_KEYMAP_FILE").is_none() => {
                 if let Err(why) = apply_xml_entries(&mut t.bindings, &t.by_id, DEFAULT_VODKA_PC_XML) {
-                    tracing::warn!(why, "keymap: failed to apply embedded VODKA PC preset");
+                    tracing::warn!(why, "keymap: failed to apply embedded VIcki PC preset");
                 } else {
-                    tracing::info!(path = %path.display(), "keymap: no user key mappings file; using embedded VODKA PC preset");
+                    tracing::info!(path = %path.display(), "keymap: no user key mappings file; using embedded VIcki PC preset");
                 }
             }
             Err(_) => tracing::info!(path = %path.display(), "keymap: no user key mappings file (the table as is)"),
@@ -1452,8 +1452,8 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Preset::VodkaPc => "VODKA PC",
-            Preset::VodkaPcTkl => "VODKA PC (TKL)",
+            Preset::VodkaPc => "VIcki PC",
+            Preset::VodkaPcTkl => "VIcki PC (TKL)",
             Preset::Gta5Pc => "GTA V PC",
             Preset::Gta5PcTkl => "GTA V PC (TKL)",
             Preset::EngineDefault => "Engine Default",
@@ -2647,7 +2647,7 @@ mod tests {
             let first = vals[0];
             assert!(
                 vals.iter().all(|&v| v == first),
-                "core control {} ({}) targets disagree under VODKA PC: {:?}",
+                "core control {} ({}) targets disagree under VIcki PC: {:?}",
                 idx,
                 ctrl.label,
                 vals

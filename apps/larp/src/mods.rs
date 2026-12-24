@@ -1,5 +1,5 @@
 //! Native mods: every `.dll` and `.asi` in the `mods` folder beside
-//! `vodka.exe` (and in `LARP_MODS_DIR`, when set) is loaded before the title
+//! `vicki.exe` (and in `LARP_MODS_DIR`, when set) is loaded before the title
 //! starts. Ported from LarpCity's `apps/larp/src/mods.rs` (the `mods\`
 //! loader; its MFG Unlocker, `winmm.dll` and host-name parts are not part of
 //! this port). `LARP_NO_MODS=1` turns it off, and `LARP_MODS_DIR_ONLY=1`
@@ -141,7 +141,7 @@ fn load_folders(folders: Vec<Vec<PathBuf>>, mut load: impl FnMut(&Path) -> Resul
 
 fn mod_dirs() -> Vec<PathBuf> {
     mod_dirs_from(
-        std::env::var_os("VODKA_VALIDATION_MODS_DIR").map(PathBuf::from),
+        std::env::var_os("VICKI_VALIDATION_MODS_DIR").map(PathBuf::from),
         std::env::var_os("LARP_MODS_DIR").map(PathBuf::from),
         std::env::var("LARP_MODS_DIR_ONLY").is_ok_and(|v| v.trim() == "1"),
         std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("mods"))),

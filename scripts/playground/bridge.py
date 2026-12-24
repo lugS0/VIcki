@@ -1,4 +1,4 @@
-"""Local Six validation playground. Python standard library, stdio or CLI."""
+"""Local VIckiMOD validation playground. Python standard library, stdio or CLI."""
 
 import argparse
 import base64
@@ -274,7 +274,7 @@ def validate_path(path, directory=False):
 
 class Bridge:
     def __init__(self, root, manage=False):
-        self.monitor_session = os.environ.get("SIX_MONITOR_SESSION")
+        self.monitor_session = os.environ.get("VICKIMOD_MONITOR_SESSION")
         self.manage = manage and self.monitor_session is None
         self.tools = TOOLS | CONTROL if self.manage else TOOLS
         self.root = Path(root).absolute()
@@ -813,7 +813,7 @@ class Server:
             version = params.get("protocolVersion")
             result = {"protocolVersion": version if version in VERSIONS else VERSIONS[0],
                       "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "six-playground", "version": "0.3.0"}}
+                      "serverInfo": {"name": "vickimod-playground", "version": "0.3.0"}}
             self.negotiated = True
         elif method == "ping":
             result = {}

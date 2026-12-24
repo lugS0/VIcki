@@ -18,15 +18,15 @@ profiles preserves them.
   warnings, even when warnings are muted. A crash or launch failure takes
   priority over this notice. Details remain in the logs.
 
-Play sets `VODKA_STRICT_MOD_SAVES` and `VODKA_MOD_SAVE_NOTIFICATIONS` to
+Play sets `VICKI_STRICT_MOD_SAVES` and `VICKI_MOD_SAVE_NOTIFICATIONS` to
 `1` or `0` from these preferences. The runtime reports save problems on
-stderr with `VODKA_MOD_SAVE_WARNING` or `VODKA_MOD_SAVE_BLOCKED`.
+stderr with `VICKI_MOD_SAVE_WARNING` or `VICKI_MOD_SAVE_BLOCKED`.
 
 ### Testing a separate profile on Windows
 
 Close any running launcher before starting a validation shortcut. Its
-environment can specify `VODKA_VALIDATION_DATA_DIR` and
-`VODKA_VALIDATION_MODS_DIR`. Use existing absolute folders, with a dedicated
+environment can specify `VICKI_VALIDATION_DATA_DIR` and
+`VICKI_VALIDATION_MODS_DIR`. Use existing absolute folders, with a dedicated
 mods directory separate from the game, runtime, cache and data folders.
 Play refuses an invalid override. The mods override enables native mods
 for that run, so use only trusted files.

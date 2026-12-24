@@ -2,8 +2,8 @@ use super::*;
 
 const HOST: &str = "2026-12-12T10:41:33.655710Z ERROR larp_gpu::host: host device: no D3D12 device; command lists will not run error=Fehler (0x887E0003)";
 const SDK: &str = "Error: The D3D12 SDK version configuration of the host exe is invalid.";
-const INIT: &str = "Error: VODKA could not initialize Direct3D 12 (0x80004005).";
-const BARRIERS: &str = "Error: VODKA requires Direct3D 12 enhanced barriers (0x887A0004).";
+const INIT: &str = "Error: VIcki could not initialize Direct3D 12 (0x80004005).";
+const BARRIERS: &str = "Error: VIcki requires Direct3D 12 enhanced barriers (0x887A0004).";
 const PIECES: &str = "Error: no table of the pieces' functions for this build (pieces): streamed buffers cannot be bound";
 const THROW: &str =
     "larp: unhandled exception 0xe06d7363 at KERNELBASE.dll+0xc56ca (C++ .J = 0x887e0003 thrown)";
@@ -335,7 +335,7 @@ fn startup_recovery_follows_the_terminal_error_through_an_anyhow_backtrace() {
         "Stack backtrace:",
         "   0: anyhow::error",
         "             at src/main.rs:42:9",
-        "   1: vodka::main",
+        "   1: vicki::main",
     ];
     for kind in [Kind::Shaders, Kind::Play] {
         assert_eq!(
@@ -462,7 +462,7 @@ fn tile_layout_failure_surfaces_the_repair_instead_of_a_crash_card() {
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
 
-    let guidance = "Incompatible lighting-tile shaders: restore vodka.exe and shader-replace/ together.";
+    let guidance = "Incompatible lighting-tile shaders: restore vicki.exe and shader-replace/ together.";
     let error = format!("Error: {guidance} Folder path. Affected files: example.compute.dxil");
     for kind in [Kind::Play, Kind::Shaders] {
         let mut report = RunReport {
@@ -520,7 +520,7 @@ fn release_preflight_pairs_the_actual_pack_with_the_selected_core() {
     config.paths.shader_replace.clear();
     config.paths.larp_exe.clear();
     assert!(shader_pack_warning(&config, root, launcher).is_none());
-    config.paths.larp_exe = temp.path().join("vodka.exe");
+    config.paths.larp_exe = temp.path().join("vicki.exe");
     for (stamp, expected) in [
         (launcher, None),
         ("da4549a76632-20261219050901", Some("v0.8.1")),
@@ -607,7 +607,7 @@ fn breakpoint_hints_require_the_actual_game_fault_site() {
 fn crash_record_is_scoped_to_this_process_and_launch() {
     let log = format!(
         "unix time 17, process 42\nlarp: panic on thread \"worker\": os error 1455\n\
-         unix time 19, process 42\nlarp: unhandled exception 0xc000001d at vodka.exe+0x28589f\n{}\
+         unix time 19, process 42\nlarp: unhandled exception 0xc000001d at vicki.exe+0x28589f\n{}\
          unix time 20, process 142\nlarp: host GPU failure: device removed\n",
         "  #1  other.dll+0x1\n".repeat(40)
     );
@@ -621,9 +621,9 @@ fn crash_record_is_scoped_to_this_process_and_launch() {
 #[test]
 fn illegal_instruction_only_reports_a_matching_site() {
     let code = Some(0xC000_001D_u32 as i32);
-    let tail = "larp: unhandled exception 0xc000001d at vodka.exe+0x28589f (code 07 85 e9)";
+    let tail = "larp: unhandled exception 0xc000001d at vicki.exe+0x28589f (code 07 85 e9)";
     let message = diagnose_run(Kind::Play, code, None, tail);
-    assert!(message.contains("illegal instruction (0xC000001D) at vodka.exe+0x28589f"));
+    assert!(message.contains("illegal instruction (0xC000001D) at vicki.exe+0x28589f"));
     assert!(!message.contains("07 85"));
     for invalid in [
         String::new(),
@@ -824,7 +824,7 @@ fn fast_fail_needs_evidence_before_identifying_a_cause() {
     let code = Some(0xC000_0409_u32 as i32);
     for exit in [code, Some(101)] {
         let text = diagnose_run(Kind::Play, exit, panic, "");
-        assert!(text.contains("internal VODKA error") && text.contains("mips.rs:42"));
+        assert!(text.contains("internal VIcki error") && text.contains("mips.rs:42"));
         let pagefile = diagnose_run(
             Kind::Play,
             exit,
@@ -840,7 +840,7 @@ fn fast_fail_needs_evidence_before_identifying_a_cause() {
             panic,
             "larp: host GPU failure: device removed",
         );
-        assert!(gpu.contains("GPU failure") && !gpu.contains("internal VODKA error"));
+        assert!(gpu.contains("GPU failure") && !gpu.contains("internal VIcki error"));
     }
     let fault = "unhandled exception 0xc0000409 at other.dll+0x1234";
     for text in [
@@ -849,7 +849,7 @@ fn fast_fail_needs_evidence_before_identifying_a_cause() {
         diagnose_run(Kind::Play, Some(0xC000_0005_u32 as i32), panic, ""),
     ] {
         assert!(
-            !text.contains("internal VODKA error") && !text.contains("VRAM"),
+            !text.contains("internal VIcki error") && !text.contains("VRAM"),
             "{text}"
         );
     }
@@ -1039,7 +1039,7 @@ fn panics_are_not_reported_as_vram_problems() {
         Some(101),
         "panicked at crates\\larp-shader\\src\\emit\\bitcode\\opt.rs:4211:27:",
     );
-    assert!(text.contains("internal VODKA error (0x00000065)"));
+    assert!(text.contains("internal VIcki error (0x00000065)"));
     assert!(text.contains("opt.rs:4211"));
     assert!(!text.contains("VRAM"));
 }
@@ -1142,7 +1142,7 @@ const RTSS_AV: &[&str] = &[
     "  #5  sl.dlss_g.dll+0x4fd25",
     "  #6  sl.dlss_g.dll+0x550ab",
     "  #7  sl.interposer.dll+0x29158",
-    "  #8  vodka.exe+0xd38bef",
+    "  #8  vicki.exe+0xd38bef",
 ];
 
 #[test]
@@ -1229,7 +1229,7 @@ fn rtss_play_advice_preserves_unmapped_site_and_real_codes() {
             assert!(card["exceptionCode"].is_null());
         }
         assert!(card["faultingModule"].is_null() && card["faultingOffset"].is_null());
-        assert!(message.contains("RTSS") && message.contains("vodka.exe"));
+        assert!(message.contains("RTSS") && message.contains("vicki.exe"));
         assert!(
             message.contains("MSI Afterburner") && message.contains("disabling Frame Generation")
         );

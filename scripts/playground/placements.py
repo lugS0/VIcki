@@ -142,7 +142,7 @@ class Runner:
                          "Only the inspected, unconsumed free supply can open from 3.4 to 5.3 m")
             self.require(len(row["loot"]) == 2 and all(
                 type(part.get("item")) is int and type(part.get("count")) is int for part in row["loot"])
-                and {f"six.loot_{p['item']:08x}": p["count"] for p in row["loot"]} == self.e.BAG_CONTENTS,
+                and {f"vickimod.loot_{p['item']:08x}": p["count"] for p in row["loot"]} == self.e.BAG_CONTENTS,
                 "Expected the fixed supply bag manifest")
             self.e.guard_prop("spawnbag", state, self.error)
             self.require(self.e.equipment(state) is not None, "Need both inventory observations")

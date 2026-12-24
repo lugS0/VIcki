@@ -1,5 +1,5 @@
 //! Independent RAGE drawable and archetype registration for native plugins.
-//! Export `vodka_native_assets_v1` with the [Query] signature. The host
+//! Export `vicki_native_assets_v1` with the [Query] signature. The host
 //! copies each row synchronously before startup. Never retain ctx or emit.
 //! See docs/native-streaming.md for the opt-in and resource requirements.
 use core::ffi::c_void;
@@ -12,7 +12,7 @@ pub const LOADED: u32 = 3;
 pub const REJECTED: u32 = 4;
 pub type Emit = unsafe extern "system" fn(*mut c_void, *const AssetV1) -> bool;
 pub type Query = unsafe extern "system" fn(*mut c_void, Emit) -> bool;
-/// Optional executable export `vodka_native_asset_status_v1`. Query by model.
+/// Optional executable export `vicki_native_asset_status_v1`. Query by model.
 /// LOADED confirms the type store. The game must still stream the drawable.
 pub type Status = extern "system" fn(u64) -> u32;
 
@@ -168,12 +168,12 @@ mod tests {
     fn registration_layout_and_identity() {
         assert_eq!(size_of::<AssetV1>(), 152);
         for (name, key, model) in [
-            ("six_playground_case", 0x7e430b72, 0x340650a609eb6958),
-            ("six_playground_supply", 0x303378df, 0x84d7e5e80f73e652),
+            ("vickimod_playground_case", 0xdf2f0722, 0xa73f5e1978af7aeb),
+            ("vickimod_playground_kit", 0x343952cf, 0x6c97c05652d8fb44),
         ] {
-            let a = AssetV1::new("six_playground", name, [1; 32], [2; 32]).unwrap();
+            let a = AssetV1::new("vickimod_playground", name, [1; 32], [2; 32]).unwrap();
             assert_eq!((a.short, a.model), (key, model));
-            assert_eq!(a.validate("six_playground"), Some(name));
+            assert_eq!(a.validate("vickimod_playground"), Some(name));
             assert_eq!(a.validate("other"), None);
             let mut bad = a;
             bad.name[63] = 1;
@@ -188,7 +188,7 @@ mod tests {
                 AssetV1 { short: 1, ..a },
                 AssetV1 { size: 0, ..a },
             ] {
-                assert_eq!(row.validate("six_playground"), None);
+                assert_eq!(row.validate("vickimod_playground"), None);
             }
         }
     }

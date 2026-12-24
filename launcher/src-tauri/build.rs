@@ -79,8 +79,8 @@ fn emit_release_metadata(dir: &Path) {
         "Run scripts/set-version.ps1 to synchronize the launcher with version.toml"
     );
     for (variable, field) in [
-        ("SIX_UPSTREAM_VERSION", &metadata["upstream"]["version"]),
-        ("SIX_GAME_VERSION", &metadata["compatibility"]["game"]),
+        ("VICKI_UPSTREAM_VERSION", &metadata["upstream"]["version"]),
+        ("VICKI_GAME_VERSION", &metadata["compatibility"]["game"]),
     ] {
         let value = field.as_str().expect("version.toml versions must be strings");
         assert!(
@@ -118,13 +118,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
     let id = env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
     println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
-    println!("cargo:rerun-if-env-changed=VODKA_BUILD_NUMBER");
-    let build_num = env::var("VODKA_BUILD_NUMBER")
+    println!("cargo:rerun-if-env-changed=VICKI_BUILD_NUMBER");
+    let build_num = env::var("VICKI_BUILD_NUMBER")
         .ok()
         .filter(|v| !v.is_empty())
         .or_else(|| git_output(&manifest_dir, &["rev-list", "--count", "HEAD"]))
         .unwrap_or_else(|| "dev".into());
-    println!("cargo:rustc-env=VODKA_BUILD_NUMBER={build_num}");
+    println!("cargo:rustc-env=VICKI_BUILD_NUMBER={build_num}");
     println!("cargo:rerun-if-env-changed=VODKA_SOURCE_COMMIT");
     let commit = env::var("VODKA_SOURCE_COMMIT")
         .ok()

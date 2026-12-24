@@ -444,7 +444,7 @@ class Protocol(unittest.TestCase):
             with self.assertRaises(bridge.Unavailable):
                 self.server.call("survey")
         self.save(frame=frame, diagnostics=diag)
-        with patch.dict(os.environ, SIX_MONITOR_SESSION=self.state["session"]):
+        with patch.dict(os.environ, VICKIMOD_MONITOR_SESSION=self.state["session"]):
             client = bridge.Bridge(self.root)
             for tool in ("mark", "clear", "notify", "bagpreview"):
                 with self.assertRaises(bridge.Unavailable):
@@ -458,7 +458,7 @@ class Protocol(unittest.TestCase):
         # Real watcher and bridge, with a disposable plugin simulation.
         monitor = SCRIPT.with_name("monitor.py")
         report = self.root.parent / "monitor.jsonl"
-        env = dict(os.environ, SIX_PLAYGROUND_SESSION=self.state["session"])
+        env = dict(os.environ, VICKIMOD_PLAYGROUND_SESSION=self.state["session"])
         frame = self.idle_frame()
         actions, ack = [], None
         start = time.monotonic()

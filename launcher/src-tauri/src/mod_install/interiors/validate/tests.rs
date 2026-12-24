@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 pub(in crate::mod_install) fn catalog() -> Value {
     let pos = json!({"x":1.0,"y":-2,"z":3});
     json!({
-        "schema_version": 1, "game_build": env!("SIX_GAME_VERSION"),
+        "schema_version": 1, "game_build": env!("VICKI_GAME_VERSION"),
         "interiors": [{
             "placement_id": 1, "archetype_hash": u32::MAX, "is_unlisted_mlo": true,
             "category": "unknown_unlisted", "display_name": "",
@@ -107,9 +107,9 @@ fn rejects_invalid_sdk_types_without_echoing_input() {
 }
 
 #[test]
-#[ignore = "requires SIX_TEST_CATALOG pointing to a local prepared catalog"]
+#[ignore = "requires VICKIMOD_TEST_CATALOG pointing to a local prepared catalog"]
 fn local_catalog() {
-    let path = std::env::var_os("SIX_TEST_CATALOG").expect("Set SIX_TEST_CATALOG");
+    let path = std::env::var_os("VICKIMOD_TEST_CATALOG").expect("Set VICKIMOD_TEST_CATALOG");
     let bytes = std::fs::read(path).expect("Read test catalog");
     let count = validate(&bytes).unwrap();
     println!("Validated {count} interior placements");
@@ -118,16 +118,16 @@ fn local_catalog() {
 
 #[test]
 fn selecting_a_local_catalog_never_starts_a_scan_or_silently_reuses_changed_bytes() -> Result<()> {
-    use crate::mod_install::{interiors::preview, trust::SIX_MODS};
+    use crate::mod_install::{interiors::preview, trust::VICKIMOD};
     use larp_launcher::mod_plan::plan;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("interiors_catalog.json");
     let data = serde_json::to_vec(&catalog())?;
     std::fs::write(&path, &data)?;
-    let selected = plan(SIX_MODS, &["interiors/catalog/existing".into()])?;
+    let selected = plan(VICKIMOD, &["interiors/catalog/existing".into()])?;
     assert!(preview(&selected, None).is_err());
     for selection in ["core", "interiors"] {
-        let other = plan(SIX_MODS, &[selection.into()])?;
+        let other = plan(VICKIMOD, &[selection.into()])?;
         assert!(preview(&other, Some(&path)).is_err());
     }
     let reviewed = preview(&selected, Some(&path))?.unwrap();

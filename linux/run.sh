@@ -22,7 +22,7 @@ while (($#)); do
             fi ;;
         --print-env) print_env=1 ;;
         -h|--help)
-            echo 'Usage: bash linux/run.sh [--print-env] [--dry-run] GAME_EXE_OR_DIR [-- vodka run options...]'
+            echo 'Usage: bash linux/run.sh [--print-env] [--dry-run] GAME_EXE_OR_DIR [-- vicki run options...]'
             echo '       bash linux/run.sh [--print-env] --prepare full|balanced|fast GAME_EXE_OR_DIR'
             echo '       bash linux/run.sh [--print-env] --config'
             echo '       bash linux/run.sh [--print-env] --prepare-shaders|--translate GAME_DIR [-- options...]'
@@ -32,7 +32,7 @@ while (($#)); do
         --)
             [[ $mode != prepare ]] || die '--prepare takes no additional arguments.'
             shift; break ;;
-        -*) die "Unknown option $1. Put vodka run options after --." ;;
+        -*) die "Unknown option $1. Put vicki run options after --." ;;
         *) [[ -z $game ]] || die 'Pass one game path.'; game=$1 ;;
     esac
     shift
@@ -90,11 +90,11 @@ fi
 # Check before linux_path resolves links. A redirected log must not
 # truncate an unrelated file or block launch on a pipe.
 if [[ ${LARP_LOG_FILE:-} == /* && ( -L $LARP_LOG_FILE || ( -e $LARP_LOG_FILE && ! -f $LARP_LOG_FILE ) ) ]]; then
-    printf 'Skipping non-regular VODKA log: %s\n' "$LARP_LOG_FILE" >&2
+    printf 'Skipping non-regular VIcki log: %s\n' "$LARP_LOG_FILE" >&2
     export LARP_LOG_FILE=
 fi
 if ((!print_env)) && [[ -n ${LARP_LOG_FILE:-} ]]; then
-    printf 'VODKA log: %s\n' "$LARP_LOG_FILE" >&2
+    printf 'VIcki log: %s\n' "$LARP_LOG_FILE" >&2
 fi
 # Match the desktop launcher's FSR search order for direct and legacy launches.
 # An explicit override (including an empty value) always wins.
@@ -109,7 +109,7 @@ fi
 # Explicit optional runtime folders, bindings and logs use Windows paths
 # inside the CLI. Keep already translated Windows overrides intact.
 extra_paths=()
-for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR VODKA_VALIDATION_MODS_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE; do
+for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_DLSS_INT8_DIR LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR VICKI_VALIDATION_MODS_DIR VICKI_VALIDATION_DATA_DIR LARP_MNK_BINDINGS LARP_MFG_UNLOCKER LARP_LOG_FILE; do
     value=${!key:-}
     [[ -n $value ]] || continue
     [[ $value != *$'\n'* && $value != *$'\r'* ]] || die "Invalid path for $key"
@@ -143,7 +143,7 @@ fi
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3dcompiler_47=n"
 # Pass a Windows path to avoid GE-Proton routing the CLI via a GUI shim
 # which loses stdout and the process exit status.
-cmd=("$command_path" "$(wine_path "$bin/vodka.exe")" "${args[@]}")
+cmd=("$command_path" "$(wine_path "$bin/vicki.exe")" "${args[@]}")
 if ((print_env)); then
     printf 'Runner=%s\nWINEPREFIX=%s\nLARP_DATA_DIR=%s\nLARP_CACHE_DIR=%s\nLARP_SHADER_REPLACE=%s\n' \
         "$runner" "$WINEPREFIX" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" "$LARP_SHADER_REPLACE"

@@ -1,21 +1,21 @@
 <#
 .SYNOPSIS
-    Packages a portable vodka-runtime ZIP for both AMD and NVIDIA testers.
+    Packages a portable vicki-runtime ZIP for both AMD and NVIDIA testers.
 .DESCRIPTION
-    Streams vodka.exe, vodka-launcher.exe, SDL3.dll, Agility SDK (D3D12), DLSS, FSR,
-    XeSS, Streamline, MFG, shader-replace, ultrawide, keymappings.xml (VODKA PC preset),
+    Streams vicki.exe, vicki-launcher.exe, SDL3.dll, Agility SDK (D3D12), DLSS, FSR,
+    XeSS, Streamline, MFG, shader-replace, ultrawide, keymappings.xml (VIcki PC preset),
     bindings.ini, clean settings.ini, Linux scripts, and portable %~dp0 CLI helpers into
     a shareable ZIP. Excludes machine-specific launcher-config.json, launcher-window.json,
     logs, backups, webview cache, and shader/PSO caches by default. Mods are excluded
     in every profile. Finds the newest complete VODKA_BUILD_ID pair for Git HEAD,
     allowing only changes to this packer, its tests and the root .gitignore since the build.
     Runtime inputs and dist default to sibling directories of this checkout.
-    -VodkaExePath and -LauncherExePath can pin candidates but must still match.
+    -VickiExePath and -LauncherExePath can pin candidates but must still match.
 #>
 param(
     [string]$RuntimeDir,
     [string]$OutputPath,
-    [string]$VodkaExePath,
+    [Alias('VodkaExePath')][string]$VickiExePath,
     [string]$LauncherExePath,
     [ValidateSet('Lean', 'Full', 'CoreOnly')]
     [string]$Profile = 'Lean',
@@ -40,14 +40,14 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $vodkaRepo = Split-Path -Parent $PSScriptRoot
 $workspace = Split-Path -Parent $vodkaRepo
 if (-not $RuntimeDir) { $RuntimeDir = Join-Path $workspace 'vodka-runtime' }
-if (-not $OutputPath) { $OutputPath = Join-Path $workspace 'dist\vodka-share-amd-nvidia.zip' }
+if (-not $OutputPath) { $OutputPath = Join-Path $workspace 'dist\vicki-share-amd-nvidia.zip' }
 
 $RuntimeDir = (Resolve-Path -LiteralPath $RuntimeDir).Path
 
 . (Join-Path $PSScriptRoot 'vodka-share-inputs.ps1')
 $head = & git -C $vodkaRepo rev-parse --verify HEAD
-if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[a-f0-9]{40}$') { throw 'Cannot determine VODKA Git HEAD.' }
-$build = Resolve-ShareBuild $vodkaRepo $RuntimeDir $head $VodkaExePath $LauncherExePath
+if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[a-f0-9]{40}$') { throw 'Cannot determine VIcki Git HEAD.' }
+$build = Resolve-ShareBuild $vodkaRepo $RuntimeDir $head $VickiExePath $LauncherExePath
 $resolvedVodkaExe = $build.Core
 $resolvedLauncherExe = $build.Launcher
 $shaders = Resolve-ShareShaders $vodkaRepo $RuntimeDir
@@ -69,7 +69,7 @@ foreach ($req in $requiredPaths) {
 
 $vodkaKeymapPath = Join-Path $vodkaRepo 'launcher\public\keymap-vodka-pc.xml'
 if (-not $IncludeUserKeymap -and -not (Test-Path -LiteralPath $vodkaKeymapPath)) {
-    throw "Missing VODKA PC keymap preset: $vodkaKeymapPath"
+    throw "Missing VIcki PC keymap preset: $vodkaKeymapPath"
 }
 
 $outDir = Split-Path -Parent $OutputPath
@@ -163,7 +163,7 @@ function Add-DirectoryFiles {
     }
     foreach ($item in Get-ChildItem -LiteralPath $SourceDir -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-            $item.Name -match '^(mods?|plugins|six[-_].*)$|\.asi($|\.)|\.six-mods\.' -or
+            $item.Name -match '^(mods?|plugins|vickimod(?:[-_.].*)?|vicki\.mods)$|\.asi($|\.)|\.vickimod(?:\.|$)' -or
             $item.Name -in $ExcludeFileNames) { continue }
         $entry = "$EntryPrefix/$($item.Name)"
         if ($item.PSIsContainer) {
@@ -179,7 +179,7 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $PSScriptRoot
 $gameDirFile = Join-Path $here 'game-dir.txt'
 
-Write-Host 'VODKA Game Folder Setup' -ForegroundColor Cyan
+Write-Host 'VIcki Game Folder Setup' -ForegroundColor Cyan
 Write-Host 'Paste the folder path containing game_scarlett_master.exe (without quotes).'
 $inputPath = (Read-Host 'Game folder path').Trim().Trim('"')
 if (-not $inputPath) {
@@ -207,12 +207,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $here 'vodka.exe'
+$exe = Join-Path $here 'vicki.exe'
 $gameDirFile = Join-Path $here 'game-dir.txt'
 
-if (-not (Test-Path -LiteralPath $exe)) { throw "Missing vodka.exe at $exe" }
+if (-not (Test-Path -LiteralPath $exe)) { throw "Missing vicki.exe at $exe" }
 if (-not (Test-Path -LiteralPath $gameDirFile)) {
-    throw "Missing game-dir.txt. Run configure.cmd or use vodka-launcher.exe first."
+    throw "Missing game-dir.txt. Run configure.cmd or use vicki-launcher.exe first."
 }
 
 $gameDir = (Get-Content -LiteralPath $gameDirFile -First 1 -ErrorAction Stop).Trim().Trim('"')
@@ -230,10 +230,10 @@ $ErrorActionPreference = 'Continue'
 $nvCode = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($nvCode -eq 2) {
-    Write-Host '[VODKA] Registering NVIDIA shader heap profile (one-time UAC prompt)...' -ForegroundColor Yellow
+    Write-Host '[VIcki] Registering NVIDIA shader heap profile (one-time UAC prompt)...' -ForegroundColor Yellow
     $p = Start-Process -FilePath $exe -ArgumentList 'nvprofile' -WorkingDirectory $here -Verb RunAs -Wait -PassThru
     if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3) {
-        Write-Host "[VODKA] Warning: nvprofile exited with code $($p.ExitCode)." -ForegroundColor Red
+        Write-Host "[VIcki] Warning: nvprofile exited with code $($p.ExitCode)." -ForegroundColor Red
     }
 }
 
@@ -262,7 +262,7 @@ New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $lo
 
 if ($PrepareShaders) {
     Set-Location $here
-    Write-Host "[VODKA] Preparing shaders for: $gameDir"
+    Write-Host "[VIcki] Preparing shaders for: $gameDir"
     & $exe prepare-shaders $gameDir
     exit $LASTEXITCODE
 }
@@ -274,8 +274,8 @@ if (-not $Intro) {
 }
 
 Set-Location $here
-Write-Host "[VODKA] game: $title ($Console)"
-Write-Host "[VODKA] log:  $log"
+Write-Host "[VIcki] game: $title ($Console)"
+Write-Host "[VIcki] log:  $log"
 $p = Start-Process -FilePath $exe -ArgumentList $argsList -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle
@@ -284,7 +284,7 @@ if (Test-Path -LiteralPath "$log.err") {
     Get-Content -LiteralPath "$log.err" | Add-Content -LiteralPath $log
     Remove-Item -LiteralPath "$log.err" -Force
 }
-Write-Host "[VODKA] exit $($p.ExitCode)"
+Write-Host "[VIcki] exit $($p.ExitCode)"
 exit $p.ExitCode
 '@
 
@@ -313,7 +313,7 @@ $commit = & git -C $vodkaRepo rev-parse --short $build.Commit
 $cnt = & git -C $vodkaRepo rev-list --count $build.Commit
 
 $buildTxt = @"
-VODKA custom pack (Windows AMD + NVIDIA, Linux/Proton)
+VIcki custom pack (Windows AMD + NVIDIA, Linux/Proton)
 Profile: $Profile
 Built/Packaged: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
 Repo: $branch @ $commit
@@ -322,32 +322,32 @@ Build ID: $($build.Id)
 Packager commit: $head
 Shader pack SHA-256: $($shaders.Fingerprint)
 Mods: excluded
-vodka.exe size: $($vodkaInfo.Length) bytes | SHA-256: $vodkaSha256
-vodka-launcher.exe size: $($launcherInfo.Length) bytes | SHA-256: $launcherSha256
+vicki.exe size: $($vodkaInfo.Length) bytes | SHA-256: $vodkaSha256
+vicki-launcher.exe size: $($launcherInfo.Length) bytes | SHA-256: $launcherSha256
 "@
 
 $readmeFirst = @"
-VODKA SHARE PACKAGE (AMD + NVIDIA)
+VIcki SHARE PACKAGE (AMD + NVIDIA)
 ==================================
 
 1. REQUIREMENTS
    - You need your own copy of the game dump containing:
      game_scarlett_master.exe (build 1.0.2.1) + all game .rpf/asset files.
-   - Do NOT merge vodka-runtime\ into your game folder. Put both side-by-side
+   - Do NOT merge vicki-runtime\ into your game folder. Put both side-by-side
      on an SSD outside C:\Program Files.
 
 2. QUICK START (RECOMMENDED - GUI LAUNCHER)
-   - Double-click vodka-launcher.exe.
+   - Double-click vicki-launcher.exe.
    - Select your game folder (containing game_scarlett_master.exe).
    - Click Prepare Shaders, adjust Settings -> Mouse & Keyboard if desired, and Play!
    - Optional runtime variations (Intel XeSS, RTX 20/30 DLSS INT8, Experimental DLSS 5
-     Neural Rendering) can be installed anytime via vodka-launcher.exe -> System -> Runtimes.
+     Neural Rendering) can be installed anytime via vicki-launcher.exe -> System -> Runtimes.
 
 3. NATIVE PC KEYBOARD & MOUSE + DUALSENSE
    - Native PC KBM (native_kbm = on) is enabled out of the box with the 0-conflict
-     VODKA PC preset (keymappings.xml) and dynamic vector key/mouse prompts.
-   - Open vodka-launcher.exe -> Settings -> Mouse & Keyboard for the full 933-action
-     visual Keymap Configurator (VODKA PC, VODKA PC TKL, GTA V PC, Flight Mouse, etc.).
+     VIcki PC preset (keymappings.xml) and dynamic vector key/mouse prompts.
+   - Open vicki-launcher.exe -> Settings -> Mouse & Keyboard for the full 933-action
+     visual Keymap Configurator (VIcki PC, VIcki PC TKL, GTA V PC, Flight Mouse, etc.).
    - DualSense over USB supports controller speaker audio, adaptive triggers, and HD haptics.
 
 4. OPTIONAL PORTABLE CLI LAUNCHERS
@@ -355,7 +355,7 @@ VODKA SHARE PACKAGE (AMD + NVIDIA)
    - prepare-shaders.cmd    : Pre-compile shaders before playing
    - play-series-s.cmd      : Series S profile (recommended for 8-12 GB VRAM GPUs)
    - play-series-s-no-rt.cmd: Series S + Ray Tracing OFF
-   - play-vodka.cmd         : Series X profile (10-16+ GB VRAM GPUs)
+   - play-vicki.cmd         : Series X profile (10-16+ GB VRAM GPUs)
    - play-no-rt.cmd         : Series X + Ray Tracing OFF
 
 See README-SETUP.md (and linux\README.md) for the full guide.
@@ -363,11 +363,11 @@ See README-SETUP.md (and linux\README.md) for the full guide.
 
 $archive = [System.IO.Compression.ZipFile]::Open($tmpPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
-    $prefix = 'vodka-runtime'
+    $prefix = 'vicki-runtime'
 
     # Core binaries
-    Add-FileEntry -Archive $archive -SourcePath $resolvedVodkaExe -EntryPath "$prefix/vodka.exe"
-    Add-FileEntry -Archive $archive -SourcePath $resolvedLauncherExe -EntryPath "$prefix/vodka-launcher.exe"
+    Add-FileEntry -Archive $archive -SourcePath $resolvedVodkaExe -EntryPath "$prefix/vicki.exe"
+    Add-FileEntry -Archive $archive -SourcePath $resolvedLauncherExe -EntryPath "$prefix/vicki-launcher.exe"
     Add-FileEntry -Archive $archive -SourcePath (Join-Path $RuntimeDir 'SDL3.dll') -EntryPath "$prefix/SDL3.dll"
 
     # Root configs & docs
@@ -432,7 +432,7 @@ prompts = auto
     Add-TextEntry -Archive $archive -EntryPath "$prefix/scripts/portable-launch.ps1" -Text $portableLaunchPs1
     Add-TextEntry -Archive $archive -EntryPath "$prefix/game-dir.txt" -Text "C:\REPLACE_WITH_YOUR_GAME_FOLDER_PATH_CONTAINING_game_scarlett_master.exe`r`n"
     Add-TextEntry -Archive $archive -EntryPath "$prefix/configure.cmd" -Text "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0scripts\configure-game-dir.ps1`"`r`npause`r`n"
-    Add-TextEntry -Archive $archive -EntryPath "$prefix/play-vodka.cmd" -Text (New-VodkaCmd -Args '-Console series-x')
+    Add-TextEntry -Archive $archive -EntryPath "$prefix/play-vicki.cmd" -Text (New-VodkaCmd -Args '-Console series-x')
     Add-TextEntry -Archive $archive -EntryPath "$prefix/play-series-s.cmd" -Text (New-VodkaCmd -Args '-Console series-s')
     Add-TextEntry -Archive $archive -EntryPath "$prefix/play-series-s-no-rt.cmd" -Text (New-VodkaCmd -Args '-Console series-s -NoRt')
     Add-TextEntry -Archive $archive -EntryPath "$prefix/play-no-rt.cmd" -Text (New-VodkaCmd -Args '-Console series-x -NoRt')

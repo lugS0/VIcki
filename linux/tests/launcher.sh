@@ -8,7 +8,7 @@ package="$scratch/Vodka & Games"
 game="$scratch/Title %1/game/game_scarlett_master.exe"
 mkdir -p "$package"/{linux,shader-replace} "$(dirname -- "$game")" "$scratch/bin" "$scratch/Proton"
 cp "$scripts"/{common,run,setup,build}.sh "$package/linux/"
-touch "$package/vodka.exe" "$game" "$scratch/Proton/proton"
+touch "$package/vicki.exe" "$game" "$scratch/Proton/proton"
 chmod +x "$scratch/Proton/proton"
 printf shader > "$package/shader-replace/0123456789abcdef.pixel.dxil"
 run=$package/linux/run.sh
@@ -45,6 +45,7 @@ printf '%s\n' "$PWD" "$WINEDLLOVERRIDES" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" \
 printf '%s\n' "${LARP_FSR_PATH:-}" "${LARP_DLSS_PATH:-}" "${LARP_MNK_BINDINGS:-}" > "$RECORD.paths"
 printf '%s\n' "${LARP_LOG_FILE:-}" > "$RECORD.log-path"
 printf '%s\n' "${LARP_MODS_DIR:-}" "${LARP_NO_MODS:-0}" > "$RECORD.mods"
+printf '%s\n' "${VICKI_VALIDATION_MODS_DIR:-}" "${VICKI_VALIDATION_DATA_DIR:-}" > "$RECORD.validation"
 exit "${STATUS:-0}"
 STUB
 cp "$scratch/bin/umu-run" "$scratch/bin/wine"
@@ -54,6 +55,7 @@ export PROTONPATH="$scratch/Proton" VODKA_RUNNER=proton WINEPREFIX="$scratch/pre
 export LARP_LINUX_DATA="$scratch/saves" LARP_LINUX_CACHE="$scratch/cache"
 export WINEDLLOVERRIDES='test=n' PRESSURE_VESSEL_FILESYSTEMS_RW='/existing'
 unset CARGO_TARGET_DIR WINE LARP_GAME_EXE LARP_LOG_FILE LARP_MODS_DIR LARP_NO_MODS
+unset VICKI_VALIDATION_MODS_DIR VICKI_VALIDATION_DATA_DIR
 cd -- "$scratch"
 
 reject() {
@@ -66,11 +68,11 @@ reject() {
     grep -Fq -- "$expected" "$scratch/error" || { cat "$scratch/error" >&2; exit 1; }
 }
 
-mv "$package/vodka.exe" "$scratch/core"
-reject '/vodka.exe. Extract the complete portable ZIP' bash "$run" --print-env --config
-mv "$scratch/core" "$package/vodka.exe"
+mv "$package/vicki.exe" "$scratch/core"
+reject '/vicki.exe. Extract the complete portable ZIP' bash "$run" --print-env --config
+mv "$scratch/core" "$package/vicki.exe"
 reject 'selected runtime changed' env VODKA_EXPECTED_CORE="$scratch/other.exe" bash "$setup" --install-compiler
-reject 'Missing Microsoft shader compiler' env VODKA_EXPECTED_CORE="$package/vodka.exe" bash "$setup" --check
+reject 'Missing Microsoft shader compiler' env VODKA_EXPECTED_CORE="$package/vicki.exe" bash "$setup" --check
 [[ ! -e $RECORD.curl ]]
 compiler=$package/d3dcompiler_47.dll
 printf private > "$package/D3DCompiler_47.dll"
@@ -168,7 +170,7 @@ printf shader > "$package/shader-replace/0123456789abcdef.pixel.dxil"
 
 bash "$run" --dry-run 'Title %1' -- --console series-s -- --execute 'literal $HOME'
 mapfile -d '' -t args < "$RECORD"
-[[ ${#args[@]} == 8 && ${args[0]} == "Z:${package//\//\\}\\vodka.exe" && ${args[1]} == run ]]
+[[ ${#args[@]} == 8 && ${args[0]} == "Z:${package//\//\\}\\vicki.exe" && ${args[1]} == run ]]
 [[ ${args[2]} == "Z:${game//\//\\}" && ${args[3]} == --console && ${args[4]} == series-s ]]
 [[ ${args[5]} == -- && ${args[6]} == --execute && ${args[7]} == "literal \$HOME" ]]
 grep -Fxq "$LARP_LINUX_DATA" "$RECORD.env"
@@ -187,7 +189,7 @@ check_prepare() {
     local bin_dir=$1 title_dir=$2 mode=$3
     local -a recorded
     mapfile -d '' -t recorded < "$RECORD"
-    [[ ${#recorded[@]} == 5 && ${recorded[0]} == "Z:${bin_dir//\//\\}\\vodka.exe" ]]
+    [[ ${#recorded[@]} == 5 && ${recorded[0]} == "Z:${bin_dir//\//\\}\\vicki.exe" ]]
     [[ ${recorded[1]} == prepare-shaders && ${recorded[2]} == "Z:${title_dir//\//\\}" ]]
     [[ ${recorded[3]} == --prepare-mode && ${recorded[4]} == "$mode" ]]
 }
@@ -217,7 +219,7 @@ grep -Fxq "LARP_LOG_FILE=$(< "$RECORD.log-path")" "$scratch/preview"
 ln -s "$scratch/other" "$LARP_LINUX_CACHE/last-run.log"
 bash "$run" --config 2> "$scratch/notice"
 grep -Fxq '' "$RECORD.log-path"
-grep -Fq 'Skipping non-regular VODKA log' "$scratch/notice"
+grep -Fq 'Skipping non-regular VIcki log' "$scratch/notice"
 unlink "$LARP_LINUX_CACHE/last-run.log"
 printf keep > "$LARP_LINUX_CACHE/last-run.log"
 LARP_LOG_FILE='' bash "$run" --config 2> "$scratch/notice"
@@ -253,8 +255,8 @@ grep -Fxq 'C:\native\dlss' "$RECORD.paths"
 grep -Fxq "Z:${scratch//\//\\}\\my keys.ini" "$RECORD.paths"
 grep -Fq '/run/media/deck/External Drive/fsr' "$RECORD.env"
 
-# Keep external Six Mods visible to the runner, including paths with spaces.
-mods="/run/media/deck/Six Mods"
+# Keep external VIckiMOD visible to the runner, including paths with spaces.
+mods="/run/media/deck/VIckiMOD plugins"
 check_mods() {
     local disabled=$1
     local -a recorded
@@ -266,6 +268,9 @@ check_mods 0
 grep -Fq "$mods" "$RECORD.env"
 check_mods 1
 reject 'absolute Linux' env LARP_MODS_DIR=relative bash "$run" "$game"
+VICKI_VALIDATION_MODS_DIR="$mods" VICKI_VALIDATION_DATA_DIR="$LARP_LINUX_DATA" bash "$run" "$game"
+mapfile -t validation < "$RECORD.validation"
+[[ ${validation[0]} == "Z:${mods//\//\\}" && ${validation[1]} == "Z:${LARP_LINUX_DATA//\//\\}" ]]
 
 # Native launcher compatibility modes use the same normalization as --prepare.
 reject 'absolute Linux path' bash "$run" --translate 'Title %1'
@@ -273,7 +278,7 @@ reject 'Invalid game path' bash "$run" "$game"$'\n'
 reject 'newlines' env LARP_LINUX_DATA="$scratch/data"$'\r' bash "$setup"
 reject 'absolute Linux' env LARP_FSR_PATH=relative bash "$run" --print-env "$game"
 mapfile -d '' -t paths < <(bash "$setup" --print-layout)
-[[ ${paths[0]} == "$package/vodka.exe" && ${paths[1]} == "$package/shader-replace" ]]
+[[ ${paths[0]} == "$package/vicki.exe" && ${paths[1]} == "$package/shader-replace" ]]
 env -u LARP_LINUX_DATA -u LARP_LINUX_CACHE -u WINEPREFIX XDG_DATA_HOME=bad XDG_CACHE_HOME=bad \
     bash "$setup" --check > "$scratch/xdg"
 grep -Fxq "Saves: $HOME/.local/share/vodka/data" "$scratch/xdg"
@@ -300,11 +305,11 @@ reject 'outside the checkout' env LARP_LINUX_DATA="$scratch/checkout/saves" bash
 export CARGO_TARGET_DIR="$scratch/custom target"
 bin=$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release
 mkdir -p "$bin" "$package/target"
-mv "$package/vodka.exe" "$compiler" "$bin/"
+mv "$package/vicki.exe" "$compiler" "$bin/"
 mv "$package/shader-replace" "$package/target/"
 bash "$run" --config
 mapfile -d '' -t args < "$RECORD"
-[[ ${#args[@]} == 2 && ${args[0]} == "Z:${bin//\//\\}\\vodka.exe" && ${args[1]} == config ]]
+[[ ${#args[@]} == 2 && ${args[0]} == "Z:${bin//\//\\}\\vicki.exe" && ${args[1]} == config ]]
 
 export VODKA_RUNNER=wine
 reject 'initialized 64-bit' bash "$setup"

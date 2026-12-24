@@ -10,10 +10,10 @@ function Get-ShareRevisions {
         ':(exclude)scripts/vodka-share-inputs.ps1'
         ':(exclude)scripts/tests/test_pack_vodka_share.py'
     )
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the last VODKA source change.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the last VIcki source change.' }
     if (-not $base -or $base -eq $Head) { return $Head }
     & git -C $Repo rev-list --first-parent "$base..$Head"
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine eligible VODKA builds.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine eligible VIcki builds.' }
     $base
 }
 
@@ -62,17 +62,17 @@ function Resolve-ShareBuild {
     $cores = @()
     $launchers = @()
     foreach ($target in $targets) {
-        $cores += Join-Path $target 'release\vodka.exe'
-        $cores += Join-Path $target 'x86_64-pc-windows-msvc\release\vodka.exe'
+        $cores += Join-Path $target 'release\vicki.exe'
+        $cores += Join-Path $target 'x86_64-pc-windows-msvc\release\vicki.exe'
         $launchers += Join-Path $target 'launcher\release\larp-launcher.exe'
         $launchers += Join-Path $target 'release\larp-launcher.exe'
         $launchers += Join-Path $target 'x86_64-pc-windows-msvc\release\larp-launcher.exe'
     }
     $launchers += Join-Path $Repo 'launcher\src-tauri\target\release\larp-launcher.exe'
     $launchers += Join-Path $Repo 'launcher\src-tauri\target\x86_64-pc-windows-msvc\release\larp-launcher.exe'
-    foreach ($dir in @($Runtime, (Join-Path $Repo 'dist\vodka-win64'))) {
-        $cores += Join-Path $dir 'vodka.exe'
-        $launchers += Join-Path $dir 'vodka-launcher.exe'
+    foreach ($dir in @($Runtime, (Join-Path $Repo 'dist\vicki-win64'))) {
+        $cores += Join-Path $dir 'vicki.exe'
+        $launchers += Join-Path $dir 'vicki-launcher.exe'
     }
     # A path override constrains that side of the search, never bypasses pairing.
     if ($VodkaPath) { $cores = @((Resolve-Path -LiteralPath $VodkaPath).Path) }
@@ -95,7 +95,7 @@ function Resolve-ShareBuild {
         throw "No matching runtime and launcher for $Head. Rebuild both with the same VODKA_BUILD_ID prefixed by the commit. Runtime IDs: $($runners.Id -join ', '); launcher IDs: $($guis.Id -join ', ')."
     }
     if ($ordered.Count -gt 1 -and (-not $ordered[-1].Stamp -or $ordered[0].Stamp -eq $ordered[1].Stamp)) {
-        throw 'Multiple builds match HEAD without a unique latest timestamp. Specify -VodkaExePath and -LauncherExePath.'
+        throw 'Multiple builds match HEAD without a unique latest timestamp. Specify -VickiExePath and -LauncherExePath.'
     }
     $ordered[0]
 }
@@ -122,7 +122,7 @@ function Resolve-ShareShaders {
         $names += $Matches[1]
     }
     [Array]::Sort($names, [StringComparer]::Ordinal)
-    foreach ($dir in "$Repo\target\shader-replace", "$Runtime\shader-replace", "$Repo\dist\vodka-win64\shader-replace") {
+    foreach ($dir in "$Repo\target\shader-replace", "$Runtime\shader-replace", "$Repo\dist\vicki-win64\shader-replace") {
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
         $hash = [Security.Cryptography.SHA256]::Create()
         try {

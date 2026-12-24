@@ -32,9 +32,9 @@ pub(super) static TABLE: Table = Table {
 };
 
 pub(super) fn enabled(plugin: &Context) -> bool {
-    plugin.id == "plugin-six_playground.asi"
-        && std::env::var("VODKA_WORLD_PROPS").as_deref() == Ok("1")
-        && std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+    plugin.id == "plugin-vickimod_playground.asi"
+        && std::env::var("VICKI_WORLD_PROPS").as_deref() == Ok("1")
+        && std::env::var("VICKIMOD_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
 }
 
 unsafe extern "system" fn submit(raw: *mut c_void, prop: *const Prop) -> i32 {

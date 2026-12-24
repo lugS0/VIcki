@@ -63,8 +63,8 @@ impl Buttons {
 
 static BUTTONS: LazyLock<Mutex<Buttons>> = LazyLock::new(Default::default);
 static ENABLED: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("SIX_PLAYGROUND_AUTOMATION").as_deref() == Ok("1")
-        && std::env::var("SIX_PLAYGROUND_SESSION")
+    std::env::var("VICKIMOD_PLAYGROUND_AUTOMATION").as_deref() == Ok("1")
+        && std::env::var("VICKIMOD_PLAYGROUND_SESSION")
             .is_ok_and(|s| s.len() == 32 && s.bytes().all(|v| v.is_ascii_hexdigit()))
 });
 

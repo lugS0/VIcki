@@ -33,7 +33,7 @@ globalThis.document = { documentElement: {} }
 test('the RTSS crash notice uses the translated Play card text', async () => {
   const lines = [
     'RivaTuner Statistics Server (RTSS) hooked into DLSS Frame Generation and caused the crash.',
-    'Close RTSS or set Application detection level to None for vodka.exe, then restart the game. MSI Afterburner can stay open without its overlay.',
+    'Close RTSS or set Application detection level to None for vicki.exe, then restart the game. MSI Afterburner can stay open without its overlay.',
     'If the game still crashes, try disabling Frame Generation.',
   ]
   for (const lang of languages) {
@@ -119,8 +119,8 @@ test('Benchmark failures keep the exit status and log name in every language', a
 
 test('the driver cache row is translated in every locale', async () => {
   const lines = [
-    "NVIDIA shader cache for VODKA",
-    'About 17.3 GB, estimated from the files the driver opened for VODKA. A very large cache makes starting the game slower. To clear the cache of all games, set Shader Cache Size to Off in the NVIDIA app under Graphics, restart Windows and follow NVIDIA\'s guide "Deleting NVIDIA Shader Cache files".',
+    "NVIDIA shader cache for VIcki",
+    'About 17.3 GB, estimated from the files the driver opened for VIcki. A very large cache makes starting the game slower. To clear the cache of all games, set Shader Cache Size to Off in the NVIDIA app under Graphics, restart Windows and follow NVIDIA\'s guide "Deleting NVIDIA Shader Cache files".',
     'No estimate yet.',
     'No matching files observed.',
   ]
@@ -140,16 +140,16 @@ test('the driver cache row is translated in every locale', async () => {
 })
 
 test('lighting tile warnings preserve the release IDs and the repair in every locale', async () => {
-  const pack = 'shader-replace matches launcher build 123456789abc-20261220123456 (9-bit wide-tile format). The selected vodka.exe '
-  const old = pack + 'is VODKA v0.8.1 (build da4549a76632-20261219050901). Mixing tile formats across releases causes horizontal shadow striping and broken lighting. Select vodka.exe and shader-replace from the same release.'
-  const custom = pack + 'has no matching release stamp (custom/dev build). A core based on v0.8.1 or older causes horizontal shadow striping with this pack. If shadows or lighting look wrong, restore the official vodka.exe from this release.'
-  const error = 'Incompatible lighting-tile shaders: pre-v0.9.0 shaders use an 8-bit tile layout. This v0.9.0+ vodka.exe uses a 9-bit wide-tile layout. Mixing them causes horizontal shadow striping and broken lighting. Restore vodka.exe and shader-replace/ together from the same complete VODKA release.'
+  const pack = 'shader-replace matches launcher build 123456789abc-20261220123456 (9-bit wide-tile format). The selected vicki.exe '
+  const old = pack + 'is VODKA v0.8.1 (build da4549a76632-20261219050901). Mixing tile formats across releases causes horizontal shadow striping and broken lighting. Select vicki.exe and shader-replace from the same release.'
+  const custom = pack + 'has no matching release stamp (custom/dev build). A core based on v0.8.1 or older causes horizontal shadow striping with this pack. If shadows or lighting look wrong, restore the official vicki.exe from this release.'
+  const error = 'Incompatible lighting-tile shaders: pre-v0.9.0 shaders use an 8-bit tile layout. This v0.9.0+ vicki.exe uses a 9-bit wide-tile layout. Mixing them causes horizontal shadow striping and broken lighting. Restore vicki.exe and shader-replace/ together from the same complete VIcki release.'
   for (const lang of languages) {
     await setLanguage(lang, null)
     for (const text of [old, custom, error]) {
       const message = backendText(text)
       assert.notEqual(message, text, lang)
-      assert.ok(message.includes('vodka.exe'), lang)
+      assert.ok(message.includes('vicki.exe'), lang)
       if (text !== error) {
         assert.ok(message.includes('123456789abc-20261220123456'), lang)
         assert.equal(backendText('Warning: ' + text), message, lang)
@@ -163,19 +163,19 @@ test('lighting tile warnings preserve the release IDs and the repair in every lo
 })
 
 test('an old shader folder keeps its path, its reason and its next step in every locale', async () => {
-  const start = 'The selected shader folder F:/old (backup)/shader-replace holds files from an older VODKA release. This version cannot start with them, and reinstalling does not change the setting. '
+  const start = 'The selected shader folder F:/old (backup)/shader-replace holds files from an older VIcki release. This version cannot start with them, and reinstalling does not change the setting. '
   for (const lang of languages) {
     await setLanguage(lang, null)
     for (const next of ['Switch to the bundled shaders to play. The old folder is kept.',
-      'Extract the complete VODKA release again to restore the bundled shaders, then switch to them.',
-      'The environment variable LARP_SHADER_REPLACE selects it. Remove the variable and restart VODKA to use the bundled shaders.',
-      'The setting selects it, and the environment variable LARP_SHADER_REPLACE selects another folder. Clear the setting, remove the variable and restart VODKA to use the bundled shaders.']) {
+      'Extract the complete VIcki release again to restore the bundled shaders, then switch to them.',
+      'The environment variable LARP_SHADER_REPLACE selects it. Remove the variable and restart VIcki to use the bundled shaders.',
+      'The setting selects it, and the environment variable LARP_SHADER_REPLACE selects another folder. Clear the setting, remove the variable and restart VIcki to use the bundled shaders.']) {
       const message = backendText(start + next)
       assert.ok(message.includes('F:/old (backup)/shader-replace') && message.endsWith(t(next)), lang)
       assert.doesNotMatch(message, /reinstalling does not/, lang)
       assert.equal(backendText('Warning: ' + start + next), message, lang)
     }
-    for (const key of ['Use bundled shaders', 'Shader folder in use: {0}', 'VODKA now uses its bundled shaders. The old folder was kept.']) {
+    for (const key of ['Use bundled shaders', 'Shader folder in use: {0}', 'VIcki now uses its bundled shaders. The old folder was kept.']) {
       assert.notEqual(t(key), key, lang)
     }
   }
@@ -216,12 +216,12 @@ test('a start stopped by old shader files names the folder in use and the way ba
 })
 
 test('native shader warnings keep the affected paths and point to the localized controls', async () => {
-  const missing = 'Incomplete bundled shader pack (16 missing) in F:/old (backup)/shader-replace. This is the shader-replace folder next to the selected vodka.exe: restore it from the matching VODKA release, or select the vodka.exe of the new release in Settings → Launcher → Folders → VODKA core. Missing files: test.dxil'
+  const missing = 'Incomplete bundled shader pack (16 missing) in F:/old (backup)/shader-replace. This is the shader-replace folder next to the selected vicki.exe: restore it from the matching VIcki release, or select the vicki.exe of the new release in Settings → Launcher → Folders → VIcki core. Missing files: test.dxil'
   const foreign = 'Warning: found 2 foreign file(s) in shader-replace. Foreign shader packs can cause missing pipelines or a black 3D world. Open System → Health → Remove foreign shaders to clean it.'
   for (const lang of languages) {
     await setLanguage(lang, null)
     const message = backendText(missing)
-    for (const detail of ['16', 'F:/old (backup)/shader-replace', 'test.dxil', t('Folders'), t('VODKA core')]) {
+    for (const detail of ['16', 'F:/old (backup)/shader-replace', 'test.dxil', t('Folders'), t('VIcki core')]) {
       assert.ok(message.includes(detail), lang + ' ' + detail)
     }
     assert.ok(backendText(foreign).includes(t('Health')), lang)
@@ -712,7 +712,7 @@ test('the shared shell keeps preparation results and cancellation available duri
 
 test('shader replacements folder help and bundled-folder notice are translated in all 14 locales', async () => {
   const field = pathFields.find(field => field.key === 'shaderReplace')
-  const keys = [field.help, 'This is VODKA’s bundled shader folder, already used when the setting is blank. The setting stays blank.']
+  const keys = [field.help, 'This is VIcki’s bundled shader folder, already used when the setting is blank. The setting stays blank.']
   assert.ok(read('../src/paths.ts').includes(keys[1]))
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
@@ -787,7 +787,7 @@ test('shader preparation modes are available in Advanced and use translated labe
     const labels = field.choices.map(([, label]) => catalog[label])
     assert.ok(labels.every(label => label?.trim()), code)
     assert.equal(new Set(labels).size, 3, code)
-    assert.ok(catalog['Balanced requires a newer VODKA core. Update or choose Fast or Full.']?.includes('VODKA'), code)
+    assert.ok(catalog['Balanced requires a newer VIcki core. Update or choose Fast or Full.']?.includes('VIcki'), code)
   }
 })
 
@@ -894,15 +894,15 @@ function requiredMessages() {
     "Enabled in Windows settings. The current state could not be checked.",
     "Disabled in Windows settings. The current state could not be checked.",
     "Check pending. Recheck when the installation is no longer in use.",
-    "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).",
-    "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.",
+    "The driver's shader heap is raised for vicki.exe (fewer 0x887A0005 device resets).",
+    "Missing shader-replace folder next to vicki.exe. Extract the full vicki-win64.zip archive (including shader-replace) into one folder.",
     "Downloading official archive",
     "Verifying archive files",
     "Installing verified files",
     "Another launcher operation is in progress",
     "Stop the current operation before importing saves.",
     "The data folder in use already has saves. Nothing was imported.",
-    "Choose a save folder separate from the current VODKA saves.",
+    "Choose a save folder separate from the current VIcki saves.",
     "Backup already exists. Please retry the import.",
     "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.",
     "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.",
@@ -919,7 +919,7 @@ function requiredMessages() {
   const finished = completion.match(/format!\("([^"]+)", kind\.label\(\)\)/)[1]
   const kindLabels = processSource.match(/fn label\(self\).*?match self \{([^}]+)}/s)[1]
   for (const [, label] of kindLabels.matchAll(/Self::\w+ => "([^"]+)"/g)) required.add(finished.replace('{}', label))
-  const brands = /^(?:Xbox|PlayStation|DLSS|XeSS|FSR|RCAS|CAS|NIS|NVIDIA Reflex|VODKA|HDR10|Series [XS]|USB|LS\+RS|[LR][SBT]|[A-Z]|MB|GB|MiB|GiB|vodka\.exe)$/
+  const brands = /^(?:Xbox|PlayStation|DLSS|XeSS|FSR|RCAS|CAS|NIS|NVIDIA Reflex|VIcki|HDR10|Series [XS]|USB|LS\+RS|[LR][SBT]|[A-Z]|MB|GB|MiB|GiB|vicki\.exe)$/
   return [...required].filter(key => /[a-z]/i.test(key) && !brands.test(key))
 }
 
@@ -956,7 +956,7 @@ test('startup recovery renders localized notices and opens only the relevant des
     commitCapturedKey: token => calls.push(['binding', token]),
     t, esc, backendText, tx: (...args) => esc(t(...args)), icons: {}, notice: undefined,
     setupChecks: [{ fix: true }], isBulkSetupFix: () => true,
-    config: { paths: { gameDir: 'F:/old', larpExe: 'F:/vodka.exe' } },
+    config: { paths: { gameDir: 'F:/old', larpExe: 'F:/vicki.exe' } },
     pathFields: [{ key: 'gameDir', label: 'Game Folder' }], updateInstalling: false, updateRevision: 0,
     tab: 'Play', capturingBind: {}, runtimeBusy: false, runtimeRequest: 0, renderPane() {},
     el(id) {
@@ -1004,13 +1004,13 @@ test('startup recovery renders localized notices and opens only the relevant des
     assert.equal(skipped.actions[0].action, 'open-logs')
   }
   assert.deepEqual(calls, [])
-  const init = 'VODKA could not initialize Direct3D 12 ({0}). See launcher.log for details.'
+  const init = 'VIcki could not initialize Direct3D 12 ({0}). See launcher.log for details.'
   for (const code of ['en', ...languages]) {
     await setLanguage(code, null)
     for (const [startupError, expected, hex] of [
       [{ d3d12: 0x8007000E }, init, '0x8007000E'],
       [{ d3d12: 0x887A0004 }, init, '0x887A0004'],
-      ['enhancedBarriers', 'VODKA requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).', '0x887A0004'],
+      ['enhancedBarriers', 'VIcki requires Direct3D 12 enhanced barriers, which are unavailable on the selected GPU (0x887A0004).', '0x887A0004'],
     ]) {
       const { text, actions } = state.refineFailureNotice({ kind: 'play', startupError, message: 'Play ended with exit code 1' })
       const localized = t(expected, hex)
@@ -1028,7 +1028,7 @@ test('startup recovery renders localized notices and opens only the relevant des
       assert.deepEqual(calls.splice(0), ['open_logs'])
     }
   }
-  const line = { source: 'stderr', timestamp: '12:00', text: 'Error: VODKA could not initialize Direct3D 12 (0x8007000E).' }
+  const line = { source: 'stderr', timestamp: '12:00', text: 'Error: VIcki could not initialize Direct3D 12 (0x8007000E).' }
   assert.equal(state.createLogRowElement(line).children[2].textContent, line.text)
   assert.equal(state.formatPlainLog(line), '[12:00] [stderr] ' + line.text + '\n')
   state.wireEvents()
@@ -1087,8 +1087,8 @@ test('startup recovery renders localized notices and opens only the relevant des
   await state.runAction(state.notice.actions[1].action)
   assert.deepEqual(calls, ['picker', ['gameDir', 'F:/supported'], 'open_logs'])
   for (const message of [
-    'Play ended with exit code 1', 'internal VODKA error: 0x887E0003', 'D3D12 XDXR Error:',
-    'title said: ' + line.text, 'Error: VODKA requires Direct3D 12 enhanced barriers (0x887A0004).',
+    'Play ended with exit code 1', 'internal VIcki error: 0x887E0003', 'D3D12 XDXR Error:',
+    'title said: ' + line.text, 'Error: VIcki requires Direct3D 12 enhanced barriers (0x887A0004).',
   ]) {
     const result = state.refineFailureNotice({ message, startupError: null })
     assert.equal(result.text, message)
@@ -1177,8 +1177,8 @@ test('save import results and option changes render localized, escaped labels', 
     const imported = t('Imported {0} save files.', '3')
     for (const [raw, expected] of [
       ['Imported 3 save files.', imported],
-      ['Imported 3 save files. Your previous VODKA saves were kept in ' + path + '.',
-        imported + t(' Your previous VODKA saves were kept in {0}.', path)],
+      ['Imported 3 save files. Your previous VIcki saves were kept in ' + path + '.',
+        imported + t(' Your previous VIcki saves were kept in {0}.', path)],
       ['No story saves in ' + path, t('No story saves in {0}', path)],
       ['Unusable save containers: Player, SARC0000. Choose another backup.',
         t('Unusable save containers: {0}. Choose another backup.', 'Player, SARC0000')],
@@ -1223,7 +1223,7 @@ test('Map / View stays rebindable and explains the camera shortcuts in every lan
   assert.equal(view.label, 'Map / View')
   assert.equal(view.pad, 'View')
   assert.match(view.description, /Opens the map.*D-Pad Down.*Space.*cycle cameras/)
-  // custom-pack keeps the controls.ini / mouse.rs input stack; bindings.ini defaults live in bindings.rs.
+  // VIcki keeps the controls.ini / mouse.rs input stack; bindings.ini defaults live in bindings.rs.
   const runtime = read('../src-tauri/src/bindings.rs').replaceAll('\r\n', '\n')
   for (const [row, binding] of [[view, 'V'], [down, 'Down']]) {
     assert.ok(runtime.includes(`("${row.key}", &["${binding}"][..])`), row.key)
@@ -1361,11 +1361,8 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
     assert.deepEqual(required.filter(key => !Object.hasOwn(catalog, key) || !catalog[key].trim()), [], code)
-    assert.equal(catalog.VODKA, 'VODKA', code)
-    const websiteTitle = 'Open the official VODKA website (vodka.build)'
+    assert.equal(catalog.VIcki, 'VIcki', code)
     assert.notEqual(catalog['Official website'], 'Official website', code)
-    assert.notEqual(catalog[websiteTitle], websiteTitle, code)
-    assert.match(catalog[websiteTitle], /\bvodka\.build\b/, code)
     for (const { tagline } of PALETTE_PRESETS) {
       assert.notEqual(catalog[tagline], tagline, code + ' untranslated ' + tagline)
     }
@@ -1386,7 +1383,7 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
     assert.notEqual(backendText('The cache folder does not exist yet. Prepare shaders first.'), 'The cache folder does not exist yet. Prepare shaders first.')
     assert.notEqual(backendText('The game could not read packs.rpf. Verify your game files and try again.'), 'The game could not read packs.rpf. Verify your game files and try again.')
     assert.equal(backendText('untouched diagnostic 0x1234'), 'untouched diagnostic 0x1234')
-    const trap = 'VODKA could not resolve the import libHttpClient.GDK.dll!HCInitialize (0xC0000409). See launcher.log for details.'
+    const trap = 'VIcki could not resolve the import libHttpClient.GDK.dll!HCInitialize (0xC0000409). See launcher.log for details.'
     const translated = backendText(trap)
     assert.notEqual(translated, trap, code)
     assert.ok(translated.includes('libHttpClient.GDK.dll!HCInitialize') && translated.includes('0xC0000409'), code)
@@ -1419,7 +1416,7 @@ test('PC Setup guides and reviewed-change details are translated in every catalo
   const samples = [
     ['System managed, but only 7 GB free on C:. Windows needs about 20 GB free to grow the pagefile, or the game can crash with os error 1455.', ['7', 'C:']],
     ['Configured with a system-managed pagefile on D:. Restart Windows to apply it.', ['D:']],
-    ['The NVIDIA driver profile "Example Profile" turns DXR off for vodka.exe, so the game cannot use ray tracing.', ['Example Profile', 'vodka.exe']],
+    ['The NVIDIA driver profile "Example Profile" turns DXR off for vicki.exe, so the game cannot use ray tracing.', ['Example Profile', 'vicki.exe']],
     ['Could not be checked (feature query: 0x887A0004).', ['887A0004']],
   ]
   for (const code of languages) {
@@ -1466,11 +1463,11 @@ test('Bindings: saving a stale edit explains how to recover in each language', a
 })
 
 test('Play: the missing shader-replace launch error is localized and keeps its path', async () => {
-  const literal = /"(Missing 'shader-replace' folder next to vodka\.exe \(\{\}\)\.[^"]*)"/.exec(read('../src-tauri/src/process/environment.rs'))?.[1]
+  const literal = /"(Missing 'shader-replace' folder next to vicki\.exe \(\{\}\)\.[^"]*)"/.exec(read('../src-tauri/src/process/environment.rs'))?.[1]
   assert.ok(literal, 'The launch environment no longer sends this message')
   const path = 'F:\\Games (SSD)\\VODKA\\shader-replace'
   const message = literal.replace('{}', path)
-  const key = 'Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.'
+  const key = 'Missing shader-replace folder next to vicki.exe. Extract the full vicki-win64.zip archive (including shader-replace) into one folder.'
   await setLanguage('en', null)
   assert.equal(backendText(message), message)
   for (const code of languages) {
@@ -1493,7 +1490,7 @@ test('Play: the first shader scan line is not shown as raw tool output', async (
 test('Updater: a failed download is not shown as a download in progress', async () => {
   // main.rs formats the context chain as "outer: cause" in its IPC reply.
   const contexts = [...read('../src-tauri/src/updater.rs').matchAll(/\.context\("(Downloading [^"]+)"\)/g)].map(match => match[1])
-  assert.ok(contexts.includes('Downloading SHA256SUMS.txt') && contexts.includes('Downloading vodka-win64.zip'))
+  assert.ok(contexts.includes('Downloading SHA256SUMS.txt') && contexts.includes('Downloading vicki-win64.zip'))
   const cause = 'error sending request for url (https://example.invalid/file)'
   for (const code of languages) {
     await setLanguage(code, null)
@@ -1552,7 +1549,7 @@ test('every updater progress line is shown in the selected language', async () =
       const sent = message.replace('{}', '0.7.1')
       assert.notEqual(backendText(sent), sent, code + ' shows the English line: ' + sent)
     }
-    assert.equal(backendText(restart), t('Updated to v{0} — restarting VODKA…', '0.7.1'), code)
+    assert.equal(backendText(restart), t('Updated to v{0} — restarting VIcki…', '0.7.1'), code)
   }
   await setLanguage('en', null)
 })
@@ -1607,12 +1604,12 @@ test('profile labels, dialogs and errors use all 14 catalogs and keep stable opt
     assert.equal(state.profileError('profile-root'), t('The profile must be a JSON object.'))
     assert.equal(state.profileError('profile-name'), t('Use a profile name of 1 to 40 characters.'))
     for (const message of [
-      'Choose a folder outside the VODKA source tree',
-      'Stop the current VODKA operation before installing runtimes',
-      'The VODKA executable needs a parent directory',
+      'Choose a folder outside the VIcki source tree',
+      'Stop the current VIcki operation before installing runtimes',
+      'The VIcki executable needs a parent directory',
     ]) {
       if (code !== 'en') assert.notEqual(t(message), message, code)
-      assert.match(t(message), /VODKA/)
+      assert.match(t(message), /VIcki/)
     }
     const error = state.profileError('profile-field:' + JSON.stringify([
       'invalid', 'settings.crowd_density', '"55%"', '"50%", "65%"',

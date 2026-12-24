@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use storage::Storage;
-use vodka_mod_api::*;
+use vicki_mod_api::*;
 
 struct Context {
     id: String,
@@ -114,7 +114,7 @@ pub(super) unsafe fn initialize(module: *mut c_void, path: &Path) -> bool {
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     // SAFETY: live module and a static, NUL-terminated name.
-    let address = unsafe { GetProcAddress(module, c"vodka_plugin_init_v1".as_ptr().cast()) };
+    let address = unsafe { GetProcAddress(module, c"vicki_plugin_init_v1".as_ptr().cast()) };
     if address.is_null() {
         return true;
     }
@@ -268,9 +268,9 @@ static INDICATORS: Indicators = Indicators {
 };
 
 fn indicators_enabled(plugin: &Context) -> bool {
-    plugin.id == "plugin-six_core.dll"
-        && std::env::var("VODKA_WORLD_INDICATORS").as_deref() == Ok("1")
-        && std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+    plugin.id == "plugin-vickimod_core.dll"
+        && std::env::var("VICKI_WORLD_INDICATORS").as_deref() == Ok("1")
+        && std::env::var("VICKIMOD_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
 }
 
 unsafe extern "system" fn submit_indicators(
@@ -281,7 +281,7 @@ unsafe extern "system" fn submit_indicators(
     status(|| {
         // SAFETY: the trusted provider supplies its original context and
         // readable input spans for the duration of this synchronous call.
-        if unsafe { context(raw)? }.id != "plugin-six_core.dll" { return Err(UNAVAILABLE); }
+        if unsafe { context(raw)? }.id != "plugin-vickimod_core.dll" { return Err(UNAVAILABLE); }
         if count > indicators::LIMIT { return Err(LIMIT); }
         if count > 0 && (points.is_null() || !points.is_aligned()) { return Err(INVALID); }
         let anchors = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(points, count) } };

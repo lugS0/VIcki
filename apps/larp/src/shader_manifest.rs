@@ -557,7 +557,7 @@ mod tests {
         use clap::Parser;
         let parse = |extra: &[&str]| {
             crate::Cli::try_parse_from(
-                ["vodka", "shader-manifest", "--check", "--out", "scratch", "--validated-cache", "file"]
+                ["vicki", "shader-manifest", "--check", "--out", "scratch", "--validated-cache", "file"]
                     .into_iter()
                     .chain(extra.iter().copied()),
             )
@@ -566,7 +566,7 @@ mod tests {
         assert!(parse(&["--worker", "amd"]).is_ok());
         assert!(parse(&["--worker", "amd", "--validation-cache", "other"]).is_err());
         let cli = crate::Cli::try_parse_from([
-            "vodka", "shader-manifest", "--check", "--out", "scratch", "--validation-cache", "cache.bin",
+            "vicki", "shader-manifest", "--check", "--out", "scratch", "--validation-cache", "cache.bin",
         ]).unwrap();
         assert!(matches!(cli.command, crate::Command::ShaderManifest {
             validation_cache: Some(path), ..

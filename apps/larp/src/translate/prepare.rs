@@ -1264,7 +1264,7 @@ mod tests {
     #[test]
     fn fast_requires_hardware_settings_without_creating_a_pipeline_device() {
         let unused = || -> Result<(), String> { panic!("Fast requested pipeline validation") };
-        let message = "VODKA could not initialize Direct3D 12 (0x80004005).";
+        let message = "VIcki could not initialize Direct3D 12 (0x80004005).";
         let error = preparation_device(PrepareMode::Fast, || Err(message), unused).unwrap_err();
         assert_eq!(error.to_string(), message);
         assert_eq!(preparation_device(PrepareMode::Fast, || Ok(()), unused).unwrap(), None);
@@ -1626,7 +1626,7 @@ mod tests {
         use clap::Parser;
         let parse = |args: &[&str]| {
             crate::Cli::try_parse_from(
-                ["vodka", "prepare-shaders"]
+                ["vicki", "prepare-shaders"]
                     .into_iter()
                     .chain(args.iter().copied()),
             )

@@ -13,7 +13,7 @@ model, create the entity and manage interactions and entity lifetime.
 
 ## Install a provider
 
-Enable native mods and set `VODKA_NATIVE_ASSETS=1` in the runtime process
+Enable native mods and set `VICKI_NATIVE_ASSETS=1` in the runtime process
 environment. Without that flag the host skips the new providers. Only use
 trusted local plugins and files. The plugin supplies its own pins, so they
 detect unexpected file changes but do not authenticate the publisher.
@@ -38,7 +38,7 @@ The host keeps verified files open for reading until exit.
 
 ## Declare a batch
 
-Use [vodka_mod_api::native_assets](../crates/vodka-mod-api/src/native_assets.rs).
+Use [vicki_mod_api::native_assets](../crates/vicki-mod-api/src/native_assets.rs).
 The optional export runs once on startup. Emit at most eight assets per
 plugin and 32 assets total. Return false to decline the batch. Never retain
 the host context, the sink or a pointer to a descriptor across the call.
@@ -46,11 +46,11 @@ Never unwind across the boundary.
 
 ~~~rust
 use core::ffi::c_void;
-use vodka_mod_api::native_assets::{AssetV1, Emit};
+use vicki_mod_api::native_assets::{AssetV1, Emit};
 
 // Replace the example byte arrays with SHA-256 digests from a trusted build.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn vodka_native_assets_v1(ctx: *mut c_void, emit: Emit) -> bool {
+pub unsafe extern "system" fn vicki_native_assets_v1(ctx: *mut c_void, emit: Emit) -> bool {
     for (name, dr, typ) in [
         ("garage_case", [1; 32], [2; 32]),
         ("garage_toolbox", [3; 32], [4; 32]),
@@ -76,13 +76,13 @@ typedef struct {
     uint8_t name[64], drawable[32], archetype[32];
 } AssetV1;
 typedef bool (*Emit)(void *, const AssetV1 *);
-__declspec(dllexport) bool vodka_native_assets_v1(void *, Emit);
+__declspec(dllexport) bool vicki_native_assets_v1(void *, Emit);
 typedef uint32_t (*Status)(uint64_t);
 ~~~
 
 ## Observe registration
 
-Resolve `vodka_native_asset_status_v1` from the process executable and
+Resolve `vicki_native_asset_status_v1` from the process executable and
 pass the model key. Older builds may omit the symbol. Poll on later
 updates with a bounded deadline. Blocking the update thread prevents
 registration. If updates stop, consumers need their own timeout.
@@ -113,43 +113,43 @@ Removing an entity does not unload its type store.
 ## Original Playground compatibility
 
 The original Windows Playground path can still test a new drawable and its archetype under
-the single name `six_7u_crate`. The game owns the streaming slots, model,
+the single name `vickimod_7u_crate`. The game owns the streaming slots, model,
 entity and rendering. The host registers the pair. A separate Playground
 plugin requests the model and manages the test entity. No stock model,
 placeholder or overlay stands in for a missing resource.
 
 This is an opt-in experiment for a copied save. Regular builds omit this
-legacy path. [Existing asset providers](asset-mods.md) keep their current ABI.
+legacy path. [Asset providers](asset-mods.md) use the same `vicki_*` exports in both builds.
 The probe does not accept arbitrary paths, model names or plugin-supplied
 registration commands.
 
 ### Legacy setup
 
 Build the Windows MSVC runtime with `playground-camera` and stage it as
-`vodka-playground.exe` through the managed Playground workflow. Use the
+`vicki-playground.exe` through the managed Playground workflow. Use the
 matched, locally generated files from the trusted asset builder. Keep the
 files out of source control and release packages.
 
 ~~~text
 validation-7d/
   data/
-  mods/six_mods/native/
-    six_7u_crate.zdr
-    six_7u_crate.ztyp
+  mods/vickimod/native/
+    vickimod_7u_crate.zdr
+    vickimod_7u_crate.ztyp
 ~~~
 
 Pass three environment variables to the managed process before startup.
 
 | Variable | Required value |
 | --- | --- |
-| `VODKA_PLAYGROUND_NATIVE_CRATE` | `1` |
-| `VODKA_PLAYGROUND_CRATE_ZDR_SHA256` | Builder's 64 hexadecimal digits for the complete drawable |
-| `VODKA_PLAYGROUND_CRATE_ZTYP_SHA256` | Builder's 64 hexadecimal digits for the complete archetype file |
+| `VICKI_PLAYGROUND_NATIVE_CRATE` | `1` |
+| `VICKI_PLAYGROUND_CRATE_ZDR_SHA256` | Builder's 64 hexadecimal digits for the complete drawable |
+| `VICKI_PLAYGROUND_CRATE_ZTYP_SHA256` | Builder's 64 hexadecimal digits for the complete archetype file |
 
-The launcher must also supply `SIX_PLAYGROUND_AUTOMATION=1`,
-`SIX_CORE_SAVE_PROFILE=7d` and a 32-hex-digit `SIX_PLAYGROUND_SESSION`.
-`LARP_MODS_DIR` and `VODKA_VALIDATION_MODS_DIR` must agree on the absolute
-profile mods directory. `LARP_DATA_DIR` and `VODKA_VALIDATION_DATA_DIR` must
+The launcher must also supply `VICKIMOD_PLAYGROUND_AUTOMATION=1`,
+`VICKIMOD_CORE_SAVE_PROFILE=7d` and a 32-hex-digit `VICKIMOD_PLAYGROUND_SESSION`.
+`LARP_MODS_DIR` and `VICKI_VALIDATION_MODS_DIR` must agree on the absolute
+profile mods directory. `LARP_DATA_DIR` and `VICKI_VALIDATION_DATA_DIR` must
 point to the sibling data directory. Use ASCII file paths of at most 250
 bytes. The host rejects reparse points from the profile root through the
 resource files.
@@ -167,7 +167,7 @@ the expected pins from untrusted incoming files.
 2. On the title update thread, the host binds both loose files, checks
    their descriptors, verifies the final drawable and archetype module
    tables, and checks each module's active name key.
-   The short key is `0x97973514` and the long key is `0xa10b030584397445`.
+   The short key is `0x46c25808` and the long key is `0x0adce584514cfef0`.
 3. Both lookups must miss before registration begins. Each lookup must
    still miss immediately before registering that file. Even an existing
    unloaded slot counts as a collision. Registration proceeds drawable
@@ -187,7 +187,7 @@ the experiment.
 ## Reading the result
 
 Look for `mods: native crate` in the runtime log. The Windows host also
-exports the read-only C function `uint32_t vodka_playground_native_crate_v1(void)`.
+exports the read-only C function `uint32_t vicki_playground_native_crate_v1(void)`.
 
 | Value | Meaning |
 | --- | --- |
@@ -209,7 +209,7 @@ alone cannot establish any of those outcomes.
 ## Offline checks
 
 ~~~powershell
-cargo test --locked --offline -p larp --bin vodka --features playground-camera mods::assets
+cargo test --locked --offline -p larp --bin vicki --features playground-camera mods::assets
 ~~~
 
 The tests cover digest mismatch, an occupied slot in either module, order

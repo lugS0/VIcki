@@ -20,7 +20,7 @@ SHADERS = (
     "shader-replace/0123456789abcdef.pixel.interface",
 )
 FILES = (
-    "LICENSE", "CHANGELOG.md", "README.md", "vodka.exe",
+    "LICENSE", "CHANGELOG.md", "README.md", "vicki.exe",
     "licenses/Archivo-OFL.txt",
     "licenses/D3D12MA-LICENSE.txt", "licenses/D3D12MA-NOTICES.txt",
     "licenses/NIS-LICENSE.txt", "licenses/VI-Ultrawide-CREDITS.txt", "linux/README.md",
@@ -34,7 +34,7 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.base = Path(scratch.name)
         self.portable = self.base / "Windows package"
-        self.output = self.base / "vodka-linux-x86_64.tar.gz"
+        self.output = self.base / "vicki-linux-x86_64.tar.gz"
         self.command = self.base / "package.py"
         shutil.copyfile(Path(__file__).resolve().parents[1] / "package.py", self.command)
         for name in FILES:
@@ -64,7 +64,7 @@ class PackageTests(unittest.TestCase):
         commit = "a" * 40
         build = commit[:12] + "-20260101000000"
         marker = f"VODKA-BUILD-ID:{build};".encode()
-        (self.portable / "vodka.exe").write_bytes(marker)
+        (self.portable / "vicki.exe").write_bytes(marker)
         header = b"\x7fELF\x02\x01\x01".ljust(16, b"\0") + b"\x03\x00\x3e\x00"
         source = f"VODKA-SOURCE:{commit}:1.2.3;".encode()
         path.write_bytes(header.ljust(64, b"\0") + marker + b"\r\n\0" + source)
@@ -74,11 +74,11 @@ class PackageTests(unittest.TestCase):
     def test_tauri_is_the_only_entry_and_is_byte_exact(self):
         self.package()
         with tarfile.open(self.output) as archive:
-            item = archive.getmember("vodka/vodka-launcher")
+            item = archive.getmember("vicki/vicki-launcher")
             self.assertEqual((item.mode, item.uid, item.gid, item.mtime), (0o755, 0, 0, 0))
             self.assertEqual(archive.extractfile(item).read(), self.launcher.read_bytes())
             self.assertEqual([n for n in archive.getnames() if "launcher" in n], [item.name])
-            self.assertNotIn("vodka/vodka-launcher.exe", archive.getnames())
+            self.assertNotIn("vicki/vicki-launcher.exe", archive.getnames())
 
     def test_prerelease_must_match_the_embedded_version(self):
         original = self.launcher.read_bytes()
@@ -113,7 +113,7 @@ class PackageTests(unittest.TestCase):
         path.write_bytes(blob)
         self.package(args=[*args[:-1], "0" * 64], success=False)
         self.package("--commit", "a" * 12 + "b" * 28, success=False)
-        (self.portable / "vodka.exe").write_bytes(b"stale")
+        (self.portable / "vicki.exe").write_bytes(b"stale")
         self.package(success=False)
         path.unlink()
         self.package(success=False)
@@ -136,12 +136,12 @@ class PackageTests(unittest.TestCase):
         with tarfile.open(self.output) as archive:
             for ext in extensions:
                 name = stem + ext
-                self.assertEqual(archive.extractfile("vodka/" + name).read(),
+                self.assertEqual(archive.extractfile("vicki/" + name).read(),
                                  (self.portable / name).read_bytes())
 
     def test_payload_and_modes(self):
         for name in (
-            "vodka-launcher.exe", "launcher-config.json", "d3dcompiler_47.dll",
+            "vicki-launcher.exe", "launcher-config.json", "d3dcompiler_47.dll",
             "linux/unrelated.py", "linux/build.sh", "licenses/unrelated.txt",
             "shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil",
             "shader-replace/old.pdb", "cache/compiled.dxil", "data/save",
@@ -154,7 +154,7 @@ class PackageTests(unittest.TestCase):
             regular = [member.name for member in archive if member.isfile()]
             self.assertCountEqual(
                 regular,
-                ["vodka/" + name for name in (*FILES, "vodka-launcher")],
+                ["vicki/" + name for name in (*FILES, "vicki-launcher")],
             )
             for item in archive:
                 self.assertEqual((item.uid, item.gid, item.mtime), (0, 0, 0))
@@ -162,13 +162,13 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(item.mode, 0o755)
                     continue
                 self.assertTrue(item.isfile())
-                name = item.name.removeprefix("vodka/")
-                executable = name.endswith(".sh") or name == "vodka-launcher"
+                name = item.name.removeprefix("vicki/")
+                executable = name.endswith(".sh") or name == "vicki-launcher"
                 self.assertEqual(item.mode, 0o755 if executable else 0o644)
                 content = archive.extractfile(item).read()
                 if name.endswith(".sh"):
                     self.assertNotIn(b"\r", content)
-                elif name == "vodka-launcher":
+                elif name == "vicki-launcher":
                     self.assertEqual(content, self.launcher.read_bytes())
                 else:
                     self.assertEqual(content, (self.portable / name).read_bytes())
@@ -185,7 +185,7 @@ class PackageTests(unittest.TestCase):
     def test_incomplete_input_preserves_previous_release(self):
         self.output.write_bytes(b"previous")
         for path in (self.portable / SHADERS[1], self.portable / "licenses/Archivo-OFL.txt",
-                     self.portable / "vodka.exe", self.launcher):
+                     self.portable / "vicki.exe", self.launcher):
             with self.subTest(path=path):
                 data = path.read_bytes()
                 path.unlink()
@@ -222,8 +222,8 @@ class PackageTests(unittest.TestCase):
 
     def test_rejects_output_inside_portable_directory(self):
         for target in (
-            self.portable / "vodka-linux.tar.gz",
-            self.portable / "shader-replace/nvidia-od/vodka-linux.tar.gz",
+            self.portable / "vicki-linux.tar.gz",
+            self.portable / "shader-replace/nvidia-od/vicki-linux.tar.gz",
         ):
             with self.subTest(target=target):
                 self.output = target

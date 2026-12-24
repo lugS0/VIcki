@@ -504,7 +504,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FSR_FG_PACING_TUNING",
     "LARP_FSR_HUDLESS",
     "LARP_PATCH_INSERTQ",
-    // Custom-pack GPU/perf & input/display runtime knobs.
+    // VIcki GPU/perf & input/display runtime knobs.
     "LARP_SUBMIT_AHEAD_CORES",
     "LARP_OPT_RELEASE_HELD",
     "LARP_OPT_REAPER",

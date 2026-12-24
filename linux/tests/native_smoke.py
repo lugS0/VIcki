@@ -86,7 +86,7 @@ def fixture(args, base):
             shutil.copyfile(ROOT / name, path)
         else:
             path.write_bytes(b"fixture")
-    (stage / "vodka.exe").write_bytes(f"VODKA-BUILD-ID:{args.build_id};".encode())
+    (stage / "vicki.exe").write_bytes(f"VODKA-BUILD-ID:{args.build_id};".encode())
     (stage / "shader-replace").mkdir()
     (stage / "shader-replace/1234567890abcdef.pixel.dxil").write_bytes(b"fixture")
     return stage
@@ -98,10 +98,10 @@ def smoke(args, base):
         stage, output = args.release
     else:
         stage = fixture(args, base)
-        output = base / "vodka-linux-x86_64.tar.gz"
+        output = base / "vicki-linux-x86_64.tar.gz"
         package.package(stage, output, args.native, args.sha256, args.commit, version, args.build_id)
-    expected = {"vodka/" + name: path for name, path in package.payload(stage).items()}
-    expected["vodka/" + package.LAUNCHER] = args.native
+    expected = {"vicki/" + name: path for name, path in package.payload(stage).items()}
+    expected["vicki/" + package.LAUNCHER] = args.native
     with tarfile.open(output) as archive:
         for item in archive:
             if item.isdir():
@@ -122,10 +122,10 @@ def smoke(args, base):
             dest.chmod(mode)
     if expected:
         raise RuntimeError(f"Missing archive members: {sorted(expected)}")
-    install = base / "vodka"
-    launcher = install / "vodka-launcher"
+    install = base / "vicki"
+    launcher = install / "vicki-launcher"
     package.native_digest(launcher.read_bytes(), args.sha256, args.commit, version, args.build_id)
-    package.check_identity((install / "vodka.exe").read_bytes(), args.build_id)
+    package.check_identity((install / "vicki.exe").read_bytes(), args.build_id)
     # Substitute a fixture compiler digest in this extracted test copy only.
     common = install / "linux/common.sh"
     compiler = b"fixture compiler"
@@ -137,17 +137,17 @@ def smoke(args, base):
     tools.mkdir(parents=True)
     game = home / "fixture.exe"
     game.write_bytes(b"fixture")
-    mods = home / "Six Mods"
+    mods = home / "VIckiMOD plugins"
     mods.mkdir()
-    for name in ("six_core.dll", "six_interiors.asi", "six_vehicles.asi.disabled"):
+    for name in ("vickimod_core.dll", "vickimod_interiors.asi", "vickimod_vehicles.asi.disabled"):
         (mods / name).write_bytes(b"fixture")
     ready = home / "ready"
     (tools / "proton").write_text("#!/bin/sh\nexit 99\n")
     (tools / "umu-run").write_text("""#!/bin/bash
 set -eu
-[[ $1 == *'\\vodka.exe' && $2 == run && $3 == *'\\fixture.exe' && $4 == --execute ]]
+[[ $1 == *'\\vicki.exe' && $2 == run && $3 == *'\\fixture.exe' && $4 == --execute ]]
 [[ $LARP_LOG_FILE == *'\\vodka\\last-run.log' ]]
-[[ $LARP_MODS_DIR == 'Z:'*'\\Six Mods' && ${LARP_NO_MODS:-0} == 0 ]]
+[[ $LARP_MODS_DIR == 'Z:'*'\\VIckiMOD plugins' && ${LARP_NO_MODS:-0} == 0 ]]
 touch "$HOME/ready"
 for _ in {1..200}; do
     if [[ -f $HOME/ready.ack ]]; then exit 0; fi
@@ -189,5 +189,5 @@ if __name__ == "__main__":
     parser.add_argument("sha256")
     parser.add_argument("--release", type=Path, nargs=2, metavar=("PORTABLE", "ARCHIVE"),
                         help="test the final tarball against the extracted Windows ZIP")
-    with tempfile.TemporaryDirectory(prefix="VODKA smoke ") as temporary:
+    with tempfile.TemporaryDirectory(prefix="VIcki smoke ") as temporary:
         smoke(parser.parse_args(), Path(temporary))

@@ -45,7 +45,7 @@ test('the launcher uses the same button and seat order as the runtime remapper',
   const keys = [...runtime.matchAll(/key: "(controller_remap_\w+)"/g)].map(match => match[1])
   assert.deepEqual(allRemapFields, keys)
   assert.deepEqual(keys.slice(0, 16), remapFields)
-  // The Six F10 menu uses the native keymap. Compare the controller page
+  // The VIckiMOD F10 menu uses the native keymap. Compare the controller page
   // directly with the button-to-option tables consumed during gameplay.
   const options = new Map([...runtime.matchAll(/key: "(controller_remap_\w+)"[^}]*?target: Target::Controller\(ControllerOption::(Remap\w+)\)/g)]
     .map(([, key, option]) => [option, key]))

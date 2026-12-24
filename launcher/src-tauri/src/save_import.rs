@@ -400,7 +400,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
             if metadata.is_dir() {
                 ensure!(
                     Some(entry.file_name().as_os_str()) != staging_name,
-                    "Choose a save folder separate from the current VODKA saves."
+                    "Choose a save folder separate from the current VIcki saves."
                 );
                 pending.push((entry.path(), target));
             } else {
@@ -463,7 +463,7 @@ pub(crate) fn check_usable(source: &Path, data_dir: &Path) -> Result<()> {
     for dir in containers.chain(parents).chain(plain_dir(&real).then_some(real.as_path())) {
         tempfile::tempfile_in(dir)
             .ok()
-            .with_context(|| format!("VODKA cannot write to the folder {}.", dir.display()))?;
+            .with_context(|| format!("VIcki cannot write to the folder {}.", dir.display()))?;
     }
     // A listed file can still refuse to open.
     for slot in found.slots.values() {
@@ -502,7 +502,7 @@ pub(crate) fn separate_source(source: &Path, data_dir: &Path) -> Result<PathBuf>
         || (parent == to
             && (from.starts_with(&resolved) || same_file::is_same_file(&from, &resolved)?))
     {
-        bail!("Choose a save folder separate from the current VODKA saves.");
+        bail!("Choose a save folder separate from the current VIcki saves.");
     }
     Ok(from)
 }
@@ -692,7 +692,7 @@ fn import_with_staging_hook(
     let backup = backup::install(&staged, &title, Reason::Import(name))?;
     let note = backup.as_ref().map_or_else(String::new, |b| {
         format!(
-            " Your previous VODKA saves were kept in {}.",
+            " Your previous VIcki saves were kept in {}.",
             b.path.display()
         )
     });

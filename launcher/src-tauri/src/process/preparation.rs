@@ -152,7 +152,7 @@ impl Preparation {
         for line in reader.lines().map_while(Result::ok) {
             let Some(message) = line
                 .split_once("larp::translate::prepare: ")
-                .or_else(|| line.split_once("vodka::translate::prepare: "))
+                .or_else(|| line.split_once("vicki::translate::prepare: "))
                 .map(|(_, rest)| rest)
             else {
                 continue;
@@ -255,8 +255,8 @@ fn log_file_fallback_reconciles_dropped_stderr_failure_without_overriding_summar
     fs::write(
         &log,
         concat!(
-            "2026-12-20T00:57:54.100000Z  WARN vodka::translate::prepare: Shader preparation: 3 pipeline checks failed. These pipelines may need to compile during play.\n",
-            "2026-12-20T00:57:54.200000Z  INFO vodka::translate::prepare: prepared     99/99 shaders (99 cached, 0 newly translated, 99 pipelines, 0 skipped)\n",
+            "2026-12-20T00:57:54.100000Z  WARN vicki::translate::prepare: Shader preparation: 3 pipeline checks failed. These pipelines may need to compile during play.\n",
+            "2026-12-20T00:57:54.200000Z  INFO vicki::translate::prepare: prepared     99/99 shaders (99 cached, 0 newly translated, 99 pipelines, 0 skipped)\n",
         ),
     )
     .unwrap();

@@ -34,10 +34,10 @@ typedef bool (WINAPI *offer_block_v1)(
     void *context, const uint8_t *basename, size_t name_length,
     uint64_t file_size, uint64_t source_offset, uint32_t source_length,
     const uint8_t *original, const uint8_t *replacement, size_t decoded_length);
-__declspec(dllexport) bool WINAPI vodka_assets_v1(
+__declspec(dllexport) bool WINAPI vicki_assets_v1(
     void *context, offer_stream_v1 stream, offer_block_v1 block);
 // Optional. Return zero if this stream has no alternate identifier.
-__declspec(dllexport) uint64_t WINAPI vodka_asset_key64_v1(uint32_t hash32);
+__declspec(dllexport) uint64_t WINAPI vicki_asset_key64_v1(uint32_t hash32);
 ```
 
 Use the supplied callbacks synchronously on the calling thread. Pass the context unchanged. Supply readable spans until the callback returns. Return false on failure. The host copies the block bytes and retains only the resolver function for each stream. Never unwind across this ABI. Each batch is accepted in full or rejected. Earlier providers win on duplicate stream keys or overlapping source intervals. Limits across providers are 4,096 unique nonzero stream keys, 8,192 blocks and 64 MiB of decoded changes, plus their original bytes. Texture providers are independent.
@@ -46,13 +46,13 @@ Use the supplied callbacks synchronously on the calling thread. Pass the context
 
 Register the lowercase filename stem's JOAAT key. A resolver may be called more than once and should handle concurrent calls. It runs on the mounting thread. Keep the callback short, avoid recursive title calls and use prepared resources. Return zero to keep stock, including for unrelated assets sharing a stem. On success write an absolute, local ASCII path of at most 250 bytes into the buffer. Return its byte count excluding the NUL. The host terminates it. Use the stock filename with its streaming extension beginning in `z` and keep the file unchanged.
 
-After registration the host asks the optional `vodka_asset_key64_v1` export for each offered key's full-width stem hash. Duplicate nonzero aliases reject the entire later batch. The host looks up that alias only when the stock short hash is zero. The resolver receives the offered short hash and the stock long hash. Reject any conflicting nonzero identifier.
+After registration the host asks the optional `vicki_asset_key64_v1` export for each offered key's full-width stem hash. Duplicate nonzero aliases reject the entire later batch. The host looks up that alias only when the stock short hash is zero. The resolver receives the offered short hash and the stock long hash. Reject any conflicting nonzero identifier.
 
 The host checks the 16-byte RSC8 header, version nibbles and exact file size. Pad system and graphics separately to 16 bytes through 64 KiB and whole 64 KiB pages above that. The uncompressed header word is `0x1f00 | version`. Preserve the original system high bit. The game's loose collection must report the offered short hash, all nonzero stock identifiers, matching type and version, and the file's declared page sizes. The host holds a read-only handle to each accepted file through process exit. It calls the registration function once. On a preflight mismatch it passes the original handle. A failed game registration is logged and never retried against a potentially live slot.
 
 Look for `registered asset provider`, `stream provider ready`, `mounting loose resource` and then `loose resource registered`. The last message confirms registration only. Test distance transitions, unload and reload, graphics, physics and any relevant gameplay before enabling by default.
 
-For a diagnostic session, set `VODKA_STREAM_TRACE` to comma-separated decimal `systemBytes/graphicsBytes` pairs. The host logs samples per resource type and candidates matching a system size so differences in graphics size are visible. This can generate a large log. Leave it unset during ordinary play.
+For a diagnostic session, set `VICKI_STREAM_TRACE` to comma-separated decimal `systemBytes/graphicsBytes` pairs. The host logs samples per resource type and candidates matching a system size so differences in graphics size are visible. This can generate a large log. Leave it unset during ordinary play.
 
 ### Decoded blocks
 
@@ -69,7 +69,7 @@ typedef bool (WINAPI *offer_loose_v1)(
     void *context, const uint8_t *archive, size_t archive_length,
     const uint8_t *basename, size_t name_length,
     const uint8_t *path, size_t path_length);
-__declspec(dllexport) bool WINAPI vodka_loose_v1(
+__declspec(dllexport) bool WINAPI vicki_loose_v1(
     void *context, offer_loose_v1 emit);
 ```
 
@@ -94,10 +94,10 @@ typedef size_t (WINAPI *read_label_v1)(
     uint32_t hash, uint8_t *output, size_t capacity);
 
 static read_label_v1 read_label;
-__declspec(dllexport) bool WINAPI vodka_labels_v1(
+__declspec(dllexport) bool WINAPI vicki_labels_v1(
     void *context, offer_label_v1 emit, read_label_v1 read) {
-    static const uint8_t name[] = "MOD_SIX_PLAYGROUND";
-    static const uint8_t text[] = "Six Playground";
+    static const uint8_t name[] = "MOD_VICKIMOD_PLAYGROUND";
+    static const uint8_t text[] = "VIckiMOD Playground";
     read_label = read;
     return emit(context, name, sizeof(name)-1, text, sizeof(text)-1);
 }
@@ -106,12 +106,12 @@ __declspec(dllexport) bool WINAPI vodka_labels_v1(
 Emit synchronously on the calling thread. Keep only the reader callback.
 The context and emitter expire when the provider returns. Use a unique
 publisher and plugin prefix. Names must match `MOD_[A-Z0-9_]{1,60}`.
-The hash is lowercase ASCII JOAAT, e.g. `0x049C11A4` for the name above.
+The hash is lowercase ASCII JOAAT, e.g. `0x20B8C4EE` for the name above.
 Supply 1 to 1,024 bytes of text, excluding terminators and control characters.
 The text is shared across languages.
 
 A false return discards the provider batch. Invalid input, a zero key, a
-duplicate hash, a conflict with an accepted `vodka_text_v1` mapping or more
+duplicate hash, a conflict with an accepted `vicki_text_v1` mapping or more
 than 1,024 entries across providers rejects the entire later batch.
 The title searches its requested tables first. A matching stock entry wins
 even if the table or language changes during play. A miss in a nonempty
@@ -136,24 +136,24 @@ typedef bool (WINAPI *offer_text_v1)(
     void *context, uint32_t label_hash,
     const uint8_t *original, size_t original_length,
     const uint8_t *replacement, size_t replacement_length);
-__declspec(dllexport) bool WINAPI vodka_text_v1(
+__declspec(dllexport) bool WINAPI vicki_text_v1(
     void *context, offer_text_v1 emit);
 ```
 
-Supply the unchanged context, a nonzero 32-bit label hash and UTF-8 spans of 1 to 4,096 bytes each, without a terminator or control characters. The replacement may be longer than the original. Call `emit` synchronously on the calling thread and stop on failure. Return true to submit the batch. Never unwind across this interface. VODKA copies both strings during emission and keeps accepted replacements alive through process exit.
+Supply the unchanged context, a nonzero 32-bit label hash and UTF-8 spans of 1 to 4,096 bytes each, without a terminator or control characters. The replacement may be longer than the original. Call `emit` synchronously on the calling thread and stop on failure. Return true to submit the batch. Never unwind across this interface. VIcki copies both strings during emission and keeps accepted replacements alive through process exit.
 
-Supply one pair for each distinct original translation. The title selects its own language and resolves its table before VODKA checks the complete label hash and original bytes. Identical pairs with identical replacements coalesce. If the same hash and original need different results across locales or tables, omit that ambiguous mapping. A conflict, invalid input, or a limit violation rejects the whole later batch. The limits are 32,768 distinct pairs and 8 MiB total original and replacement UTF-8 bytes.
+Supply one pair for each distinct original translation. The title selects its own language and resolves its table before VIcki checks the complete label hash and original bytes. Identical pairs with identical replacements coalesce. If the same hash and original need different results across locales or tables, omit that ambiguous mapping. A conflict, invalid input, or a limit violation rejects the whole later batch. The limits are 32,768 distinct pairs and 8 MiB total original and replacement UTF-8 bytes.
 
 Look for `registered text provider` and `plain text overrides ready`. Both direct and remapped requests use the final key after the title resolves aliases. The first exact match per translation logs `plain text override matched` with its key. Missing labels, different wording and non-plain entries stay unchanged. Replacements cannot change recorded audio or replace fragments of sentences. Avoid another plugin intercepting the same lookup. Test the intended locales with a known unchanged label as a control.
 
-To verify specific outcomes with the ignored `local_text_provider` test, set `VODKA_TEST_ASSET_DLL` to the trusted provider path and `VODKA_TEST_LABEL_COUNT` to the expected number of distinct entries. Optionally set `VODKA_TEST_TEXT_CASES` to a UTF-8 TSV file containing a hexadecimal key, original wording and expected result per row, without a header. Include an unchanged control.
+To verify specific outcomes with the ignored `local_text_provider` test, set `VICKI_TEST_ASSET_DLL` to the trusted provider path and `VICKI_TEST_LABEL_COUNT` to the expected number of distinct entries. Optionally set `VICKI_TEST_TEXT_CASES` to a UTF-8 TSV file containing a hexadecimal key, original wording and expected result per row, without a header. Include an unchanged control.
 
 The plain entry layout and lookup were cross-checked against [VISE text labels](https://github.com/letilav0/VISE/blob/main/core/src/text_labels.cpp), [VISE game UI](https://github.com/letilav0/VISE/blob/main/core/src/game_ui.cpp) and local executable instructions. The same [MIT notice](asset-mods-notice.txt) applies to the references.
 
 ## Development checks
 
-The ignored `local_loose_provider` check takes a trusted native provider in `VODKA_TEST_LOOSE_DLL` and its prepared local files in an isolated profile. It verifies exact selection and refusal for writes and missing parents. It does not start the title.
+The ignored `local_loose_provider` check takes a trusted native provider in `VICKI_TEST_LOOSE_DLL` and its prepared local files in an isolated profile. It verifies exact selection and refusal for writes and missing parents. It does not start the title.
 
-Run `cargo test --locked -p larp --bin vodka mods::` and `cargo test --locked -p larp-hle --lib dstorage::`. The ignored `local_asset_provider` check requires an isolated test executable, a trusted provider path in `VODKA_TEST_ASSET_DLL` and `VODKA_TEST_ASSET_CASES` pointing at a text file with one space-separated row per key. Each row contains the decimal stem hash, stock system size, stock graphics size and filename. The check uses artificial version flags. Discard its generated stream directory.
+Run `cargo test --locked -p larp --bin vicki mods::` and `cargo test --locked -p larp-hle --lib dstorage::`. The ignored `local_asset_provider` check requires an isolated test executable, a trusted provider path in `VICKI_TEST_ASSET_DLL` and `VICKI_TEST_ASSET_CASES` pointing at a text file with one space-separated row per key. Each row contains the decimal stem hash, stock system size, stock graphics size and filename. The check uses artificial version flags. Discard its generated stream directory.
 
 The collection ABI was cross-checked against [VISE vise-vfs](https://github.com/letilav0/VISE/tree/main/plugins/vise-vfs) and local executable instructions. See the [MIT notice](asset-mods-notice.txt).

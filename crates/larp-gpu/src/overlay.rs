@@ -19,7 +19,7 @@ pub(crate) use places::{hide_alert, hide_corner, hide_top, menu_shown, show_noti
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// The version of the running `vodka.exe`, for the panels. Set once at start.
+/// The version of the running `vicki.exe`, for the panels. Set once at start.
 static VERSION: OnceLock<String> = OnceLock::new();
 
 pub fn set_version(version: &str) {
@@ -35,7 +35,7 @@ pub type PointerSource = fn() -> Option<[f32; 2]>;
 
 static POINTER_SOURCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Registers the menu cursor's pointer source (custom-pack). The v0.8
+/// Registers the menu cursor's pointer source for VIcki. The v0.8
 /// overlay does not draw a software arrow yet; the OS cursor is used.
 pub fn set_pointer_source(source: PointerSource) {
     POINTER_SOURCE.store(source as usize, Ordering::Release);

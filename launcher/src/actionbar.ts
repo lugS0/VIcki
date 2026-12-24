@@ -15,8 +15,8 @@ function versionInfoCard(): string {
   const version = state.boot.appVersion
   const build = state.boot.buildLabel || 'Custom'
   const detail = state.boot.buildDetail && state.boot.buildDetail !== 'dev'
-    ? `Six VODKA v${version} · ${build}\n${state.boot.buildDetail}`
-    : `Six VODKA v${version} · ${build}`
+    ? `VIcki v${version} · ${build}\n${state.boot.buildDetail}`
+    : `VIcki v${version} · ${build}`
   return `<button type="button" class="rail-update-btn" id="rail-update-btn" popovertarget="update-menu"
     title="${esc(detail)}" aria-label="${esc(detail)} · ${tx('Updates')}">
     <bdi dir="ltr" class="rail-update-ver">v${esc(version)}</bdi>

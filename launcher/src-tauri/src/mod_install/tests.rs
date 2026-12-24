@@ -15,11 +15,11 @@ pub(super) fn preview() -> Preview {
         package_sha256: "1".repeat(64),
         runtime: "runtime".into(),
         game_dir: Some("game".into()),
-        paths: vec!["mods/six_vehicles.asi".into()],
+        paths: vec!["mods/vickimod_vehicles.asi".into()],
         catalog: None,
         inputs: vec!["2".repeat(64)],
         tool: Some(Tool {
-            path: "tools/six-logos.exe".into(),
+            path: "tools/vickimod-logos.exe".into(),
             sha256: "3".repeat(64),
         }),
     }
@@ -77,7 +77,7 @@ fn approval_covers_native_code_tool_inputs_targets_and_package() {
     let generator = "4".repeat(64);
     mixed.catalog = Some(
         serde_json::from_value(serde_json::json!({
-            "source":"generate","path":"tools/six-catalog.exe","sha256":generator,
+            "source":"generate","path":"tools/vickimod-catalog.exe","sha256":generator,
             "placements":null
         }))
         .unwrap(),
@@ -170,7 +170,7 @@ fn checks_only_required_archives_for_the_selected_game() -> Result<()> {
     let identity = dir.path().join("MicrosoftGame.Config");
     fs::write(
         &identity,
-        format!(r#"<Identity Version="{}"/>"#, env!("SIX_GAME_VERSION")),
+        format!(r#"<Identity Version="{}"/>"#, env!("VICKI_GAME_VERSION")),
     )?;
     fs::write(dir.path().join("levels.rpf"), b"fixture")?;
     fs::create_dir_all(dir.path().join("data/ttdb/vehicles"))?;
@@ -196,9 +196,9 @@ fn checks_only_required_archives_for_the_selected_game() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Set VODKA_TEST_MOD_ZIP and VODKA_TEST_GAME_FOLDER for a full offline scan"]
-fn live_six_interiors_install() -> Result<()> {
-    isolated_install(check_six_interiors)
+#[ignore = "Set VICKI_TEST_MOD_ZIP and VICKI_TEST_GAME_FOLDER for a full offline scan"]
+fn live_vickimod_interiors_install() -> Result<()> {
+    isolated_install(check_vickimod_interiors)
 }
 
 fn isolated_install(check: fn(&Path) -> Result<()>) -> Result<()> {
@@ -220,23 +220,23 @@ fn isolated_install(check: fn(&Path) -> Result<()>) -> Result<()> {
     }
 }
 
-fn check_six_interiors(dir: &Path) -> Result<()> {
+fn check_vickimod_interiors(dir: &Path) -> Result<()> {
     let env = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .with_context(|| format!("Set {name}"))
     };
-    let zip = env("VODKA_TEST_MOD_ZIP")?;
-    let manifest = dir.join("vodka-mod.json");
-    let text = trust::SIX_MODS;
+    let zip = env("VICKI_TEST_MOD_ZIP")?;
+    let manifest = dir.join("vicki-mod.json");
+    let text = trust::VICKIMOD;
     fs::write(&manifest, text)?;
     let cache = dir.join("cache");
     let pkg = Package::open(&manifest, &zip, text, &["interiors".into()], None)?;
     let runtime = test_runtime(dir)?;
     let mut config = Config::default();
-    config.paths.larp_exe = runtime.join("vodka.exe");
+    config.paths.larp_exe = runtime.join("vicki.exe");
     fs::write(&config.paths.larp_exe, b"fixture")?;
-    config.paths.game_dir = env("VODKA_TEST_GAME_FOLDER")?;
+    config.paths.game_dir = env("VICKI_TEST_GAME_FOLDER")?;
     fs::write(
         dir.join("launcher-config.json"),
         serde_json::to_vec(&config)?,
@@ -263,16 +263,16 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
             generator,
         },
         &token,
-        &|stage| eprintln!("Six Interiors: {stage}"),
+        &|stage| eprintln!("VIckiMOD Interiors: {stage}"),
     )?;
     assert_eq!((summary.installed, summary.reused), (12, 0));
     assert!(!cache.exists());
-    let catalog = runtime.join("mods/six_mods/catalog/generated/interiors_catalog.json");
+    let catalog = runtime.join("mods/vickimod/catalog/generated/interiors_catalog.json");
     let data = fs::read(&catalog)?;
     let count = interiors::validate::validate(&data)?;
     eprintln!("Validated {count} placements ({} bytes)", data.len());
     assert_eq!(count, 2590);
-    if let Some(reference) = std::env::var_os("VODKA_TEST_CATALOG_REFERENCE") {
+    if let Some(reference) = std::env::var_os("VICKI_TEST_CATALOG_REFERENCE") {
         let expected = serde_json::from_slice::<serde_json::Value>(&fs::read(reference)?)?;
         let actual = serde_json::from_slice::<serde_json::Value>(&data)?;
         ensure!(
@@ -281,14 +281,14 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
         );
     }
     assert_eq!(fs::read_dir(catalog.parent().unwrap())?.count(), 1);
-    assert!(runtime.join("mods/six_interiors.asi").is_file());
-    assert!(!runtime.join("mods/six_vehicles.asi").exists());
+    assert!(runtime.join("mods/vickimod_interiors.asi").is_file());
+    assert!(!runtime.join("mods/vickimod_vehicles.asi").exists());
     assert!(!runtime.join("tools").exists());
     assert!(!fs::read_dir(&runtime)?.any(|e| {
         e.unwrap()
             .file_name()
             .to_string_lossy()
-            .starts_with(".six-install-")
+            .starts_with(".vickimod-install-")
     }));
     let automatic = Package::open(&manifest, &zip, text, &["interiors".into()], None)?;
     let preview = automatic.preview(&config)?;
@@ -333,7 +333,7 @@ fn check_six_interiors(dir: &Path) -> Result<()> {
         &|s| assert_eq!(s, "installing"),
     )?;
     assert_eq!((result.installed, result.reused), (0, 12));
-    managed::tests::check_removal(&launcher, &runtime, "mods/six_interiors.asi")?;
+    managed::tests::check_removal(&launcher, &runtime, "mods/vickimod_interiors.asi")?;
     assert!(!cache.exists());
     Ok(())
 }
@@ -359,21 +359,21 @@ fn test_runtime(dir: &Path) -> Result<PathBuf> {
 }
 
 #[test]
-#[ignore = "Requires the reviewed Six Mods package, v1.7 inputs and a local game folder"]
-fn offline_six_vehicles_install() -> Result<()> {
-    isolated_install(check_six_vehicles)
+#[ignore = "Requires the reviewed VIckiMOD package, v1.7 inputs and a local game folder"]
+fn offline_vickimod_vehicles_install() -> Result<()> {
+    isolated_install(check_vickimod_vehicles)
 }
 
-fn check_six_vehicles(dir: &Path) -> Result<()> {
+fn check_vickimod_vehicles(dir: &Path) -> Result<()> {
     let env = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .with_context(|| format!("Set {name}"))
     };
-    let manifest_path = env("VODKA_TEST_MOD_MANIFEST")?;
-    let zip = env("VODKA_TEST_MOD_ZIP")?;
+    let manifest_path = env("VICKI_TEST_MOD_MANIFEST")?;
+    let zip = env("VICKI_TEST_MOD_ZIP")?;
     let text = fs::read_to_string(&manifest_path)?;
-    let names = std::env::var_os("VODKA_TEST_VEHICLE_NAMES");
+    let names = std::env::var_os("VICKI_TEST_VEHICLE_NAMES");
     let selector = if names.is_some() {
         "vehicles/real-car-logos/names"
     } else {
@@ -385,14 +385,14 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
     let cache = dir.join("inputs");
     fs::create_dir(&cache)?;
     let mut config = Config::default();
-    config.paths.larp_exe = runtime.join("vodka.exe");
+    config.paths.larp_exe = runtime.join("vicki.exe");
     fs::write(&config.paths.larp_exe, b"fixture")?;
-    config.paths.game_dir = env("VODKA_TEST_GAME_FOLDER")?;
+    config.paths.game_dir = env("VICKI_TEST_GAME_FOLDER")?;
     let ini = dir.join("launcher-config.json");
     let bytes = serde_json::to_vec(&config)?;
     fs::write(&ini, &bytes)?;
     let launcher = Launcher::new(dir.to_owned());
-    let settings = runtime.join("mods/six_mods/vehicles.json");
+    let settings = runtime.join("mods/vickimod/vehicles.json");
     fs::create_dir_all(settings.parent().unwrap())?;
     fs::write(&settings, b"player settings")?;
     let execute = |pkg: Package, cancel: &CancellationToken, report: &dyn Fn(&'static str)| {
@@ -413,16 +413,16 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
         )
     };
     let token = CancellationToken::new();
-    let log = |stage| eprintln!("Six Vehicles: {stage}");
+    let log = |stage| eprintln!("VIckiMOD Vehicles: {stage}");
     let core = execute(open("core")?, &token, &log)?;
     assert_eq!((core.installed, core.reused), (10, 0));
-    assert!(!runtime.join("mods/six_vehicles.asi").exists());
+    assert!(!runtime.join("mods/vickimod_vehicles.asi").exists());
     let pkg = open(selector)?;
     let tool = pkg.preview(&config)?.tool.unwrap();
     let expected = if cfg!(windows) {
-        "tools/six-logos.exe"
+        "tools/vickimod-logos.exe"
     } else {
-        "tools/six-logos"
+        "tools/vickimod-logos"
     };
     assert_eq!(tool.path, expected);
     let inputs = &pkg.plan.downloads;
@@ -430,8 +430,8 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
     fs::write(&logos, b"changed")?;
     let failure = execute(open(selector)?, &token, &log).unwrap_err();
     assert!(format!("{failure:#}").contains("Dependency"), "{failure:#}");
-    assert!(!runtime.join("mods/six_vehicles.asi").exists());
-    fs::copy(env("VODKA_TEST_LOGOS")?, &logos)?;
+    assert!(!runtime.join("mods/vickimod_vehicles.asi").exists());
+    fs::copy(env("VICKI_TEST_LOGOS")?, &logos)?;
     if let Some(path) = names.as_ref() {
         fs::copy(path, cache.join(&inputs[1].sha256))?;
     }
@@ -443,8 +443,8 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
         names.is_some()
     );
     assert!(data.join("real-car-logos-credits.txt").is_file());
-    assert!(runtime.join("mods/six_vehicles.asi").is_file());
-    assert!(!runtime.join("mods/six_interiors.asi").exists());
+    assert!(runtime.join("mods/vickimod_vehicles.asi").is_file());
+    assert!(!runtime.join("mods/vickimod_interiors.asi").exists());
     assert!(!runtime.join("tools").exists());
     assert_eq!(fs::read(&settings)?, b"player settings");
     assert_eq!(fs::read(&ini)?, bytes);
@@ -462,7 +462,7 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
     assert!(repair.replaced.is_empty());
     assert_eq!(
         repair.repaired,
-        ["mods/six_mods/vehicle-assets/labels.json"]
+        ["mods/vickimod/vehicle-assets/labels.json"]
     );
     assert!(repair.tool.is_some() && !repair.inputs.is_empty() && repair.reused_assets.is_empty());
     let fixed = execute(open(selector)?, &token, &log)?;
@@ -471,7 +471,7 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
     fs::create_dir_all(data.join("vehicle-assets/stream"))?;
     let user_cache = data.join("vehicle-assets/stream/preserve.bin");
     fs::write(&user_cache, b"session")?;
-    managed::tests::check_removal(&launcher, &runtime, "mods/six_vehicles.asi")?;
+    managed::tests::check_removal(&launcher, &runtime, "mods/vickimod_vehicles.asi")?;
     assert!(!missing.exists());
     assert_eq!(fs::read(user_cache)?, b"session");
     assert!(open(selector)?.preview(&config)?.tool.is_some());
@@ -480,7 +480,7 @@ fn check_six_vehicles(dir: &Path) -> Result<()> {
         e.unwrap()
             .file_name()
             .to_string_lossy()
-            .starts_with(".six-install-")
+            .starts_with(".vickimod-install-")
     }));
     Ok(())
 }

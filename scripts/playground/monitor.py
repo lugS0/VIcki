@@ -21,7 +21,7 @@ class Client:
         self.proc = proc
         self.serial = 0
         self.invoke("initialize", {"protocolVersion": bridge.VERSIONS[0], "capabilities": {},
-                                    "clientInfo": {"name": "six-monitor", "version": "1"}})
+                                    "clientInfo": {"name": "vickimod-monitor", "version": "1"}})
         self.invoke("notifications/initialized", {}, notification=True)
 
     def invoke(self, method, params, notification=False):
@@ -95,7 +95,7 @@ class Monitor:
             self.report.flush()
 
     def publish(self):
-        record = {"phase": self.phase, "session": os.environ["SIX_PLAYGROUND_SESSION"],
+        record = {"phase": self.phase, "session": os.environ["VICKIMOD_PLAYGROUND_SESSION"],
                   "seq": self.last_seq, "run": self.sessions, "utc_ms": bridge.now_ms(),
                   "last_completed": self.last_completed,
                   "actions": self.checked, "verdict": self.verdict, "locked": self.locked}
@@ -234,7 +234,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("report", type=Path)
     args = parser.parse_args()
-    session = os.environ.get("SIX_PLAYGROUND_SESSION", "")
+    session = os.environ.get("VICKIMOD_PLAYGROUND_SESSION", "")
     if not re.fullmatch("[a-fA-F0-9]{32}", session):
         parser.error("Validation session required")
     stop = threading.Event()
@@ -249,7 +249,7 @@ def main():
     with args.report.open("xb") as report, subprocess.Popen(
             [sys.executable, "-I", "-B", SCRIPT, "--root", args.root, "stdio"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            env=dict(os.environ, SIX_MONITOR_SESSION=session)) as proc:
+            env=dict(os.environ, VICKIMOD_MONITOR_SESSION=session)) as proc:
         try:
             monitor = Monitor(Client(proc), report, args.root)
             monitor.log("connected")

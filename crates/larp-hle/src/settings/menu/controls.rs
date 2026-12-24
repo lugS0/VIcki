@@ -123,8 +123,8 @@ fn entry(id: Id) -> (&'static str, &'static str, Field) {
             (label, about, NativeKey(c))
         }
         Id::NativeResetVodka => (
-            "Reset to VODKA PC preset",
-            "Restores all 933 native keymap actions in keymappings.xml to the VODKA PC preset.",
+            "Reset to VIcki PC preset",
+            "Restores all 933 native keymap actions in keymappings.xml to the VIcki PC preset.",
             NativeReset,
         ),
         Id::Profile => (

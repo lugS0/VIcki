@@ -28,7 +28,7 @@ class ReleaseTag(unittest.TestCase):
                     call("rev-parse", "--verify", "HEAD"),
                     call("rev-parse", "--verify", OTHER + "^{commit}"),
                     call("rev-parse", "--verify", "refs/tags/" + tag + "^{commit}"),
-                    call("merge-base", "--is-ancestor", SHA, "refs/remotes/origin/custom-pack"),
+                    call("merge-base", "--is-ancestor", SHA, "refs/remotes/origin/main"),
                 ])
 
     def test_unrelated_or_malformed_tag_fails_before_git(self):
@@ -43,25 +43,25 @@ class ReleaseTag(unittest.TestCase):
     def test_moved_or_unmerged_tag(self):
         failure = subprocess.CalledProcessError(1, "git")
         for answers, message in (([SHA, OTHER], "same commit"), ([SHA, SHA, OTHER], "same commit"),
-                                 ([SHA, SHA, SHA, failure], "custom-pack")):
+                                 ([SHA, SHA, SHA, failure], "main")):
             with patch.object(release, "git", side_effect=answers), self.assertRaisesRegex(ValueError, message):
                 release.checked_commit("v1.0.0", SHA, "1.0.0")
 
     def test_notes_preserve_markdown_and_exclude_old_versions(self):
-        text = ("# Changelog\n\n## 1.0.0-rc.1 - Six VODKA\n\n### Controls\n\n- A → B\n\n"
+        text = ("# Changelog\n\n## 1.0.0-rc.1 - VIcki\n\n### Controls\n\n- A → B\n\n"
                 "The following entries preserve the upstream VODKA history.\n\n## 0.8.1\nOld notes")
         notes = release.release_notes(text, "1.0.0-rc.1")
         self.assertIn("### Controls\n\n- A → B", notes)
         self.assertIn("/blob/v1.0.0-rc.1/docs/installation.md", notes)
-        self.assertIn("vodka-win64.zip", notes)
-        self.assertIn("vodka-linux-x86_64.tar.gz", notes)
+        self.assertIn("vicki-win64.zip", notes)
+        self.assertIn("vicki-linux-x86_64.tar.gz", notes)
         self.assertIn("/blob/v1.0.0-rc.1/linux/README.md#desktop-quick-start", notes)
         self.assertIn("Proton or Wine", notes)
         self.assertNotIn("Old notes", notes)
         self.assertNotIn("upstream VODKA history", notes)
 
     def test_do_not_publish_empty_or_stale_notes(self):
-        for text in ("## 1.0.0 - Six VODKA\n\n## 0.8.1\nOld", "## 0.8.1\nOld", "# Changelog"):
+        for text in ("## 1.0.0 - VIcki\n\n## 0.8.1\nOld", "## 0.8.1\nOld", "# Changelog"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 release.release_notes(text, "1.0.0")
 
@@ -74,7 +74,7 @@ class ReleaseTag(unittest.TestCase):
             version = release.set_version.synchronize(root, "7.6.5-rc.3")
             changelog = root / "CHANGELOG.md"
             changelog.write_text(changelog.read_text("utf-8").replace(
-                "## " + version + " - Six VODKA", "## " + version + " - Six VODKA\n\nFirst → Last"), "utf-8")
+                "## " + version + " - VIcki", "## " + version + " - VIcki\n\nFirst → Last"), "utf-8")
             out = root / "output"
             with patch.object(release, "ROOT", root), patch.dict(os.environ, GITHUB_OUTPUT=str(out)), \
                     patch.object(sys, "argv", ["release_tag.py", "v" + version, SHA]), \

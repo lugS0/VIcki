@@ -45,7 +45,7 @@ pub(super) unsafe fn discover(module: *mut c_void, name: String) {
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     // SAFETY: these trusted native modules stay resident until exit.
-    let p = unsafe { GetProcAddress(module, c"vodka_loose_v1".as_ptr().cast()) };
+    let p = unsafe { GetProcAddress(module, c"vicki_loose_v1".as_ptr().cast()) };
     if !p.is_null() {
         let query = unsafe { std::mem::transmute::<*mut c_void, Query>(p) };
         PROVIDERS
@@ -495,7 +495,7 @@ mod tests {
     #[test]
     #[ignore = "requires a trusted local loose metadata provider and an isolated profile"]
     fn local_loose_provider() {
-        let dll = std::path::PathBuf::from(std::env::var_os("VODKA_TEST_LOOSE_DLL").unwrap());
+        let dll = std::path::PathBuf::from(std::env::var_os("VICKI_TEST_LOOSE_DLL").unwrap());
         let mut textures = Vec::new();
         crate::mods::load_library(&dll, &mut textures).unwrap();
         let catalog = collect(std::mem::take(&mut *PROVIDERS.lock().unwrap()));

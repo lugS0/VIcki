@@ -1,7 +1,7 @@
 # Portwatch Port Decisions (Dropped, Deferred, and Scoped Items)
 
 - **Branch:** `feat/portwatch-perf-fidelity`
-- **Base:** `merge/v0.9.0` (`5d17fc3`, Six VODKA `custom-pack` + upstream `skuza-oss/vodka` `v0.9.0`), plus upstream `vodka v0.9.1` (`b97d1a94`) and `v0.9.2` (`330ec304`, merge commit `dc04df4a`) merged into `feat/portwatch-perf-fidelity`
+- **Base:** `merge/v0.9.0` (`5d17fc3`, VIcki `pre-rename development branch` + upstream `skuza-oss/vodka` `v0.9.0`), plus upstream `vodka v0.9.1` (`b97d1a94`) and `v0.9.2` (`330ec304`, merge commit `dc04df4a`) merged into `feat/portwatch-perf-fidelity`
 - **Reference distros evaluated:**
   - `PengVIn 0.3.1` (`rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b` — Linux + AMD Vulkan/RADV)
   - `larp-more-better v0.8.1` (`github.com/larp-more-better/larp-more-better` — Windows D3D12)
@@ -15,8 +15,8 @@ This document records every commit/feature that was **dropped**, **deferred**, *
 
 | Feature / Module | Source | Reason |
 |---|---|---|
-| `BOGDY_ASYNC_SAVES` (`xgamesave.rs`) | `victory-bogdy-engine` | **Deferred until post-merge** to avoid merge conflicts with active parallel mod-saves work (`xgamesave.rs`, `slot_trace.rs`, `mod_saves.rs`) on `custom-pack`. |
-| `larp-weather` | `larp-more-better` | Conflicts with Six Core weather mod and `apps/larp/src/weather.rs` / `weather/clock.rs`. |
+| `BOGDY_ASYNC_SAVES` (`xgamesave.rs`) | `victory-bogdy-engine` | **Deferred until post-merge** to avoid merge conflicts with active parallel mod-saves work (`xgamesave.rs`, `slot_trace.rs`, `mod_saves.rs`) on `pre-rename development branch`. |
+| `larp-weather` | `larp-more-better` | Conflicts with VIckiMOD Core weather mod and `apps/larp/src/weather.rs` / `weather/clock.rs`. |
 
 ---
 
@@ -128,15 +128,15 @@ This item is **worth keeping as a dedicated follow-up quality/architecture task*
   - `ec735fc`: reconciled all 13 missing `v0.9.0` F10 menu rows in `settings/menu/catalog.rs`
   - `6eac30d` + `0cedf9b`: RT local shadows unpack/composite HLSL compute shaders, real D3D12 compute dispatch, and title hooks (`LARP_RT_LOCAL_SHADOWS_COMPOSITE`)
   - `2b37931`: RDNA 4 FSR frame generation swap-chain proxy and hudless capture (`LARP_FSR_FG_PROXY`, `LARP_FSR_FG_PROXY_HUDLESS`, `LARP_FSR_FG_PACING_TUNING`, `LARP_FSR_HUDLESS`)
-- **Upstream `vodka v0.9.2` (`dc04df4a`):** 2-parent merge of `v0.9.2` (`330ec304`) with two-stage flat FPS limiter/pacer, low-memory reservation, NVIDIA+Wine raw reflections stability, DLSS SR/RR split presets, display/window placement, and dual-channel RAM warning while preserving `custom-pack` native KBM/DualSense/Six Mods.
+- **Upstream `vodka v0.9.2` (`dc04df4a`):** 2-parent merge of `v0.9.2` (`330ec304`) with two-stage flat FPS limiter/pacer, low-memory reservation, NVIDIA+Wine raw reflections stability, DLSS SR/RR split presets, display/window placement, and dual-channel RAM warning while preserving `pre-rename development branch` native KBM/DualSense/VIckiMOD.
 - **`gamingwithhomie/larp` Audit & Ports:**
   - **Ported:** `#5559` (`37cda4e6`, native `insertq` SSE2 thunking, `LARP_PATCH_INSERTQ`), `#5576` (`709ed7bd`, `twin_copy_indices` subresource range clamp).
   - **Skipped:** `#5575` (`abc.rs` `byte & 0xfc != 0` already present), `#5577` (`xma.rs` has no `Decoder::resume`), `#5572` (`xgamesave` test isolation).
   - **Deferred (follow-up audit):** `#5561` (`shadow.rs` `CARDED`), `#5567` (`replay.rs` bounds), `#5573` (`allocators.rs` thread-affine pool; adapt for 3 kinds + `RETIRE_AFTER_WINE` + `carriers`), `#5584` (`agility.rs` PE export bounds), `#5591` (`wcheap.rs` write-lock balance).
 
-## Integration with Six VODKA
+## Integration with VIcki
 
-The Six launcher keeps manual updates on the fork. For benchmarking on
+The VIcki launcher keeps manual updates on the fork. For benchmarking on
 Windows, place `virage-v0.7.3.post1-win-x64.zip` under `benchmark-tools`
 beside the launcher. The launcher checks the archive's SHA-256 before
 extracting it. It can reuse a complete local installation. The benchmark
@@ -153,5 +153,5 @@ changes have been measured.
 
 Before packaging, follow the [shader cache procedure](../development/shader-cache.md).
 Generate checked translation tables with a release host, compare each
-vendor's digests, rebuild and run `vodka.exe shader-key`. Verify preparation
+vendor's digests, rebuild and run `vicki.exe shader-key`. Verify preparation
 and a separate warm restart on a copied profile. Preserve the player's caches.

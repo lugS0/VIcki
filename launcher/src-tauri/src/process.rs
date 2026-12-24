@@ -100,7 +100,7 @@ impl Line {
         if kind != Kind::Play || self.source != "stderr" {
             return None;
         }
-        let marker = self.text.strip_prefix("VODKA_MOD_SAVE_")?;
+        let marker = self.text.strip_prefix("VICKI_MOD_SAVE_")?;
         match marker.split_ascii_whitespace().next()? {
             "WARNING" => Some(ModSaveIssue::Warning),
             "BLOCKED" => Some(ModSaveIssue::Blocked),

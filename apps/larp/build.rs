@@ -34,10 +34,12 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/shader_output.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        println!("cargo:rustc-link-arg-bins=/EXPORT:vodka_native_asset_status_v1");
+        #[cfg(windows)]
+        embed_icon();
+        println!("cargo:rustc-link-arg-bins=/EXPORT:vicki_native_asset_status_v1");
         #[cfg(feature = "playground-camera")]
         for export in ["look", "gesture", "interaction", "native_crate"] {
-            println!("cargo:rustc-link-arg-bins=/EXPORT:vodka_playground_{export}_v1");
+            println!("cargo:rustc-link-arg-bins=/EXPORT:vicki_playground_{export}_v1");
         }
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
@@ -89,6 +91,10 @@ fn dxc() -> PathBuf {
     if let Some(named) = std::env::var_os("DXC").filter(|d| !d.is_empty()) {
         return named.into();
     }
+    kit_tool("dxc")
+}
+
+fn kit_tool(name: &str) -> PathBuf {
     #[cfg(windows)]
     {
         let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
@@ -96,7 +102,7 @@ fn dxc() -> PathBuf {
             .into_iter()
             .flatten()
             .flatten()
-            .map(|version| version.path().join("x64").join("dxc.exe"))
+            .map(|version| version.path().join("x64").join(format!("{name}.exe")))
             .filter(|exe| exe.is_file())
             .collect();
         found.sort();
@@ -104,7 +110,25 @@ fn dxc() -> PathBuf {
             return newest;
         }
     }
-    "dxc".into()
+    name.into()
+}
+
+#[cfg(windows)]
+fn embed_icon() {
+    const ICON: &str = "../../launcher/src-tauri/icons/icon.ico";
+    println!("cargo:rerun-if-changed={ICON}");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let rc = out.join("vicki.rc");
+    let res = out.join("vicki.res");
+    std::fs::write(&rc, format!("1 ICON \"{ICON}\"\n")).unwrap();
+    let status = Command::new(kit_tool("rc"))
+        .args(["/nologo", "/fo"])
+        .arg(&res)
+        .arg(rc)
+        .status()
+        .expect("run Windows SDK resource compiler");
+    assert!(status.success(), "could not embed VIcki icon");
+    println!("cargo:rustc-link-arg-bins={}", res.display());
 }
 
 /// One file compiled; written beside the output and renamed, so a reader

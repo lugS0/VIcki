@@ -1,4 +1,4 @@
-//! Only the reviewed Six Mods family can use these operations. Reopen the
+//! Only the reviewed VIckiMOD family can use these operations. Reopen the
 //! receipt, executable package and destinations at each approval boundary.
 pub(crate) mod commands;
 mod receipt;
@@ -23,9 +23,9 @@ use transaction::Change;
 pub(super) const INTERIORS: &str = "interiors/catalog";
 pub(super) const LOGOS: &str = "vehicles/real-car-logos";
 const NAMES: &str = "vehicles/real-car-logos/names";
-const DATA: &str = "mods/six_mods/";
-pub(super) const CATALOG: &str = "mods/six_mods/catalog/generated/interiors_catalog.json";
-const VEHICLES: &str = "mods/six_mods/vehicle-assets/";
+const DATA: &str = "mods/vickimod/";
+pub(super) const CATALOG: &str = "mods/vickimod/catalog/generated/interiors_catalog.json";
+const VEHICLES: &str = "mods/vickimod/vehicle-assets/";
 
 fn hash(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -53,7 +53,7 @@ fn component_id(choice: &str) -> &str {
 fn asset(path: &str) -> Option<&'static str> {
     match path {
         CATALOG => Some(INTERIORS),
-        "mods/six_mods/vehicle-textures.six" | "mods/six_mods/real-car-logos-credits.txt" => {
+        "mods/vickimod/vehicle-textures.vickimod" | "mods/vickimod/real-car-logos-credits.txt" => {
             Some(LOGOS)
         }
         path if path.starts_with(VEHICLES) => Some(LOGOS),
@@ -268,7 +268,7 @@ impl Snapshot {
                 .selections
                 .iter()
                 .all(|s| choices.contains(s) || kept.contains(s)),
-            "Keep all installed components and options selected when updating Six Mods."
+            "Keep all installed components and options selected when updating VIckiMOD."
         );
         ensure!(
             !plan.includes("vehicles")
@@ -517,7 +517,7 @@ impl Snapshot {
             .paths
             .len()
             .checked_sub(installed)
-            .context("Unexpected Six Mods outputs.")?;
+            .context("Unexpected VIckiMOD outputs.")?;
         receipt::publish(
             &preview.runtime,
             &staged.root,
@@ -543,8 +543,8 @@ impl Snapshot {
                     .strip_suffix(".off")
                     .or_else(|| name.strip_suffix(".disabled"))
                     .unwrap_or(&name);
-                if base.starts_with("six_")
-                    && base != "six_core.dll"
+                if base.starts_with("vickimod_")
+                    && base != "vickimod_core.dll"
                     && (base.ends_with(".asi") || base.ends_with(".dll"))
                 {
                     let path = format!("mods/{base}");
@@ -554,7 +554,7 @@ impl Snapshot {
                             f.owned && self.files[&path].sha256.as_ref() == Some(&f.sha256)
                         })
                     {
-                        unmanaged.insert(base[4..base.len() - 4].to_owned());
+                        unmanaged.insert(base["vickimod_".len()..base.len() - 4].to_owned());
                     }
                 }
             }
@@ -569,7 +569,7 @@ impl Snapshot {
         work: &Path,
         cancel: &CancellationToken,
     ) -> Result<Removed> {
-        let record = self.record.as_ref().context("Six Mods is not installed.")?;
+        let record = self.record.as_ref().context("VIckiMOD is not installed.")?;
         let mut seen = BTreeSet::new();
         ensure!(
             !plugins.is_empty()
@@ -599,7 +599,7 @@ impl Snapshot {
         work: &Path,
         cancel: &CancellationToken,
     ) -> Result<Removed> {
-        let record = self.record.as_ref().context("Six Mods is not installed.")?;
+        let record = self.record.as_ref().context("VIckiMOD is not installed.")?;
         let mut targets = BTreeSet::new();
         ensure!(!plugins.is_empty(), "Select at least one installed plugin.");
         for id in plugins {
@@ -633,7 +633,7 @@ impl Snapshot {
         work: &Path,
         cancel: &CancellationToken,
     ) -> Result<Removed> {
-        let mut record = self.record.context("Six Mods is not installed.")?;
+        let mut record = self.record.context("VIckiMOD is not installed.")?;
         let mut changes = vec![];
         let mut kept = 0;
         let mut retained = BTreeSet::new();
@@ -648,7 +648,7 @@ impl Snapshot {
                 .as_ref()
                 .is_none_or(|(_, paths)| paths.contains(path) || asset(path).is_some_and(selected))
         };
-        let recipe = mod_plan::inspect(super::trust::SIX_MODS)?;
+        let recipe = mod_plan::inspect(super::trust::VICKIMOD)?;
         let core: BTreeSet<_> = recipe
             .package_files()
             .filter(|(id, _)| *id == "core")
@@ -713,7 +713,7 @@ pub(super) fn payload(archive: &[u8], plan: &Plan) -> Result<BTreeMap<String, St
         let mut hash = Sha256::new();
         ensure!(
             io::copy(&mut file.take(len + 1), &mut hash)? == len,
-            "Invalid Six Mods package file."
+            "Invalid VIckiMOD package file."
         );
         hashes.insert(to.into(), format!("{:x}", hash.finalize()));
     }

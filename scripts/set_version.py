@@ -1,4 +1,4 @@
-"""Check or update Six VODKA metadata with Python 3.11+. No builds, tags or Git writes."""
+"""Check or update VIcki metadata with Python 3.11+. No builds, tags or Git writes."""
 import argparse
 import json
 from pathlib import Path
@@ -27,7 +27,7 @@ def validate_version(version):
 
 def metadata(text):
     data = tomllib.loads(text)
-    if data["project"]["name"] != "Six VODKA" or data["upstream"]["name"] != "VODKA":
+    if data["project"]["name"] != "VIcki" or data["upstream"]["name"] != "VODKA":
         raise ValueError("Unexpected project or upstream name in version.toml")
     validate_version(data["upstream"]["version"])
     if not re.fullmatch(rf"{NUMBER}(?:\.{NUMBER}){{3}}", data["compatibility"]["game"]):
@@ -106,7 +106,7 @@ def synchronize(root, requested=None):
         if version in HEADING.findall(history):
             raise ValueError(f"CHANGELOG.md already contains {version} in its history")
         newline = "\r\n" if "\r\n" in history else "\n"
-        heading = f"## {version} - Six VODKA{newline}{newline}"
+        heading = f"## {version} - VIcki{newline}{newline}"
         updated["CHANGELOG.md"] = history[:first.start()] + heading + history[first.start():]
 
     validate(updated)
@@ -126,14 +126,14 @@ def synchronize(root, requested=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("version", nargs="?", help="Six version, optionally prefixed with v")
+    mode.add_argument("version", nargs="?", help="VIcki version, optionally prefixed with v")
     mode.add_argument("--check", action="store_true", help="verify without modifying files")
     args = parser.parse_args()
     try:
         version = synchronize(ROOT, args.version)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
-    print(f"Six VODKA v{version} versions match.")
+    print(f"VIcki v{version} versions match.")
 
 
 if __name__ == "__main__":

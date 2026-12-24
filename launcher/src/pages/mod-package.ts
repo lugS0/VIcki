@@ -6,7 +6,7 @@ import {
   ModPackage, components, indexFile, progressContent, renderPackage, selectionSummary,
   type InstallPreview, type InstallProgress, type InstallResult,
   type ManagedStatus, type RemovalResult,
-  type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary, type SixPackages, type SixUpdate,
+  type ModPlan, type ModProgress, type ModReview, type ModSources, type ModSummary, type VickiModPackages, type VickiModUpdate,
 } from '../mod-package'
 import { el, formatDuration } from '../render'
 import { state } from '../state'
@@ -57,19 +57,19 @@ export function renderModPackage(busy: boolean) {
   if (current) return renderPackage(current, busy)
 }
 
-type Release = { manifestPath: string; packagePath: string; review: ModReview; notes: string; update: SixUpdate | null }
+type Release = { manifestPath: string; packagePath: string; review: ModReview; notes: string; update: VickiModUpdate | null }
 
 // Discard the old selections and approvals. Refresh local state only, leaving
 // the next GitHub check to an explicit click.
 function installationChanged() {
   current = new ModPackage()
-  current.error = t('The Six Mods download plan changed. Review the packages again.')
+  current.error = t('The VIckiMOD download plan changed. Review the packages again.')
   return loadManaged(current)
 }
 
 // Compare the active installation shown before discovery with the receipt
 // the backend used. A generated-data-only receipt is not an active install.
-function matchesInstallation(managed: ManagedStatus | undefined, update: SixUpdate | null, review: ModReview) {
+function matchesInstallation(managed: ManagedStatus | undefined, update: VickiModUpdate | null, review: ModReview) {
   if (!managed?.selections.length) return update === null
   if (!update || update.receiptSha256 !== managed.receiptSha256 || update.installedVersion !== managed.version) return false
   const ids = managed.selections.filter(key => !key.includes('/'))
@@ -91,17 +91,17 @@ async function browse(session: ModPackage) {
   session.error = undefined
   redraw('mod-pkg-cancel')
   try {
-    const release = await invoke<Release | null>('discover_six_mods')
+    const release = await invoke<Release | null>('discover_vickimod')
     if (session !== current || id !== revision) return
     if (!release) {
-      session.error = t('No compatible Six Mods release is available.')
+      session.error = t('No compatible VIckiMOD release is available.')
       return
     }
     const { manifestPath, packagePath, review: next } = release
     const dir = packagePath.slice(0, -indexFile.length)
-    if (!/[\\/]$/.test(dir) || packagePath !== dir + indexFile || manifestPath !== dir + 'vodka-mod.json' ||
-      next.catalog.id !== 'six-mods' || next.trust !== 'signed' || !next.indexSha256 || !/^[a-f0-9]{64}$/.test(next.indexSha256)) {
-      throw new Error(t('Only approved Six Mods packages can be installed.'))
+    if (!/[\\/]$/.test(dir) || packagePath !== dir + indexFile || manifestPath !== dir + 'vicki-mod.json' ||
+      next.catalog.id !== 'vickimod' || next.trust !== 'signed' || !next.indexSha256 || !/^[a-f0-9]{64}$/.test(next.indexSha256)) {
+      throw new Error(t('Only approved VIckiMOD packages can be installed.'))
     }
     if (!matchesInstallation(session.managed, release.update, next) || typeof release.notes !== 'string') {
       return installationChanged()
@@ -129,11 +129,11 @@ function packageSelections(session: ModPackage) {
   return { indexSha256: session.remoteIndex, selections: [...session.selections] }
 }
 
-function checkedPackages(session: ModPackage, plan: SixPackages) {
+function checkedPackages(session: ModPackage, plan: VickiModPackages) {
   const selected = new Set(['core', ...[...session.selections].map(s => s.split('/')[0])])
   let bytes = 0
   for (const pkg of plan.packages) {
-    if (!selected.delete(pkg.id) || pkg.file !== `six-${pkg.id}-win64.zip` || !/^[a-f0-9]{64}$/.test(pkg.sha256) ||
+    if (!selected.delete(pkg.id) || pkg.file !== `vickimod-${pkg.id}-win64.zip` || !/^[a-f0-9]{64}$/.test(pkg.sha256) ||
       !Number.isSafeInteger(pkg.bytes) || pkg.bytes <= 0 || typeof pkg.cached !== 'boolean') return false
     if (!pkg.cached) bytes += pkg.bytes
   }
@@ -154,7 +154,7 @@ async function review(session: ModPackage, discovered?: ModReview) {
       const next = discovered ?? await invoke<ModReview>('review_mod_package', { manifestPath, packagePath })
       if (!valid()) return
       if (session.remoteIndex && (next.indexSha256 !== session.remoteIndex || next.trust !== 'signed' ||
-        next.catalog.id !== 'six-mods' || !matchesInstallation(session.managed, session.update, next) ||
+        next.catalog.id !== 'vickimod' || !matchesInstallation(session.managed, session.update, next) ||
         (session.previousManifest && session.previousManifest !== next.manifest))) {
         throw new Error(t('The required tools or files changed. Review your selection again.'))
       }
@@ -174,7 +174,7 @@ async function review(session: ModPackage, discovered?: ModReview) {
     if (!session.selections.size) { cancelStatus(); return }
     if (session.remoteIndex) {
       statusRequest = id
-      const packages = await invoke<SixPackages>('plan_six_packages', packageSelections(session))
+      const packages = await invoke<VickiModPackages>('plan_vickimod_packages', packageSelections(session))
       if (!valid()) return
       if (!checkedPackages(session, packages)) {
         throw new Error(t('The required tools or files changed. Review your selection again.'))
@@ -229,7 +229,7 @@ async function choose(session: ModPackage, key: string) {
     multiple: false,
     filters: file ? undefined : key === 'zip'
       ? [{ name: `ZIP / ${indexFile}`, extensions: ['zip', 'json'] }]
-      : [{ name: catalog ? 'interiors_catalog.json' : 'vodka-mod.json', extensions: ['json'] }],
+      : [{ name: catalog ? 'interiors_catalog.json' : 'vicki-mod.json', extensions: ['json'] }],
   })
   if (typeof path !== 'string' || id !== revision || current !== session || session.batch || session.confirmation) return
   if (catalog) {
@@ -296,7 +296,7 @@ async function downloadPackages(session: ModPackage) {
   const approvedDownloads = session.packages.packages.filter(p => !p.cached).map(p => p.sha256)
   const { batch, onProgress } = startTransfer(session)
   try {
-    await invoke('download_six_packages', { ...packageSelections(session), approvedDownloads, batch, onProgress })
+    await invoke('download_vickimod_packages', { ...packageSelections(session), approvedDownloads, batch, onProgress })
     if (session.canceling) {
       invalidate(session, 'Mod dependency transfer canceled.')
       return
@@ -360,7 +360,7 @@ async function previewInstall(session: ModPackage) {
     }
     if (index ? preview.trust !== 'signed' || preview.packageSha256 !== index
       : preview.trust !== 'pinned' && preview.trust !== 'signed') {
-      throw new Error(t('Only approved Six Mods packages can be installed.'))
+      throw new Error(t('Only approved VIckiMOD packages can be installed.'))
     }
     const plan = session.plan!
     const reused = plan.reusedAssets ?? []

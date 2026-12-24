@@ -38,8 +38,8 @@ fn opted_in(flag: Option<&str>, session: Option<&str>) -> bool {
 
 pub(super) fn requested() -> bool {
     if !opted_in(
-        std::env::var("SIX_MERCHANT_TRACE").ok().as_deref(),
-        std::env::var("SIX_PLAYGROUND_SESSION").ok().as_deref(),
+        std::env::var("VICKIMOD_MERCHANT_TRACE").ok().as_deref(),
+        std::env::var("VICKIMOD_PLAYGROUND_SESSION").ok().as_deref(),
     ) {
         return false;
     }
@@ -53,8 +53,8 @@ pub(super) fn requested() -> bool {
     [
         ("LARP_MODS_DIR", "mods"),
         ("LARP_DATA_DIR", "data"),
-        ("VODKA_VALIDATION_MODS_DIR", "mods"),
-        ("VODKA_VALIDATION_DATA_DIR", "data"),
+        ("VICKI_VALIDATION_MODS_DIR", "mods"),
+        ("VICKI_VALIDATION_DATA_DIR", "data"),
     ]
     .iter()
     .all(|(key, dir)| {

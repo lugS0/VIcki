@@ -209,13 +209,13 @@ fn compressed_reads_and_recovery_see_identical_replacements() {
 /// Run explicitly in an isolated profile with a trusted provider and a
 /// matching texture pool. Never scan the player's installed mod directory.
 #[test]
-#[ignore = "requires VODKA_TEST_TEXTURE_DLL and VODKA_TEST_TEXTURE_POOL"]
+#[ignore = "requires VICKI_TEST_TEXTURE_DLL and VICKI_TEST_TEXTURE_POOL"]
 fn local_texture_provider() {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 
-    let dll = std::fs::canonicalize(std::env::var_os("VODKA_TEST_TEXTURE_DLL").unwrap()).unwrap();
-    let path = std::path::PathBuf::from(std::env::var_os("VODKA_TEST_TEXTURE_POOL").unwrap());
+    let dll = std::fs::canonicalize(std::env::var_os("VICKI_TEST_TEXTURE_DLL").unwrap()).unwrap();
+    let path = std::path::PathBuf::from(std::env::var_os("VICKI_TEST_TEXTURE_POOL").unwrap());
     let wide: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: this explicit local test requires a trusted native mod and
     // keeps it resident for the rest of the test process.

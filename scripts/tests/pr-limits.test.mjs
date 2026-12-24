@@ -157,7 +157,7 @@ test('distinguish a delayed PR timestamp from a genuine reply', () => {
   assert.deepEqual(limits.plan(lag, false, [conflict, reminder, reply], 168 * hour), [])
 })
 
-test('only explicit Six release tags can start automation on custom-pack', () => {
+test('only explicit VIcki release tags can start automation on main', () => {
   const github = new URL('../../.github/', import.meta.url)
   const workflows = new URL('workflows/', github)
   const files = existsSync(workflows) ? readdirSync(workflows, { recursive: true }) : []
@@ -210,7 +210,7 @@ test('Linux reuses the verified Windows build and both archives gate publication
   assert.match(linux, /ref: \$\{\{ needs\.build\.outputs\.commit \}\}/)
   assert.match(linux, /VODKA_BUILD_ID: \$\{\{ needs\.build\.outputs\.build_id \}\}/)
   assert.match(linux, /artifact-ids: \$\{\{ needs\.build\.outputs\.artifact \}\}/)
-  assert.match(linux, /sha256sum vodka-win64\.zip[\s\S]*linux\/build-native\.sh[\s\S]*linux\/package\.py/)
+  assert.match(linux, /sha256sum vicki-win64\.zip[\s\S]*linux\/build-native\.sh[\s\S]*linux\/package\.py/)
   assert.match(linux, /native_smoke\.py[\s\S]*--release "\$portable" "\$archive"[\s\S]*actions\/upload-artifact/)
   assert.match(publish, /artifact-ids: \$\{\{ needs\.linux\.outputs\.artifact \}\}/)
   assert.match(publish, /\$linuxHash -cne \$env:LINUX_SHA256/)

@@ -68,12 +68,12 @@ fn old_zip_requires_new_pin_and_is_copied_independently() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Set VODKA_TEST_SPLIT_RELEASE and VODKA_TEST_SPLIT_UPDATE to two signed releases with some unchanged ZIPs"]
+#[ignore = "Set VICKI_TEST_SPLIT_RELEASE and VICKI_TEST_SPLIT_UPDATE to two signed releases with some unchanged ZIPs"]
 fn offline_release_update() -> Result<()> {
     let source =
-        PathBuf::from(std::env::var_os("VODKA_TEST_SPLIT_RELEASE").context("Missing old release")?);
+        PathBuf::from(std::env::var_os("VICKI_TEST_SPLIT_RELEASE").context("Missing old release")?);
     let target =
-        PathBuf::from(std::env::var_os("VODKA_TEST_SPLIT_UPDATE").context("Missing update")?);
+        PathBuf::from(std::env::var_os("VICKI_TEST_SPLIT_UPDATE").context("Missing update")?);
     let root = tempfile::tempdir()?;
     let cancel = CancellationToken::new();
     let first = prepare(
@@ -85,7 +85,7 @@ fn offline_release_update() -> Result<()> {
     let old = first.review.package_pins();
     let choices = mod_plan::index::PACKAGES.map(str::to_owned);
     for id in &choices {
-        let file = format!("six-{id}-win64.zip");
+        let file = format!("vickimod-{id}-win64.zip");
         fs::copy(source.join(&file), first.package_path.with_file_name(&file))?;
     }
     // Legacy receipts only include the verified index digest.

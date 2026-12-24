@@ -195,14 +195,14 @@ pub fn inspect(text: &str) -> Result<Manifest> {
 
 pub fn plan(text: &str, selections: &[String]) -> Result<Plan> {
     let host = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    resolve(inspect(text)?, selections, &host, env!("SIX_GAME_VERSION"))
+    resolve(inspect(text)?, selections, &host, env!("VICKI_GAME_VERSION"))
 }
 
 fn resolve(manifest: Manifest, selections: &[String], host: &str, game: &str) -> Result<Plan> {
     resolve_inner(manifest, selections, host, game, false)
 }
 
-/// Only for the verified Six Mods installer. On Linux, defer the Windows
+/// Only for the verified VIckiMOD installer. On Linux, defer the Windows
 /// importer check until the installer has compared the complete inventory.
 /// This does not authorize running the importer or fetching its inputs.
 pub fn plan_for_reuse(text: &str, selections: &[String]) -> Result<Plan> {
@@ -211,7 +211,7 @@ pub fn plan_for_reuse(text: &str, selections: &[String]) -> Result<Plan> {
         inspect(text)?,
         selections,
         &host,
-        env!("SIX_GAME_VERSION"),
+        env!("VICKI_GAME_VERSION"),
         true,
     )
 }

@@ -1,4 +1,5 @@
 import type { BenchmarkRun, BenchmarkSummary } from '../../api/benchmark'
+import { DEFAULT_PRESET } from '../../palette'
 import virageIcon from '../../assets/virage-icon.png'
 
 export interface ReportLocale {
@@ -29,15 +30,16 @@ function fpsAt(ms: number): number {
 function palette() {
   const style = getComputedStyle(document.documentElement)
   const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback
+  const color = (key: string) => token('--' + key, DEFAULT_PRESET.tokens[key])
   return {
-    bg: token('--bg', '#0c0b0a'),
-    raised: token('--bg-elevated', '#141210'),
-    surface: token('--surface', '#1c1917'),
-    border: token('--border', '#2a2522'),
-    fg: token('--fg', '#f5f2ee'),
-    muted: token('--fg-muted', '#a89f96'),
-    subtle: token('--fg-subtle', '#736a62'),
-    accent: token('--accent', '#f97316'),
+    bg: color('bg'),
+    raised: color('bg-elevated'),
+    surface: color('surface'),
+    border: color('border'),
+    fg: color('fg'),
+    muted: color('fg-muted'),
+    subtle: color('fg-subtle'),
+    accent: color('accent'),
     display: token('--font-display', '"Segoe UI Variable Display", "Segoe UI", sans-serif'),
     sans: token('--font-sans', '"Segoe UI", sans-serif'),
   }
@@ -98,7 +100,7 @@ export async function renderReport(
   ctx.fillStyle = theme.accent
   ctx.fillRect(0, 0, WIDTH, 4)
 
-  // Header: VODKA's mark and name, then the title.
+  // Header: VIcki's mark and name, then the title.
   const mark = 56
   // The same mark as the launcher title bar: a rounded square with the V cut out.
   ctx.save()
@@ -111,7 +113,7 @@ export async function renderReport(
   ctx.fill(square, 'evenodd')
   ctx.restore()
   const headX = MARGIN + mark + 14
-  text('VODKA', headX, 66, `700 30px ${theme.display}`, theme.fg)
+  text('VIcki', headX, 66, `700 30px ${theme.display}`, theme.fg)
   text(`${locale.title} · ${locale.track}`, headX, 96, `600 20px ${theme.display}`, theme.muted)
 
   // Run cards on the left.
@@ -133,7 +135,7 @@ export async function renderReport(
     text(`${locale.number(fps)} FPS`, x, y + 74, `700 32px ${theme.display}`, color)
     text(`P95  ${locale.number(p95)} ms`, x + 260, y + 72, `600 18px ${theme.sans}`, theme.fg)
     text(`P99  ${locale.number(p99)} ms`, x + 450, y + 72, `600 18px ${theme.sans}`, theme.fg)
-    const meta = [`VODKA ${run.vodka}`, `VIrage ${run.virage}`, ...(run.adapter ? [run.adapter] : [])]
+    const meta = [`VIcki ${run.vodka}`, `VIrage ${run.virage}`, ...(run.adapter ? [run.adapter] : [])]
     // Shrink the type until the settings and versions fit the card: nothing is cut.
     let size = 16
     let settings: string[] = []

@@ -27,7 +27,7 @@ static TRACE: std::sync::OnceLock<std::collections::BTreeSet<(u32, u32)>> =
     std::sync::OnceLock::new();
 
 pub(super) unsafe fn install(base: usize) -> bool {
-    if let Ok(values) = std::env::var("VODKA_STREAM_TRACE") {
+    if let Ok(values) = std::env::var("VICKI_STREAM_TRACE") {
         let _ = TRACE.set(
             values
                 .split(',')
@@ -378,9 +378,9 @@ mod tests {
     #[test]
     #[ignore = "requires a trusted local provider and an isolated profile"]
     fn local_asset_provider() {
-        let dll = std::path::PathBuf::from(std::env::var_os("VODKA_TEST_ASSET_DLL").unwrap());
+        let dll = std::path::PathBuf::from(std::env::var_os("VICKI_TEST_ASSET_DLL").unwrap());
         let cases =
-            std::fs::read_to_string(std::env::var_os("VODKA_TEST_ASSET_CASES").unwrap()).unwrap();
+            std::fs::read_to_string(std::env::var_os("VICKI_TEST_ASSET_CASES").unwrap()).unwrap();
         let mut textures = Vec::new();
         crate::mods::load_library(&dll, &mut textures).unwrap();
         let providers = std::mem::take(&mut *super::super::PROVIDERS.lock().unwrap());

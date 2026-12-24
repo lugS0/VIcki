@@ -109,7 +109,7 @@ pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> b
                 return false;
             }
             if s.menu.armed {
-                let done = if id == Id::NativeResetVodka { "Keymap reset to VODKA PC." } else { "Mouse and keyboard reset." };
+                let done = if id == Id::NativeResetVodka { "Keymap reset to VIcki PC." } else { "Mouse and keyboard reset." };
                 let result = controls::reset(s, id);
                 s.menu.report(result, done);
             }

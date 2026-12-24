@@ -1,6 +1,6 @@
 //! Standalone plugin. The optional `enabled` boolean defaults to true.
 use std::ffi::c_void;
-use vodka_mod_api::{Host, HostV1, LOG_INFO, OK, READY, SHUTDOWN, UNAVAILABLE};
+use vicki_mod_api::{Host, HostV1, LOG_INFO, OK, READY, SHUTDOWN, UNAVAILABLE};
 
 unsafe extern "system" fn on_event(user: *mut c_void, event: u32) {
     // SAFETY: initialization passed the immutable host table, live through shutdown.
@@ -15,9 +15,9 @@ unsafe extern "system" fn on_event(user: *mut c_void, event: u32) {
 }
 
 /// # Safety
-/// VODKA supplies a valid host and context through the final event.
+/// VIcki supplies a valid host and context through the final event.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn vodka_plugin_init_v1(raw: *const HostV1) -> bool {
+pub unsafe extern "system" fn vicki_plugin_init_v1(raw: *const HostV1) -> bool {
     let Ok(host) = (unsafe { Host::from_raw(raw) }) else {
         return false;
     };

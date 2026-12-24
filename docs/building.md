@@ -1,6 +1,6 @@
-# Build Six VODKA from source
+# Build VIcki from source
 
-The main development branch is `custom-pack`. The instructions below produce the Windows runtime and launcher. You can build and run the checks without game files or a Six Mods checkout.
+The default branch is `main`. The instructions below produce the Windows runtime and launcher. You can build and run the checks without game files or a VIckiMOD checkout.
 
 ## Windows prerequisites
 
@@ -20,15 +20,15 @@ The Windows SDK can update DXC without changing its install path. A different co
 Open PowerShell in a development directory. For an existing clean checkout, skip the first two commands. Use a fresh checkout when changing compilers so a previous build's shader files cannot be reused.
 
 ```powershell
-git clone --branch custom-pack https://github.com/lugS0/six-vodka.git
-Set-Location six-vodka
+git clone --branch main https://github.com/lugS0/VIcki.git
+Set-Location VIcki
 $env:DXC = .\scripts\install-release-dxc.ps1 -Destination (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 .\scripts\build-public.ps1
 ```
 
-The [public build](../scripts/build-public.ps1) uses a clean checkout and the existing [release builder](../scripts/build-release.ps1). It installs the locked frontend dependencies, builds the UI, compiles `vodka.exe` for x86-64-v3 and packages the launcher as `vodka-launcher.exe`. Both binaries must carry the same fresh build ID. The public build remaps compiler paths, skips NSIS and removes stale installer and Linux archives from the checkout's `dist/` folder.
+The [public build](../scripts/build-public.ps1) uses a clean checkout and the existing [release builder](../scripts/build-release.ps1). It installs the locked frontend dependencies, builds the UI, compiles `vicki.exe` for x86-64-v3 and packages the launcher as `vicki-launcher.exe`. Both binaries must carry the same fresh build ID. The public build remaps compiler paths, skips NSIS and removes stale installer and Linux archives from the checkout's `dist/` folder.
 
-The two public files are **`dist/vodka-win64.zip`** and **`dist/SHA256SUMS.txt`**. The matching folder `dist/vodka-win64/` is for inspection. The ZIP contains the executables, compiled replacement shaders, documentation, licenses and setup scripts. The launcher downloads recommended runtime components on first use. For a local archive with preinstalled components and a PC preset, see [packaging the Six share ZIP](packaging.md). Both packages exclude mods.
+The two public files are **`dist/vicki-win64.zip`** and **`dist/SHA256SUMS.txt`**. The matching folder `dist/vicki-win64/` is for inspection. The ZIP contains the executables, compiled replacement shaders, documentation, licenses and setup scripts. The launcher downloads recommended runtime components on first use. For a local archive with preinstalled components and a PC preset, see [packaging the VIcki share ZIP](packaging.md). Both packages exclude mods.
 
 To inspect an existing build from the same commit without launching it, run the following command.
 
@@ -41,7 +41,7 @@ The check verifies the checksum, file list, executable build IDs, shader fingerp
 ### Test first launch
 
 1. Extract the verified ZIP to a fresh writable folder outside the checkout. Keep the staging folder untouched.
-2. Create an empty `vodka-portable.txt` beside the launcher to isolate this test from saved settings. Open `vodka-launcher.exe` with an internet connection.
+2. Create an empty `vicki-portable.txt` beside the launcher to isolate this test from saved settings. Open `vicki-launcher.exe` with an internet connection.
 3. In **System → Runtimes**, confirm that the Agility SDK, SDL3 and components recommended for the selected GPU and settings reach **Verified**. An optional local import such as Frame Warp can remain absent.
 4. Close the launcher and reopen it. Verified files should stay in place. Follow the [installation guide](installation.md#first-launch) for the game and shader checks. This packaging change preserves the existing shader cache format.
 
@@ -55,14 +55,14 @@ Use `scripts/build-release.ps1` directly for these advanced options.
 
 | Option | Behavior |
 | --- | --- |
-| Omit `-SkipInstaller` | Build `VODKA-Setup.exe` with NSIS. Passing `-SkipInstaller` removes a previous installer from the output directory. |
+| Omit `-SkipInstaller` | Build `VIcki-Setup.exe` with NSIS. Passing `-SkipInstaller` removes a previous installer from the output directory. |
 | `-TargetDir` | Select a dedicated Cargo output directory. The launcher builds under its `launcher/` subdirectory. |
 | `-SkipBuild` | Repackage a previously built pair with a matching ID for the current commit. |
 | `-RemapSourcePaths` | Replace local compiler paths in both Windows executables. The public build enables this automatically. |
 | `-AllowDirty` | Allow uncommitted changes for local testing. Use a clean checkout for builds you share. |
 | `-WithLinux` | Include a separately built native Linux launcher. Follow the [Linux guide](../linux/README.md) for the matching build ID, digest and other inputs. Omitting this option removes any previous Linux archive from `dist/`. |
 
-Keep `shader-replace` beside `vodka.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `LARP_SHADER_REPLACE` to an existing compiled shader folder.
+Keep `shader-replace` beside `vicki.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `LARP_SHADER_REPLACE` to an existing compiled shader folder.
 
 Keep Cargo build outputs separate for each checkout. Sharing a target directory between checkouts can reuse stale binaries. Cargo's registry cache can still be shared. Replacement shaders compile with up to four DXC workers. Use `cargo build -j 1` to compile them serially.
 
@@ -80,4 +80,4 @@ Run these from the repository root. Choose a scope when testing only one compone
 
 For focused checks see [testing](development/testing.md), [architecture](development/architecture.md) and [shader cache compatibility](development/shader-cache.md). For the standalone packer tests see [packaging checks](packaging.md#checks).
 
-[Back to Six VODKA](../README.md)
+[Back to VIcki](../README.md)

@@ -2,7 +2,7 @@ use super::*;
 use crate::mods::host::{ready, shutdown};
 
 fn sample_plugins(installed: bool) {
-    let folder = PathBuf::from(std::env::var_os("VODKA_TEST_HOST_EXAMPLES").unwrap());
+    let folder = PathBuf::from(std::env::var_os("VICKI_TEST_HOST_EXAMPLES").unwrap());
     for name in ["c_tick.dll", "cpp_tick.dll", "rust_tick.dll"] {
         crate::mods::load_library(&folder.join(name), &mut Vec::new()).unwrap();
     }
@@ -41,7 +41,7 @@ fn local_tick_unavailable() {
 
 // Each process has one registry and update thread, just like a game session.
 fn child(name: &str) -> bool {
-    const CHILD: &str = "VODKA_TEST_TICK_CHILD";
+    const CHILD: &str = "VICKI_TEST_TICK_CHILD";
     if std::env::var_os(CHILD).is_some() {
         // A regression in callback reentry or the close barrier must fail
         // this isolated child instead of hanging the whole test suite.
@@ -56,7 +56,7 @@ fn child(name: &str) -> bool {
         .args(["--exact", &full])
         .env(CHILD, "1")
         .env(
-            "VODKA_EXPERIMENTAL_SAVE_EVENTS",
+            "VICKI_EXPERIMENTAL_SAVE_EVENTS",
             if name.starts_with("experimental_") {
                 "1"
             } else {
@@ -770,7 +770,7 @@ fn experimental_full_first_batch_preserves_all_new_writes() {
 #[ignore = "Run scripts/test_mod_host.py with freshly built SDK examples"]
 fn local_save_plugins() {
     use larp_hle::modules::xgamesave::slot_trace::{Slot, events::History};
-    let folder = PathBuf::from(std::env::var_os("VODKA_TEST_HOST_EXAMPLES").unwrap());
+    let folder = PathBuf::from(std::env::var_os("VICKI_TEST_HOST_EXAMPLES").unwrap());
     for name in ["c_saves.dll", "cpp_saves.dll"] {
         crate::mods::load_library(&folder.join(name), &mut Vec::new()).unwrap();
     }
@@ -779,7 +779,7 @@ fn local_save_plugins() {
     ready(true);
     let scheduler = SCHEDULER.get().unwrap();
     let listeners = scheduler.listeners.load();
-    let enabled = std::env::var("VODKA_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1");
+    let enabled = std::env::var("VICKI_EXPERIMENTAL_SAVE_EVENTS").as_deref() == Ok("1");
     assert_eq!(listeners.len(), if enabled { 2 } else { 0 });
     let src = Slot {
         scope: 1,

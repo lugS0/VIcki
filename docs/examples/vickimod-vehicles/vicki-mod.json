@@ -1,37 +1,37 @@
 {
   "schema": 1,
-  "id": "six-mods",
+  "id": "vickimod",
   "version": "0.1.0",
   "gameBuild": "1.0.2.1",
   "package": {
-    "file": "six-mods-win64.zip",
+    "file": "vickimod-win64.zip",
     "sha256": "b97d6d4d65c7bc89b716611d92b0ebb5a809d5237237e34916140ab30d425e83"
   },
   "components": [
     {
       "id": "core",
-      "name": "Six Core",
+      "name": "VIckiMOD Core",
       "install": [
-        { "from": "mods/six_core.dll", "to": "mods/six_core.dll" },
-        { "from": "mods/six_mods/catalog/coop/missions_coop.json", "to": "mods/six_mods/catalog/coop/missions_coop.json" },
-        { "from": "mods/six_mods/catalog/overrides/flagship_venues.json", "to": "mods/six_mods/catalog/overrides/flagship_venues.json" },
-        { "from": "mods/six_mods/catalog/properties/leonida_properties.json", "to": "mods/six_mods/catalog/properties/leonida_properties.json" },
-        { "from": "mods/six_mods/catalog/robberies/leonida_scores.json", "to": "mods/six_mods/catalog/robberies/leonida_scores.json" },
-        { "from": "mods/six_mods/districts.example.json", "to": "mods/six_mods/districts.example.json" },
-        { "from": "mods/six_mods/feature-notices.txt", "to": "mods/six_mods/feature-notices.txt" },
-        { "from": "mods/six_mods/gps.example.json", "to": "mods/six_mods/gps.example.json" },
-        { "from": "mods/six_mods/story.example.json", "to": "mods/six_mods/story.example.json" },
-        { "from": "mods/six_mods/vehicles.example.json", "to": "mods/six_mods/vehicles.example.json" }
+        { "from": "mods/vickimod_core.dll", "to": "mods/vickimod_core.dll" },
+        { "from": "mods/vickimod/catalog/coop/missions_coop.json", "to": "mods/vickimod/catalog/coop/missions_coop.json" },
+        { "from": "mods/vickimod/catalog/overrides/flagship_venues.json", "to": "mods/vickimod/catalog/overrides/flagship_venues.json" },
+        { "from": "mods/vickimod/catalog/properties/leonida_properties.json", "to": "mods/vickimod/catalog/properties/leonida_properties.json" },
+        { "from": "mods/vickimod/catalog/robberies/leonida_scores.json", "to": "mods/vickimod/catalog/robberies/leonida_scores.json" },
+        { "from": "mods/vickimod/districts.example.json", "to": "mods/vickimod/districts.example.json" },
+        { "from": "mods/vickimod/feature-notices.txt", "to": "mods/vickimod/feature-notices.txt" },
+        { "from": "mods/vickimod/gps.example.json", "to": "mods/vickimod/gps.example.json" },
+        { "from": "mods/vickimod/story.example.json", "to": "mods/vickimod/story.example.json" },
+        { "from": "mods/vickimod/vehicles.example.json", "to": "mods/vickimod/vehicles.example.json" }
       ]
     },
     {
       "id": "vehicles",
-      "name": "Six Vehicles",
+      "name": "VIckiMOD Vehicles",
       "requires": [
         "core"
       ],
       "install": [
-        { "from": "optional/six_vehicles.asi", "to": "mods/six_vehicles.asi" }
+        { "from": "optional/vickimod_vehicles.asi", "to": "mods/vickimod_vehicles.asi" }
       ],
       "features": [
         {
@@ -63,7 +63,7 @@
             {
               "type": "package-tool",
               "platform": "windows-x86_64",
-              "path": "tools/six-logos.exe",
+              "path": "tools/vickimod-logos.exe",
               "sha256": "894c11c6a671862fe1093ca38f42dd50617962e283406b14233e047a833f522c",
               "args": [
                 { "literal": "--offline" },
@@ -84,9 +84,9 @@
             }
           ],
           "install": {
-            "to": "mods/six_mods/",
+            "to": "mods/vickimod/",
             "files": [
-              "vehicle-textures.six",
+              "vehicle-textures.vickimod",
               "real-car-logos-credits.txt"
             ],
             "directories": [

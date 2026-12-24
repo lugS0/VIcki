@@ -2,13 +2,13 @@
 
 ## Native PC controls
 
-The Six share package starts with `native_kbm = on` and `prompts = auto`. Native mode maps keys and mouse buttons to the game's own actions. On-screen prompts follow the active input.
+The VIcki share package starts with `native_kbm = on` and `prompts = auto`. Native mode maps keys and mouse buttons to the game's own actions. On-screen prompts follow the active input.
 
 1. Open **Settings → Controls → Key bindings** in the launcher. Check **Native PC Keyboard & Mouse**. A mode switch takes effect on the next start.
 2. Choose a preset or edit the primary and secondary slots for an action. Use the keyboard view to see which actions share a key and review the conflicts before changing it.
 3. For look sensitivity and inverted Y, use **Pause → Settings → Controls → Keyboard & Mouse** in the game. **F10** opens the runtime's control and binding tabs.
 
-In the portable layout the launcher stores the native map in `keymappings.xml` beside `vodka.exe`. It keeps up to ten previous maps in `backups/keymaps/`. Back up a custom map before switching builds.
+In the portable layout the launcher stores the native map in `keymappings.xml` beside `vicki.exe`. It keeps up to ten previous maps in `backups/keymaps/`. Back up a custom map before switching builds.
 
 ## Controller emulation
 
@@ -45,4 +45,4 @@ If the mouse pointer stays visible while you use a controller, try setting `LARP
 
 See [in-game settings](configuration.md#in-game-settings) for the overlay, menu scale and performance alerts.
 
-[Back to Six VODKA](../README.md)
+[Back to VIcki](../README.md)

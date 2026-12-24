@@ -1,10 +1,10 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-const CORE: &str = "mods/six_core.dll";
-const VEHICLES: &str = "mods/six_vehicles.asi";
-const DATA: &str = "mods/six_mods/catalog/data.json";
-const ASSET: &str = "mods/six_mods/vehicle-assets/catalog.json";
+const CORE: &str = "mods/vickimod_core.dll";
+const VEHICLES: &str = "mods/vickimod_vehicles.asi";
+const DATA: &str = "mods/vickimod/catalog/data.json";
+const ASSET: &str = "mods/vickimod/vehicle-assets/catalog.json";
 
 fn put(root: &Path, name: &str, bytes: &[u8]) {
     let file = root.join(name);
@@ -63,8 +63,8 @@ fn updates_reuses_removes_and_publishes_the_record_last() {
     put(root, CORE, b"core");
     put(root, VEHICLES, b"previous");
     put(root, RECEIPT, b"old record");
-    put(root, "mods/six_mods/settings.json", b"personal");
-    put(root, "mods/six_mods/vehicle-assets/old.json", b"old");
+    put(root, "mods/vickimod/settings.json", b"personal");
+    put(root, "mods/vickimod/vehicle-assets/old.json", b"old");
     let core = Handle::from_path(root.join(CORE)).unwrap();
     fs::remove_file(staged.join(CORE)).unwrap();
     changes[1].before = Some(hash("core"));
@@ -72,7 +72,7 @@ fn updates_reuses_removes_and_publishes_the_record_last() {
     changes[4].before = Some(hash("old record"));
     changes.insert(
         4,
-        change("mods/six_mods/vehicle-assets/old.json", Some("old"), None),
+        change("mods/vickimod/vehicle-assets/old.json", Some("old"), None),
     );
     let mut order = Vec::new();
     apply(root, &staged, &changes, &CancellationToken::new(), |file| {
@@ -86,20 +86,20 @@ fn updates_reuses_removes_and_publishes_the_record_last() {
             DATA,
             VEHICLES,
             ASSET,
-            "mods/six_mods/vehicle-assets/old.json",
+            "mods/vickimod/vehicle-assets/old.json",
             RECEIPT
         ]
         .map(|path| root.join(path))
     );
     assert_eq!(core, Handle::from_path(root.join(CORE)).unwrap());
     assert_eq!(
-        fs::read(root.join("mods/six_mods/settings.json")).unwrap(),
+        fs::read(root.join("mods/vickimod/settings.json")).unwrap(),
         b"personal"
     );
     assert_eq!(fs::read(root.join(ASSET)).unwrap(), b"assets");
     assert_eq!(fs::read(root.join(VEHICLES)).unwrap(), b"vehicles");
     assert_eq!(fs::read(root.join(RECEIPT)).unwrap(), b"record");
-    assert!(!root.join("mods/six_mods/vehicle-assets/old.json").exists());
+    assert!(!root.join("mods/vickimod/vehicle-assets/old.json").exists());
     assert!(recovered(root).is_empty());
 }
 
@@ -125,7 +125,7 @@ fn stale_destination_or_corrupted_input_undo_all_changes() {
         }
         assert_eq!(core, Handle::from_path(root.join(CORE)).unwrap());
         assert_eq!(fs::read(root.join(CORE)).unwrap(), b"earlier");
-        assert!(!root.join("mods/six_mods").exists());
+        assert!(!root.join("mods/vickimod").exists());
         assert!(recovered(root).is_empty());
     }
 }
@@ -171,7 +171,7 @@ fn cancel_after_record_move_restores_removed_and_updated_files_with_record() {
     assert_eq!(fs::read(root.join(CORE)).unwrap(), b"old");
     assert_eq!(fs::read(root.join(VEHICLES)).unwrap(), b"vehicles");
     assert_eq!(fs::read(root.join(RECEIPT)).unwrap(), b"previous");
-    assert!(!root.join("mods/six_mods").exists());
+    assert!(!root.join("mods/vickimod").exists());
     assert!(recovered(root).is_empty());
 }
 
@@ -318,14 +318,14 @@ fn updates_and_removes_disabled_plugins_without_activating_them() {
 #[test]
 fn rejects_parked_names_case_aliases_and_blocked_parents() {
     for path in [
-        "Mods/six_core.dll",
-        "mods/SIX_CORE.dll",
-        "mods/SIX_CORE.DLL.DISABLED",
-        "mods/six_vehicles.asi.Off",
-        "mods/six_mods/catalog",
-        "mods/six_mods/vehicle-assets",
-        "mods/six_mods/vehicle-assets/CATALOG.json",
-        "Six-mods-install.json",
+        "Mods/vickimod_core.dll",
+        "mods/VICKIMOD_CORE.dll",
+        "mods/VICKIMOD_CORE.DLL.DISABLED",
+        "mods/vickimod_vehicles.asi.Off",
+        "mods/vickimod/catalog",
+        "mods/vickimod/vehicle-assets",
+        "mods/vickimod/vehicle-assets/CATALOG.json",
+        "VIckiMOD-install.json",
     ] {
         let (runtime, staged, changes) = fixture();
         put(runtime.path(), path, b"mine");
@@ -349,11 +349,11 @@ fn no_paths_can_escape_or_share_owned_destinations() {
         "mods//x",
         "mods/a.",
         "mods/",
-        "mods/SIX_CORE.dll",
-        "mods/six_core.dll.disabled",
-        "mods/SIX_mods/new.json",
-        "mods/six_mods/vehicle-assets/catalog.json/another",
-        "mods/six_mods/test.dll.disabled",
+        "mods/VICKIMOD_CORE.dll",
+        "mods/vickimod_core.dll.disabled",
+        "mods/VICKIMOD/new.json",
+        "mods/vickimod/vehicle-assets/catalog.json/another",
+        "mods/vickimod/test.dll.disabled",
         "mods/new.json.off",
         "mods/another/",
     ] {
@@ -399,7 +399,7 @@ fn hard_links_in_staging_or_existing_destinations_are_rejected() {
 #[test]
 fn linked_parent_and_dangling_leaf_never_receive_files() {
     use std::os::unix::fs::symlink;
-    for path in ["mods/six_mods", "mods/six_core.dll"] {
+    for path in ["mods/vickimod", "mods/vickimod_core.dll"] {
         let (runtime, staged, changes) = fixture();
         let outside = tempfile::tempdir().unwrap();
         let root = runtime.path();

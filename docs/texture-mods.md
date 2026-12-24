@@ -26,16 +26,16 @@ typedef bool (WINAPI *emit_range_v1)(
 #ifdef __cplusplus
 extern "C"
 #endif
-__declspec(dllexport) bool WINAPI vodka_texture_ranges_v1(
+__declspec(dllexport) bool WINAPI vicki_texture_ranges_v1(
     const uint8_t *name, size_t name_len, HANDLE source,
     void *context, emit_range_v1 emit);
 ```
 
-- VODKA calls the export synchronously during each eligible file open. Use the length-delimited UTF-8 name, which may include a virtual drive and either separator. Ignore unknown pools by returning false. The provider must be ready when its module finishes loading. Different opens can run concurrently.
+- VIcki calls the export synchronously during each eligible file open. Use the length-delimited UTF-8 name, which may include a virtual drive and either separator. Ignore unknown pools by returning false. The provider must be ready when its module finishes loading. Different opens can run concurrently.
 - The borrowed handle is an independent read-only view of the stock file. Verify the intended file and relevant original bytes before offering replacements. Do not close or retain the borrowed handle, name, context or callback. Other providers always see the original source.
-- Call `emit` on the calling thread with the unchanged context and a nonempty readable byte span. Offsets are absolute byte offsets into the encoded file. VODKA copies the data during the call. Use the original encoding and a matching byte length. Negative results mean the provider should stop and return false.
+- Call `emit` on the calling thread with the unchanged context and a nonempty readable byte span. Offsets are absolute byte offsets into the encoded file. VIcki copies the data during the call. Use the original encoding and a matching byte length. Negative results mean the provider should stop and return false.
 - Return true to commit all accepted ranges for this open. A false return, an invalid range, an overlap within the batch or a budget violation rejects the whole batch. Adjacent ranges are allowed. Each open allows at most 8,192 ranges and 64 MiB of replacement data across providers. Native plugins are trusted code. Never unwind across the ABI.
-- VODKA applies immutable ranges to successful reads before decoding, including partial reads and archive recovery. Worker threads never call the provider. The persistent decoded cache is skipped for that modified file handle. The memory cache is isolated by file-open generation. Unmodified files retain normal caching. No shader format or shader cache keys change.
+- VIcki applies immutable ranges to successful reads before decoding, including partial reads and archive recovery. Worker threads never call the provider. The persistent decoded cache is skipped for that modified file handle. The memory cache is isolated by file-open generation. Unmodified files retain normal caching. No shader format or shader cache keys change.
 
 ## Running the example
 
@@ -44,11 +44,11 @@ In a Windows MSVC developer shell at the repository root, run the following comm
 ```powershell
 New-Item -ItemType Directory -Force target/texture-fixture | Out-Null
 rustc --edition 2024 --crate-type cdylib docs/examples/texture_provider.rs -o target/texture-fixture/example.dll
-$env:VODKA_TEST_TEXTURE_DLL = (Resolve-Path target/texture-fixture/example.dll).Path
-$env:VODKA_TEST_TEXTURE_POOL = Join-Path $PWD 'target/texture-fixture/example.ttpf'
-[IO.File]::WriteAllBytes($env:VODKA_TEST_TEXTURE_POOL, [Text.Encoding]::ASCII.GetBytes('EXAMPLE1pink'))
+$env:VICKI_TEST_TEXTURE_DLL = (Resolve-Path target/texture-fixture/example.dll).Path
+$env:VICKI_TEST_TEXTURE_POOL = Join-Path $PWD 'target/texture-fixture/example.ttpf'
+[IO.File]::WriteAllBytes($env:VICKI_TEST_TEXTURE_POOL, [Text.Encoding]::ASCII.GetBytes('EXAMPLE1pink'))
 cargo test --locked -p larp-hle --lib local_texture_provider -- --ignored --nocapture
-Get-Content $env:VODKA_TEST_TEXTURE_POOL
+Get-Content $env:VICKI_TEST_TEXTURE_POOL
 ```
 
 The test loads the specified trusted DLL into the test process. It checks the emitted range against both the modified and unmodified read paths. Expect one changed range and `EXAMPLE1pink` still on disk. Use `cargo test --locked -p larp-hle --lib dstorage::texture_mods` for the synthetic conflict, size and recovery tests.

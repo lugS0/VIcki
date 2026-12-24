@@ -175,8 +175,8 @@ fn launcher_build_detail() -> String {
     };
     format!(
         "{channel} · {platform}\nBased on VODKA v{} · Game {}\n{revision}",
-        env!("SIX_UPSTREAM_VERSION"),
-        env!("SIX_GAME_VERSION")
+        env!("VICKI_UPSTREAM_VERSION"),
+        env!("VICKI_GAME_VERSION")
     )
 }
 
@@ -197,7 +197,7 @@ fn load_when_available(state: &Launcher, waiting: impl FnOnce()) -> Reply<Bootst
         Ok(config) => (config, None),
         Err(error) => (Config::initial(&state.base), Some(format!("{error:#}"))),
     };
-    let build_num = env!("VODKA_BUILD_NUMBER");
+    let build_num = env!("VICKI_BUILD_NUMBER");
     let build_label = if build_num != "dev" && !build_num.is_empty() {
         format!("Build #{build_num}")
     } else {
@@ -240,7 +240,7 @@ fn is_bundled_shader_dir(larp_exe: PathBuf, path: PathBuf) -> bool {
 #[tauri::command]
 async fn check_bundled_shaders(larp_exe: PathBuf) -> Reply<()> {
     async_runtime::spawn_blocking(move || {
-        let root = larp_exe.parent().context("Check the VODKA core in Settings → Launcher → Folders.");
+        let root = larp_exe.parent().context("Check the VIcki core in Settings → Launcher → Folders.");
         reply(root.and_then(pcsetup::shaders::ensure_bundled_shaders))
     })
     .await
@@ -274,7 +274,7 @@ fn freeze_for_update<T>(state: &Launcher, update: impl FnOnce() -> Result<T>) ->
     let (_operation, mut frozen) =
         begin_operation(state, "Another installation or update is already in progress")
             .map_err(anyhow::Error::msg)?;
-    ensure!(!state.runner.busy(), "Stop VODKA before installing an update");
+    ensure!(!state.runner.busy(), "Stop VIcki before installing an update");
     // A PC probe may be waiting on the NVIDIA driver. Never freeze editing
     // behind it. New probes must pass the settings gate after taking this lock.
     let checks = state.pc_checks.try_lock()
@@ -368,7 +368,7 @@ fn updater_success_rejects_late_operations_and_cannot_be_thawed_by_a_retry() {
     let change = change_mod(&state, || -> Result<()> { panic!("changed mods") });
     assert_eq!(change.unwrap_err(), frozen);
     assert_eq!(guarded_pc_checks(&state, || ()).unwrap_err(), frozen);
-    let install = runtime_operation(&state, &state.base.join("vodka.exe"), false, |_| panic!("installed"));
+    let install = runtime_operation(&state, &state.base.join("vicki.exe"), false, |_| panic!("installed"));
     assert_eq!(install.err().unwrap().to_string(), frozen);
     assert!(*state.settings_io.try_lock().unwrap());
     assert!(state.operations.try_lock().is_ok());
@@ -378,7 +378,7 @@ fn updater_success_rejects_late_operations_and_cannot_be_thawed_by_a_retry() {
 fn automatic_runtime_install_only_reserves_the_installation() {
     let temp = tempfile::tempdir().unwrap();
     let state = Launcher::new(temp.path().to_owned());
-    let exe = state.base.join("vodka.exe");
+    let exe = state.base.join("vicki.exe");
     fs::write(&exe, b"fixture").unwrap();
     runtime_operation(&state, &exe, true, |root| {
         assert!(begin_operation(&state, "busy").is_ok());
@@ -393,7 +393,7 @@ fn automatic_runtime_install_only_reserves_the_installation() {
 fn updater_runtime_install_keeps_operations_exclusive_and_settings_available() {
     let temp = tempfile::tempdir().unwrap();
     let state = Launcher::new(temp.path().to_owned());
-    let exe = state.base.join("vodka.exe");
+    let exe = state.base.join("vicki.exe");
     fs::write(&exe, b"fixture").unwrap();
     runtime_operation(&state, &exe, false, |_| {
         assert!(!*state.settings_io.try_lock().unwrap());
@@ -667,7 +667,7 @@ fn runtime_operation(
     };
     if state.runner.busy() {
         return Err(instance::InstallBusy(
-            "Stop the current VODKA operation before installing runtimes".into(),
+            "Stop the current VIcki operation before installing runtimes".into(),
         ).into());
     }
     let root = process::runtime_dir(exe)?;
@@ -867,8 +867,8 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("virage", "https://github.com/VIrage-bench/VIrage"),
 ];
 
-/// The folder `vodka.exe` runs from (its runtimes, the MFG ini), or the
-/// launcher's own folder when vodka.exe is not chosen yet.
+/// The folder `vicki.exe` runs from (its runtimes, the MFG ini), or the
+/// launcher's own folder when vicki.exe is not chosen yet.
 fn runtime_root(state: &Launcher, config: &Config) -> PathBuf {
     process::runtime_dir(&config.paths.larp_exe).unwrap_or_else(|_| state.base.clone())
 }
@@ -1255,9 +1255,9 @@ fn main() {
             inspect_mod_manifest,
             plan_mod_install,
             mod_dependencies::review_mod_package,
-            mod_dependencies::releases::discover_six_mods,
-            mod_dependencies::releases::plan_six_packages,
-            mod_dependencies::releases::download_six_packages,
+            mod_dependencies::releases::discover_vickimod,
+            mod_dependencies::releases::plan_vickimod_packages,
+            mod_dependencies::releases::download_vickimod_packages,
             mod_dependencies::mod_dependency_status,
             mod_dependencies::cancel_mod_review,
             mod_dependencies::prepare_mod_dependencies,
@@ -1293,7 +1293,7 @@ fn main() {
             save_import::commands::open_saves_folder,
         ])
         .run(tauri::generate_context!())
-        .expect("Six VODKA Launcher failed to start");
+        .expect("VIcki Launcher failed to start");
 }
 
 // Preserve existing installations without selecting a developer-specific drive
@@ -1316,7 +1316,9 @@ fn release_only_reuses_an_existing_legacy_configuration() {
 }
 
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file() || dir.join("vodka-portable.txt").is_file()
+    dir.join("launcher-config.json").is_file()
+        || dir.join("vicki-portable.txt").is_file()
+        || dir.join("vodka-portable.txt").is_file()
 }
 
 #[test]
@@ -1418,7 +1420,7 @@ async fn save_benchmark_report(app: AppHandle, png: Vec<u8>) -> Reply<bool> {
             .dialog()
             .file()
             .add_filter("PNG", &["png"])
-            .set_file_name("vodka-virage-benchmark.png")
+            .set_file_name("vicki-virage-benchmark.png")
             .blocking_save_file()
         else {
             return Ok(false);

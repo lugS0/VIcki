@@ -20,16 +20,17 @@ import time
 
 WORKSPACE = Path(__file__).resolve().parents[3]
 PROFILE = "validation-7d"
-GAME = "vodka-runtime/vodka-playground.exe"
-CAMERA_BUILD = "vodka/target/x86_64-pc-windows-msvc/release/vodka.exe"
+GAME = "vicki-runtime/vicki-playground.exe"
+CHECKOUT = Path(__file__).resolve().parents[2].name
+CAMERA_BUILD = f"{CHECKOUT}/target/x86_64-pc-windows-msvc/release/vicki.exe"
 WRAPPER = PROFILE + "/Playground.py"
-SCRIPTS = tuple("vodka/scripts/playground/" + name + ".py"
+SCRIPTS = tuple(f"{CHECKOUT}/scripts/playground/" + name + ".py"
                 for name in ("bridge", "monitor", "experiments", "capture", "session", "placements"))
-PLUGINS = {PROFILE + "/mods/six_core.dll": "six_core.dll",
-           PROFILE + "/mods/six_playground.asi": "six_playground.dll"}
+PLUGINS = {PROFILE + "/mods/vickimod_core.dll": "vickimod_core.dll",
+           PROFILE + "/mods/vickimod_playground.asi": "vickimod_playground.dll"}
 ACTIONS = ("status", "start", "stop", "restart", "check", "backup", "build", "update")
 RECEIPT = "7q-verified.txt"
-VALIDATION_MARKER = b"six_core_validation_build_v1\0"
+VALIDATION_MARKER = b"vickimod_core_validation_build_v1\0"
 
 
 def require(ok, message):
@@ -120,7 +121,7 @@ def exclusive(profile):
 
 def idle():
     subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    "if (Get-Process vodka,vodka-launcher,vodka-playground "
+                    "if (Get-Process vicki,vicki-launcher,vicki-playground "
                     "-ErrorAction SilentlyContinue) {exit 1} else {exit 0}"],
                    check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
 
@@ -262,7 +263,7 @@ def check(profile):
 
 
 def build(workspace):
-    repo = safe(workspace / "six-mods")
+    repo = safe(workspace / "VIckiMOD")
     # Never replace the DLL used by ordinary staging, even on a failed build.
     target = repo / "target" / "playground"
     target.parent.mkdir(exist_ok=True)
@@ -271,13 +272,13 @@ def build(workspace):
     safe(target)
     atomic(target / RECEIPT, b"Pending tests and build\n")
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-    for step in [("test", "--lib", "-p", "six-sdk"), ("build", "--release")]:
-        subprocess.run(["cargo", *step, "--locked", "--offline", "-p", "six-core", "-p",
-                        "six-playground", "--features", "six-core/validation"],
+    for step in [("test", "--lib", "-p", "vickimod-sdk"), ("build", "--release")]:
+        subprocess.run(["cargo", *step, "--locked", "--offline", "-p", "vickimod-core", "-p",
+                        "vickimod-playground", "--features", "vickimod-core/validation"],
                        check=True, cwd=repo, env=env, timeout=900,
                        stdout=sys.stderr, creationflags=subprocess.CREATE_NO_WINDOW)
-    require(VALIDATION_MARKER in safe(target / "release/six_core.dll").read_bytes(),
-            "Expected a validation build of Six Core")
+    require(VALIDATION_MARKER in safe(target / "release/vickimod_core.dll").read_bytes(),
+            "Expected a validation build of VIckiMOD Core")
     hashes = [digest(target / "release" / name) for name in PLUGINS.values()]
     atomic(target / RECEIPT, ("\n".join(hashes) + "\n").encode())
     return {"built": dict(zip(PLUGINS, hashes))}
@@ -285,7 +286,7 @@ def build(workspace):
 
 def update(profile, camera_sha256=None):
     ws = profile.parent
-    target = safe(ws / "six-mods" / "target" / "playground")
+    target = safe(ws / "VIckiMOD" / "target" / "playground")
     manifest = safe(profile / "playground-build.json")
     old = read_json(manifest)
     for rel in (GAME, *PLUGINS):
@@ -298,8 +299,8 @@ def update(profile, camera_sha256=None):
         contents[ws / rel] = src.read_bytes()
     require([hashlib.sha256(b).hexdigest() for b in contents.values()] == hashes,
             "Release binaries do not match tested hashes")
-    require(VALIDATION_MARKER in contents[profile / "mods/six_core.dll"],
-            "Expected a validation build of Six Core")
+    require(VALIDATION_MARKER in contents[profile / "mods/vickimod_core.dll"],
+            "Expected a validation build of VIckiMOD Core")
     updated = dict(zip(PLUGINS, hashes))
     game = ws / GAME
     updated[GAME] = old[GAME]
@@ -308,7 +309,7 @@ def update(profile, camera_sha256=None):
         require(source.stat().st_size < 256 * 1024 * 1024, "Oversized validation runtime")
         runtime = source.read_bytes()
         require(hashlib.sha256(runtime).hexdigest() == camera_sha256
-                and runtime.startswith(b"MZ") and b"vodka_playground_look_v1\0" in runtime,
+                and runtime.startswith(b"MZ") and b"vicki_playground_look_v1\0" in runtime,
                 "Expected the tested camera build and matching digest")
         contents[game] = runtime
         updated[GAME] = camera_sha256
@@ -318,7 +319,7 @@ def update(profile, camera_sha256=None):
     backup_hashes = read_json(saved / "sha256.json")
 
     def relative(dst):
-        return "vodka-playground.exe" if dst == game else dst.relative_to(profile).as_posix()
+        return "vicki-playground.exe" if dst == game else dst.relative_to(profile).as_posix()
 
     if game in contents:
         previous = safe(game).read_bytes()

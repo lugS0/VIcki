@@ -10,7 +10,7 @@ mod tests;
 mod vehicles;
 
 pub(crate) fn current_recipe(recipe: &mod_plan::Manifest) -> Result<bool> {
-    recipe.matches_recipe(mod_plan::inspect(trust::SIX_MODS)?, true)
+    recipe.matches_recipe(mod_plan::inspect(trust::VICKIMOD)?, true)
 }
 
 use crate::{Config, Launcher, Reply, begin_operation, instance, mod_dependencies, mods, reply};
@@ -93,7 +93,7 @@ impl Package {
         let mut review = mod_dependencies::review(manifest_path, package_path, Some(manifest))?;
         ensure!(
             review.trust != Trust::Unverified,
-            "Only an approved Six Mods package can be installed. Review the publisher and signature."
+            "Only an approved VIckiMOD package can be installed. Review the publisher and signature."
         );
         let plan = mod_plan::plan_for_reuse(manifest, selections)?;
         let package_pins = review.package_pins();
@@ -268,8 +268,8 @@ fn game_folder(config: &Config, scan: bool, import: bool) -> Result<PathBuf> {
         crate::first_run::inspect(&target)
             .map_err(anyhow::Error::msg)?
             .as_deref()
-            == Some(env!("SIX_GAME_VERSION")),
-        "Cannot confirm the supported game version for Six Mods."
+            == Some(env!("VICKI_GAME_VERSION")),
+        "Cannot confirm the supported game version for VIckiMOD."
     );
     if scan {
         interiors::check_game(&folder)?;
@@ -410,7 +410,7 @@ fn install(
     active(cancel)?;
     let _installation = instance::lock_install(&preview.runtime)?;
     let work = tempfile::Builder::new()
-        .prefix(".six-install-")
+        .prefix(".vickimod-install-")
         .tempdir_in(&preview.runtime)?;
     let staged = stage::prepare(&package, &preview, cache, work.path(), cancel, report)?;
     active(cancel)?;

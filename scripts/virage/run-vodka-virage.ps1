@@ -26,7 +26,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($CaptureVisuals.IsPresent -ne $CaptureVideo.IsPresent) { throw 'Use both capture switches together.' }
-if (Get-Process 'vodka*','larp*' -ErrorAction SilentlyContinue) { throw 'Active session. Collection cancelled.' }
+if (Get-Process 'vicki*','vodka*','larp*' -ErrorAction SilentlyContinue) { throw 'Active session. Collection cancelled.' }
 $parent = Join-Path ([IO.Path]::GetFullPath($RunsDir)) ([guid]::NewGuid().ToString())
 if ($parent -notmatch '^F:\\') { throw 'Use private scratch on F:.' }
 $collector = Join-Path $PSScriptRoot 'visual-probe.py'

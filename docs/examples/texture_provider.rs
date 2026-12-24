@@ -4,9 +4,9 @@ use std::{ffi::c_void, fs::File, io::Read, os::windows::io::BorrowedHandle};
 type Emit = unsafe extern "system" fn(*mut c_void, u64, *const u8, usize) -> bool;
 
 /// # Safety
-/// Called by VODKA with the borrowed v1 arguments valid through return.
+/// Called by VIcki with the borrowed v1 arguments valid through return.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn vodka_texture_ranges_v1(
+pub unsafe extern "system" fn vicki_texture_ranges_v1(
     name: *const u8,
     len: usize,
     handle: *mut c_void,

@@ -13,7 +13,7 @@ pub const ROOT_MARKER: &str = ".larp-root";
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
     #[error(
-        "refusing to use {path} for game-derived data: it is inside the VODKA source tree \
+        "refusing to use {path} for game-derived data: it is inside the VIcki source tree \
          ({root}). Keep game files, caches and outputs outside the repository"
     )]
     InsideRepo { path: PathBuf, root: PathBuf },

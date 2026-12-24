@@ -9,7 +9,7 @@ use {
 };
 
 #[cfg(target_os = "linux")]
-pub(crate) const NAME: &str = "VODKA.desktop";
+pub(crate) const NAME: &str = "VIcki.desktop";
 #[cfg(target_os = "linux")]
 pub(crate) const ALTERNATE: Option<&str> = None;
 
@@ -43,7 +43,7 @@ fn desktop_entry(exe: &Path) -> Result<String> {
     }
     let dir = dir.replace('\\', r"\\").replace(' ', r"\s");
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nName=VODKA\nExec=\"{quoted}\" {ARG}\nPath={dir}\nTerminal=false\nX-VODKA-QuickPlay=true\n"
+        "[Desktop Entry]\nType=Application\nName=VIcki\nExec=\"{quoted}\" {ARG}\nPath={dir}\nTerminal=false\nX-VODKA-QuickPlay=true\n"
     ))
 }
 
@@ -164,8 +164,8 @@ mod tests {
 
     #[test]
     fn escapes_desktop_fields_without_a_shell() {
-        let entry = desktop_entry(Path::new("/Games 100/$HOME/\"VODKA\"")).unwrap();
-        assert!(entry.contains("Exec=\"/Games 100/\\\\$HOME/\\\\\"VODKA\\\\\"\" --play\n"));
+        let entry = desktop_entry(Path::new("/Games 100/$HOME/\"VIcki\"")).unwrap();
+        assert!(entry.contains("Exec=\"/Games 100/\\\\$HOME/\\\\\"VIcki\\\\\"\" --play\n"));
         assert!(entry.contains("Path=/Games\\s100/$HOME\n"));
         assert!(
             desktop_entry(Path::new("/Games 100%/launcher"))
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn write_inspect_and_remove_happy_path_cleans_up_staging_dir() {
         let desktop = tempfile::tempdir().unwrap();
-        let exe = desktop.path().join("vodka-launcher");
+        let exe = desktop.path().join("vicki-launcher");
         let path = desktop.path().join(NAME);
         write(&path, &exe, Entry::QuickPlay).unwrap();
         assert_eq!(
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn remove_restores_modified_shortcut_without_leaking_staging_dir() {
         let desktop = tempfile::tempdir().unwrap();
-        let exe = desktop.path().join("vodka-launcher");
+        let exe = desktop.path().join("vicki-launcher");
         let path = desktop.path().join(NAME);
         write(&path, &exe, Entry::QuickPlay).unwrap();
         let modified = b"[Desktop Entry]\nName=Custom\n";

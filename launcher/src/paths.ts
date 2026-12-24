@@ -117,7 +117,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
     }
     if (edit !== state.cacheEdit || revision !== state.updateRevision) return false
   }
-  // #4278: VODKA's own folder, picked by hand, is what a blank setting
+  // #4278: VIcki's own folder, picked by hand, is what a blank setting
   // already uses. Keep it blank so the shader cache key does not change,
   // also when it was saved before.
   const bundled = key === 'shaderReplace' && value !== '' &&
@@ -126,7 +126,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
   if (!(key === 'gameDir' && state.config.linux?.gameFile) && value === (edit ? state.config.paths.cacheDir : previous)) {
     if (bundled) {
       syncInput(value)
-      setNotice(t('This is VODKA’s bundled shader folder, already used when the setting is blank. The setting stays blank.'))
+      setNotice(t('This is VIcki’s bundled shader folder, already used when the setting is blank. The setting stays blank.'))
     }
     if (edit) {
       syncInput(value)
@@ -183,7 +183,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       if (reloadBindings) invalidateBindings()
     } else await saveConfig(label)
     saved = true
-    if (bundled) setNotice(t('This is VODKA’s bundled shader folder, already used when the setting is blank. The setting stays blank.'))
+    if (bundled) setNotice(t('This is VIcki’s bundled shader folder, already used when the setting is blank. The setting stays blank.'))
     if (edit && (edit !== state.cacheEdit || revision !== state.updateRevision)) return false
 
     if (key === 'dataDir') {

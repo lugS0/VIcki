@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use vodka_mod_api::{
+use vicki_mod_api::{
     INCOMPATIBLE as SCHEMA, INVALID, IO_ERROR as IO, LIMIT, UNAVAILABLE as MISSING,
 };
 const MAX_FILE: usize = 64 * 1024;

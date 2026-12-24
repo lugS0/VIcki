@@ -1,4 +1,4 @@
-//! Six VODKA's Windows x64 plugin interface. See `docs/examples/host_plugin.rs`.
+//! VIcki's Windows x64 plugin interface. See `docs/examples/host_plugin.rs`.
 //! Output lengths are UTF-8 bytes without a trailing NUL. A null buffer with
 //! zero capacity requests the required length and returns [BUFFER_TOO_SMALL].
 //! Callbacks must never unwind across the ABI.

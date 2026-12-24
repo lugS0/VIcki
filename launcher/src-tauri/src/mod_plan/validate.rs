@@ -224,9 +224,9 @@ fn steps(f: &Feature, tools: &mut Tools) -> Result<()> {
                 ensure!(
                     f.prepare.len() == 1
                         && !f.optional
-                        && path == "tools/six-catalog.exe"
-                        && linux_path == "tools/six-catalog"
-                        && f.install.to == "mods/six_mods/catalog/generated/"
+                        && path == "tools/vickimod-catalog.exe"
+                        && linux_path == "tools/vickimod-catalog"
+                        && f.install.to == "mods/vickimod/catalog/generated/"
                         && f.install.files == ["interiors_catalog.json"]
                         && f.install.directories.is_empty()
                         && f.inputs.is_empty(),

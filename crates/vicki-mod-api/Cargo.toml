@@ -1,6 +1,6 @@
 [package]
-name = "vodka-mod-api"
-description = "C ABI bindings for Six VODKA native plugins."
+name = "vicki-mod-api"
+description = "C ABI bindings for VIcki native plugins."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

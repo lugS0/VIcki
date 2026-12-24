@@ -181,7 +181,7 @@ def _frames(root, session_id, count, interval_ms, identity):
     _check(count, interval_ms)
     target = _target(root)
     sid, pid, created = target
-    exe = root.parent.parent / "vodka-runtime" / "vodka-playground.exe"
+    exe = root.parent.parent / "vicki-runtime" / "vicki-playground.exe"
     _require(sid == session_id and exe.resolve(strict=True) == exe
              and identity(pid) == (created, exe))
     hwnd = window(pid)

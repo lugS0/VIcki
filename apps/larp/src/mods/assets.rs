@@ -56,20 +56,20 @@ pub(super) unsafe fn discover(module: *mut c_void, path: &std::path::Path, name:
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
     // SAFETY: directly loaded resident module, versioned native ABI.
-    let native = unsafe { GetProcAddress(module, c"vodka_native_assets_v1".as_ptr().cast()) };
+    let native = unsafe { GetProcAddress(module, c"vicki_native_assets_v1".as_ptr().cast()) };
     if !native.is_null() && let Some(folder) = path.parent() {
         // SAFETY: versioned export from the same resident native plugin.
         let query = unsafe {
-            std::mem::transmute::<*mut c_void, vodka_mod_api::native_assets::Query>(native)
+            std::mem::transmute::<*mut c_void, vicki_mod_api::native_assets::Query>(native)
         };
         stream::addon::discover(name.clone(), folder.to_owned(), query);
     }
     // SAFETY: the existing replacement provider is independent of the add-on export.
-    let address = unsafe { GetProcAddress(module, c"vodka_assets_v1".as_ptr().cast()) };
+    let address = unsafe { GetProcAddress(module, c"vicki_assets_v1".as_ptr().cast()) };
     if !address.is_null() {
         let query = unsafe { std::mem::transmute::<*mut c_void, Query>(address) };
         // SAFETY: optional companion on the same resident native provider.
-        let symbol = unsafe { GetProcAddress(module, c"vodka_asset_key64_v1".as_ptr().cast()) };
+        let symbol = unsafe { GetProcAddress(module, c"vicki_asset_key64_v1".as_ptr().cast()) };
         let long = (!symbol.is_null())
             .then(|| unsafe { std::mem::transmute::<*mut c_void, LongKey>(symbol) });
         PROVIDERS

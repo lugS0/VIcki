@@ -57,7 +57,7 @@ pub(super) fn preview(plan: &Plan, local: Option<&Path>) -> Result<Option<Catalo
     if !plan.includes("interiors") {
         ensure!(
             local.is_none(),
-            "Choose Six Interiors before selecting a catalog."
+            "Choose VIckiMOD Interiors before selecting a catalog."
         );
         return Ok(None);
     }
@@ -105,7 +105,7 @@ pub(super) fn generate(
     run_tool(
         command,
         root,
-        "Six Interiors catalog generator",
+        "VIckiMOD Interiors catalog generator",
         std::time::Duration::from_secs(90 * 60),
         cancel,
     )?;

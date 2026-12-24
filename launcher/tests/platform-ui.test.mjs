@@ -22,11 +22,11 @@ const script = launcherScript(functions.map(n => n.getText().replace(/^export /,
 function fixture() {
   const calls = []
   const config = {
-    launch: {}, paths: { larpExe: '/install/vodka.exe', gameDir: '/game' },
+    launch: {}, paths: { larpExe: '/install/vicki.exe', gameDir: '/game' },
     linux: { runner: 'proton', wine: '', pins: { frame_generation: 'off' } },
   }
   const platform = {
-    updateMode: 'manual', archive: 'vodka-linux-x86_64.tar.gz', profile: false, agility: false,
+    updateMode: 'manual', archive: 'vicki-linux-x86_64.tar.gz', profile: false, agility: false,
     defaultPins: { frame_generation: 'off' }, requiredChecks: ['setup'], runnerChoices: ['proton', 'wine'], actions: ['checkSetup', 'installCompiler'],
     pickers: [['gameDir', 'fileOrDirectory'], ['wine', 'file'], ['proton', 'directory']],
     runtimeDir: '/install', core: config.paths.larpExe, messages: [],
@@ -57,19 +57,19 @@ test('System opens the selected component or root by ID and never asks for a dir
   await s.openRuntimeFolder('dlss')
   await s.openRuntimeFolder('')
   assert.deepEqual(structuredClone(s.calls), [
-    ['open_runtime_folder', { larpExe: '/install/vodka.exe', id: 'dlss' }],
-    ['open_runtime_folder', { larpExe: '/install/vodka.exe', id: null }],
+    ['open_runtime_folder', { larpExe: '/install/vicki.exe', id: 'dlss' }],
+    ['open_runtime_folder', { larpExe: '/install/vicki.exe', id: null }],
   ])
 })
 
-test('Six version and build provenance stay visible with manual installation', () => {
+test('VIcki version and build provenance stay visible with manual installation', () => {
   const s = fixture()
   Object.assign(s.boot, {
     appVersion: '1.0.0-rc.1', buildLabel: 'Build #555',
     buildDetail: 'Release candidate · Windows x64\nBased on VODKA v0.8.1 · Game 1.0.2.1\nCommit abc1234',
   })
   for (const html of [s.versionInfoCard(), s.renderSection({ id: 'version' }, false)]) {
-    for (const part of ['Six VODKA', 'v1.0.0-rc.1', 'Build #555', 'Release candidate', 'v0.8.1', '1.0.2.1', 'abc1234']) {
+    for (const part of ['VIcki', 'v1.0.0-rc.1', 'Build #555', 'Release candidate', 'v0.8.1', '1.0.2.1', 'abc1234']) {
       assert.ok(html.includes(part), part)
     }
     assert.doesNotMatch(html, /review-update|previous-versions/)
@@ -81,7 +81,7 @@ test('only an explicit click can check releases, with no install or rollback act
   const shell = modules.find(file => file.fileName === 'shell.ts').getText()
   assert.equal(shell.match(/checkForUpdates\(/g).length, 1)
   assert.match(shell, /case 'check-update':\s+await checkForUpdates\(true\)/)
-  for (const archive of ['vodka-win64.zip', 'vodka-linux-x86_64.tar.gz']) {
+  for (const archive of ['vicki-win64.zip', 'vicki-linux-x86_64.tar.gz']) {
     const s = fixture()
     s.boot.platform.archive = archive
     assert.match(s.actionbar(), /popovertarget="update-menu"[^]*id="update-menu"[^]*id="menu-check"/)
@@ -101,7 +101,7 @@ test('only an explicit click can check releases, with no install or rollback act
     s.invoke = async key => { s.calls.push(key); return { updateAvailable: true, latestVersion: '1.0.0-rc.2' } }
     await s.checkForUpdates(true)
     assert.deepEqual(s.calls, ['check_update'])
-    assert.equal(messages.at(-1), 'VODKA 1.0.0-rc.2 is available')
+    assert.equal(messages.at(-1), 'VIcki 1.0.0-rc.2 is available')
     s.invoke = async () => null
     await s.checkForUpdates(true)
     assert.equal(messages.at(-1), 'No matching release for ' + archive + '.')

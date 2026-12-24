@@ -3,6 +3,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { resolutionChoices, resolutionGroups } from '../src/controls.ts'
+import { DEFAULT_PRESET } from '../src/palette.ts'
 import { launcherScript, modules } from './launcher-source.mjs'
 
 function load(file, bindings, result) {
@@ -125,7 +126,7 @@ test('PNG report uses its translated heading and finite chart coordinates for in
   }, { get: (target, key) => target[key] ?? (() => {}) })
   const canvas = { getContext: () => ctx, toBlob: done => done({}) }
   const { renderReport, fpsAt } = load('pages/benchmark/report.ts', {
-    Image: class { async decode() {} }, virageIcon: '',
+    DEFAULT_PRESET, Image: class { async decode() {} }, virageIcon: '',
     Path2D: class { addPath() {} }, document: { createElement: () => canvas },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
   }, '({ renderReport, fpsAt })')

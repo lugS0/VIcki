@@ -15,7 +15,7 @@ use std::{
 /// The game's list, in the shader cache folder: a creation time and a name
 /// each line.
 const LIST: &str = "pipelines/driver-cache-files.txt";
-const TITLE: &str = "NVIDIA shader cache for VODKA";
+const TITLE: &str = "NVIDIA shader cache for VIcki";
 
 fn folder() -> Option<PathBuf> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
@@ -65,7 +65,7 @@ fn row(bytes: Option<u64>) -> Check {
         Some(bytes) => new(
             Status::Info,
             format!(
-                "About {} GB, estimated from the files the driver opened for VODKA. A very large cache makes starting the game slower. To clear the cache of all games, set Shader Cache Size to Off in the NVIDIA app under Graphics, restart Windows and follow NVIDIA's guide \"Deleting NVIDIA Shader Cache files\".",
+                "About {} GB, estimated from the files the driver opened for VIcki. A very large cache makes starting the game slower. To clear the cache of all games, set Shader Cache Size to Off in the NVIDIA app under Graphics, restart Windows and follow NVIDIA's guide \"Deleting NVIDIA Shader Cache files\".",
                 gb(bytes)
             ),
         ),

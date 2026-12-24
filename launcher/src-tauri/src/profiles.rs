@@ -1415,7 +1415,11 @@ mod tests {
         )
         .unwrap();
         let error = edit(&file, config, Action::Import(file.clone())).unwrap_err();
-        assert!(error.to_string().contains("Creating"), "{error:#}");
+        // Linux rejects the non-directory while opening the old config.
+        // Windows can reach parent creation before reporting the same failure.
+        assert!(error.downcast_ref::<std::io::Error>().is_some(), "{error:#}");
+        assert!(error.to_string().contains(&file.display().to_string()), "{error:#}");
+        assert!(ini.parent().unwrap().is_dir());
         assert!(!ini.exists());
     }
 

@@ -65,7 +65,7 @@ fn bad_links_and_failed_checks_keep_the_original_record_and_file() -> Result<()>
     fs::create_dir(&config.paths.mods_dir)?;
     let path = config.paths.mods_dir.join("one.asi");
     fs::write(&path, b"original")?;
-    let repo = "https://git.vodka.build/a/b";
+    let repo = "https://codeberg.org/a/b";
     link(base, &config, &path, Some(repo.into()), "v1")?;
     let registry = base.join(REGISTRY);
     let original = fs::read(&registry)?;

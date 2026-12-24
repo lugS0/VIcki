@@ -51,7 +51,7 @@ Turn on HDR in Windows, enable **HDR** in **Settings → Display**, then restart
 - **Peak brightness** (`hdr_peak_brightness`) sets the brightest highlights. Match your display's peak brightness. Choose 400 to 2000 nits in steps of 100, or 2500, 3000 or 4000. The game defaults to 1000.
 - **Black level** (`hdr_black_level`) controls shadow depth. Lower values give deeper blacks.
 - **Picture brightness** (`hdr_brightness`) controls overall brightness within the peak limit. Both brightness and black level range from 0 to 100 in steps of 5 and default to 50.
-- **HUD brightness** (`hdr_paper_white`) sets the brightness of the HUD, menus and overlays. Choose 80, 100, 120, 150 (default), 180, 203, 250, 300, 400 or 500 nits. Direct `vodka.exe` launches also accept `LARP_HDR_PAPER_WHITE` from 80 to 500. The launcher clears this variable, so use the slider when launching from there.
+- **HUD brightness** (`hdr_paper_white`) sets the brightness of the HUD, menus and overlays. Choose 80, 100, 120, 150 (default), 180, 203, 250, 300, 400 or 500 nits. Direct `vicki.exe` launches also accept `LARP_HDR_PAPER_WHITE` from 80 to 500. The launcher clears this variable, so use the slider when launching from there.
 
 If the picture starts dim, change **Picture brightness** under **F10 → Display** and change it back. The game normally gets a one-frame black level adjustment shortly after the world appears to refresh its HDR settings. Set `LARP_HDR_REFRESH=0` to disable this startup workaround for troubleshooting.
 
@@ -59,7 +59,7 @@ If the picture starts dim, change **Picture brightness** under **F10 → Display
 
 For a preset such as **3440×1440** or a 16:10 size, choose **Resolution** or set `LARP_RESOLUTION=3440x1440`. The runtime applies VI-Ultrawide's resolution, aspect ratio and UI fixes automatically. These presets ignore `uw-options.ini`. To return to standard mode, turn off Ultrawide and choose Default or a 16:9 resolution.
 
-For the monitor's own resolution, turn on **Ultrawide** under **Settings → Display** or set `LARP_ULTRAWIDE=1`. This enables [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vodka.exe`. It adjusts the HUD, menus and loading art. After first use, edit `ultrawide\uw-options.ini` for options including `res_x`, `res_y`, `fov_scale`, `hud_scale` and `disable_upscaling`.
+For the monitor's own resolution, turn on **Ultrawide** under **Settings → Display** or set `LARP_ULTRAWIDE=1`. This enables [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vicki.exe`. It adjusts the HUD, menus and loading art. After first use, edit `ultrawide\uw-options.ini` for options including `res_x`, `res_y`, `fov_scale`, `hud_scale` and `disable_upscaling`.
 
 ## Effects
 
@@ -76,4 +76,4 @@ The five effects below **Motion blur** are experimental and default to **On**.
 
 For shader rebuilds and long frames, see [performance](performance.md). For photo capture, see [photo mode export](configuration.md#photo-mode-export).
 
-[Back to Six VODKA](../README.md)
+[Back to VIcki](../README.md)

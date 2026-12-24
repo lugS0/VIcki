@@ -1,4 +1,4 @@
-//! User-initiated discovery and verified ZIP cache for lugS0/six-mods.
+//! User-initiated discovery and verified ZIP cache for lugS0/VIckiMOD.
 //! Only the existing preview and installation commands can change a runtime.
 mod github;
 #[cfg(test)]
@@ -22,12 +22,12 @@ use std::{
 use tauri::{AppHandle, Manager, State, async_runtime, ipc::Channel};
 use tokio_util::sync::CancellationToken;
 
-const BASE: &str = "https://github.com/lugS0/six-mods/releases/download";
-const INDEX: &str = "six-mods-index.json";
-const MANIFEST: &str = "vodka-mod.json";
+const BASE: &str = "https://github.com/lugS0/VIckiMOD/releases/download";
+const INDEX: &str = "vickimod-index.json";
+const MANIFEST: &str = "vicki-mod.json";
 const CANCELLED: &str = "Mod dependency transfer canceled.";
-const CHANGED: &str = "The Six Mods download plan changed. Review the packages again.";
-const INVALID: &str = "Invalid Six Mods release metadata.";
+const CHANGED: &str = "The VIckiMOD download plan changed. Review the packages again.";
+const INVALID: &str = "Invalid VIckiMOD release metadata.";
 
 struct Metadata {
     version: String,
@@ -69,7 +69,7 @@ fn root(app: &AppHandle) -> Reply<PathBuf> {
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
-        .join("six-mod-packages-v1"))
+        .join("vickimod-mod-packages-v1"))
 }
 
 fn directory(root: &Path, hash: &str) -> Result<PathBuf> {
@@ -112,9 +112,9 @@ fn cache_metadata(root: &Path, meta: Metadata, cancel: &CancellationToken) -> Re
         .tempdir_in(root)?;
     let documents = [
         (INDEX, meta.index),
-        ("six-mods-index.json.sig", meta.index_sig),
+        ("vickimod-index.json.sig", meta.index_sig),
         (MANIFEST, meta.manifest),
-        ("vodka-mod.json.sig", meta.manifest_sig),
+        ("vicki-mod.json.sig", meta.manifest_sig),
     ];
     for (name, data) in &documents {
         fs::File::create_new(staging.path().join(name))?.write_all(data)?;
@@ -271,14 +271,14 @@ fn check_version(version: &str, installed: Option<&str>) -> Result<()> {
     if let Some(current) = installed {
         ensure!(
             semver::Version::parse(version)? >= semver::Version::parse(current)?,
-            "A newer version of Six Mods is already installed."
+            "A newer version of VIckiMOD is already installed."
         );
     }
     Ok(())
 }
 
 #[tauri::command]
-pub(crate) async fn discover_six_mods(
+pub(crate) async fn discover_vickimod(
     app: AppHandle,
     state: State<'_, Launcher>,
 ) -> Reply<Option<Release>> {
@@ -305,7 +305,7 @@ pub(crate) async fn discover_six_mods(
 }
 
 #[tauri::command]
-pub(crate) async fn plan_six_packages(
+pub(crate) async fn plan_vickimod_packages(
     app: AppHandle,
     state: State<'_, Launcher>,
     index_sha256: String,
@@ -321,7 +321,7 @@ pub(crate) async fn plan_six_packages(
 }
 
 #[tauri::command]
-pub(crate) async fn download_six_packages(
+pub(crate) async fn download_vickimod_packages(
     app: AppHandle,
     state: State<'_, Launcher>,
     index_sha256: String,

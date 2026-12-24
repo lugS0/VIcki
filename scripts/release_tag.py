@@ -27,9 +27,9 @@ def checked_commit(tag, event_sha, version):
         if git("rev-parse", "--verify", ref + "^{commit}") != head:
             raise ValueError("Tag, push and checkout must identify the same commit")
     try:
-        git("merge-base", "--is-ancestor", head, "refs/remotes/origin/custom-pack")
+        git("merge-base", "--is-ancestor", head, "refs/remotes/origin/main")
     except subprocess.CalledProcessError as error:
-        raise ValueError("Cannot confirm that the commit belongs to custom-pack") from error
+        raise ValueError("Cannot confirm that the commit belongs to main") from error
     return head
 
 
@@ -43,17 +43,17 @@ def release_notes(changelog, version):
     if not notes:
         raise ValueError("Fill in the changelog before tagging this version")
 
-    root = f"https://github.com/lugS0/six-vodka/blob/v{version}"
+    root = f"https://github.com/lugS0/VIcki/blob/v{version}"
     return (
         f"{notes}\n\n## Windows x64\n\n"
-        "Download **vodka-win64.zip** and verify it against **SHA256SUMS.txt**. "
+        "Download **vicki-win64.zip** and verify it against **SHA256SUMS.txt**. "
         f"[Extract the archive and open the launcher]({root}/docs/installation.md#first-launch) "
         "with an internet connection. It downloads the recommended components on first use.\n\n"
         "## Linux x86-64 (experimental)\n\n"
-        "Download **vodka-linux-x86_64.tar.gz** and verify it against **SHA256SUMS.txt**. "
+        "Download **vicki-linux-x86_64.tar.gz** and verify it against **SHA256SUMS.txt**. "
         f"Follow the [Linux setup guide]({root}/linux/README.md#desktop-quick-start) to run "
         "the native launcher with Proton or Wine and install the shader compiler.\n\n"
-        "Six Mods are optional and distributed separately for both packages.\n"
+        "VIckiMOD is optional and distributed separately for both packages.\n"
     )
 
 

@@ -11,9 +11,9 @@ use std::{
     sync::atomic::Ordering::{Acquire, Release},
 };
 
-const NAME: &str = "six_7u_crate";
-const SHORT: u32 = 0x97973514;
-const LONG: u64 = 0xa10b030584397445;
+const NAME: &str = "vickimod_7u_crate";
+const SHORT: u32 = 0x46c25808;
+const LONG: u64 = 0x0adce584514cfef0;
 const DRAWABLE: u32 = 2;
 const DRAWABLE_STORE: usize = 0x0a92e7d0;
 const DRAWABLE_TABLE: usize = 0x061ce820;
@@ -39,7 +39,7 @@ pub(crate) fn pending() -> bool {
 
 #[cfg(feature = "playground-camera")]
 #[unsafe(no_mangle)]
-pub extern "C" fn vodka_playground_native_crate_v1() -> u32 {
+pub extern "C" fn vicki_playground_native_crate_v1() -> u32 {
     CATALOG
         .get()
         .filter(|c| c.legacy)
@@ -47,7 +47,7 @@ pub extern "C" fn vodka_playground_native_crate_v1() -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn vodka_native_asset_status_v1(model: u64) -> u32 {
+pub extern "system" fn vicki_native_asset_status_v1(model: u64) -> u32 {
     CATALOG.get().map_or(0, |c| c.status(model))
 }
 

@@ -13,7 +13,7 @@ fn browsing_never_offers_a_downgrade() {
 fn item(id: &str, cached: bool) -> Item {
     Item {
         id: id.into(),
-        file: format!("six-{id}-win64.zip"),
+        file: format!("vickimod-{id}-win64.zip"),
         bytes: 4,
         sha256: format!("{:x}", Sha256::digest(id)),
         cached,
@@ -32,7 +32,7 @@ fn cache_paths_and_download_authorizations_are_exact() -> Result<()> {
     let url = input("1.2.3-rc.2", &gps).url;
     assert_eq!(
         url,
-        "https://github.com/lugS0/six-mods/releases/download/v1.2.3-rc.2/six-gps-win64.zip"
+        "https://github.com/lugS0/VIckiMOD/releases/download/v1.2.3-rc.2/vickimod-gps-win64.zip"
     );
     assert!(transfer::automatic(&url));
     let pins = [gps.sha256.clone(), story.sha256.clone()];
@@ -61,7 +61,7 @@ fn unauthenticated_metadata_never_enters_the_cache() -> Result<()> {
         version: "0.1.0".into(),
         index: b"{}".to_vec(),
         index_sig: vec![],
-        manifest: include_bytes!("../../../../../docs/examples/six-mods/vodka-mod.json").to_vec(),
+        manifest: include_bytes!("../../../../../docs/examples/vickimod/vicki-mod.json").to_vec(),
         manifest_sig: b"invalid".to_vec(),
     };
     assert!(cache_metadata(root.path(), meta, &CancellationToken::new()).is_err());
@@ -70,15 +70,15 @@ fn unauthenticated_metadata_never_enters_the_cache() -> Result<()> {
 }
 
 #[test]
-#[ignore = "Queries the public Six Mods releases API and checks available sidecars"]
-fn public_six_mods_discovery() -> Result<()> {
+#[ignore = "Queries the public VIckiMOD releases API and checks available sidecars"]
+fn public_vickimod_discovery() -> Result<()> {
     let cancel = CancellationToken::new();
     if let Some(meta) = github::discover(&cancel)? {
         let root = tempfile::tempdir()?;
         let release = cache_metadata(root.path(), meta, &cancel)?;
-        eprintln!("Verified Six Mods {}", release.review.catalog.version());
+        eprintln!("Verified VIckiMOD {}", release.review.catalog.version());
     } else {
-        eprintln!("No compatible published Six Mods release");
+        eprintln!("No compatible published VIckiMOD release");
     }
     Ok(())
 }
@@ -92,17 +92,17 @@ pub(super) fn metadata(source: &Path) -> Result<Metadata> {
         notes: String::new(),
         version,
         manifest,
-        manifest_sig: fs::read(source.join("vodka-mod.json.sig"))?,
+        manifest_sig: fs::read(source.join("vicki-mod.json.sig"))?,
         index: fs::read(source.join(INDEX))?,
-        index_sig: fs::read(source.join("six-mods-index.json.sig"))?,
+        index_sig: fs::read(source.join("vickimod-index.json.sig"))?,
     })
 }
 
 #[test]
-#[ignore = "Set VODKA_TEST_SPLIT_RELEASE to a signed release folder for offline transfers"]
+#[ignore = "Set VICKI_TEST_SPLIT_RELEASE to a signed release folder for offline transfers"]
 fn offline_release_downloads() -> Result<()> {
     let source = PathBuf::from(
-        std::env::var_os("VODKA_TEST_SPLIT_RELEASE").context("Missing release folder")?,
+        std::env::var_os("VICKI_TEST_SPLIT_RELEASE").context("Missing release folder")?,
     );
     let root = tempfile::tempdir()?;
     let cancel = CancellationToken::new();
@@ -160,13 +160,13 @@ fn offline_release_downloads() -> Result<()> {
     )?;
     assert_eq!(verified, pins);
     assert_eq!(check()?.download_bytes, 0);
-    assert!(!dir.join("six-mods-win64.zip").exists());
+    assert!(!dir.join("vickimod-win64.zip").exists());
     assert_eq!(fs::read_dir(&dir)?.count(), 7);
     fs::write(dir.join(INDEX), b"tampered")?;
     assert!(check().is_err());
     cache_metadata(root.path(), metadata(&source)?, &cancel)?;
     assert_eq!(check()?.download_bytes, 0);
-    fs::write(dir.join("six-gps-win64.zip"), b"wrong")?;
+    fs::write(dir.join("vickimod-gps-win64.zip"), b"wrong")?;
     assert_eq!(check()?.download_bytes, plan.packages[1].bytes);
     assert!(
         download(

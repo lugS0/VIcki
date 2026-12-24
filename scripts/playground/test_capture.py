@@ -38,7 +38,7 @@ class Frames(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         workspace = Path(temp.name).resolve()
-        self.exe = workspace / "vodka-runtime" / "vodka-playground.exe"
+        self.exe = workspace / "vicki-runtime" / "vicki-playground.exe"
         self.exe.parent.mkdir()
         self.exe.touch()
         self.root = workspace / "validation-7d" / "playground"
@@ -90,7 +90,7 @@ class Frames(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.frames(1)
         for wrong in (None, (self.created + 1, self.exe),
-                      (self.created, self.exe.with_name("vodka.exe"))):
+                      (self.created, self.exe.with_name("vicki.exe"))):
             self.write()
             self.identity.return_value = wrong
             with self.assertRaises(RuntimeError):

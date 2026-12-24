@@ -1,23 +1,34 @@
 # Changelog
 
-## 1.0.0-rc.2 - Six VODKA
+## 1.0.0-rc.3 - VIcki
+
+The first release candidate under the **VIcki** name brings a bat emblem, a pink and plum launcher theme, and new executable names. Existing theme choices are preserved.
+
+- Extract into a new folder and start **vicki-launcher.exe** on Windows or **vicki-launcher** on Linux. The Windows runtime is **vicki.exe**.
+- Back up your saves and start with a clean mods folder. Install the matching [VIckiMOD release candidate](https://github.com/lugS0/VIckiMOD/releases) separately. Earlier mod binaries, manifests and mod sidecars are incompatible.
+- Plugin authors should rebuild against the VIcki host API. The new exports use the `vicki_*` prefix. Fork options use `VICKI_*` and plugin options use `VICKIMOD_*`.
+- This candidate targets game build 1.0.2.1 using the VODKA 0.9.2 base. Linux support remains experimental.
+
+Mouse camera movement can still produce uneven frame times. In-game performance and hardware compatibility have not been verified for this candidate.
+
+## 1.0.0-rc.2 - VIcki
 
 This release candidate updates the VODKA base to 0.9.2 for game build 1.0.2.1.
 
 - The runtime includes the Portwatch rendering changes and refreshed shader translation tables for all five graphics targets.
 - The experimental Linux x86-64 package pairs a native launcher with the Windows runtime running under Proton or Wine.
-- The launcher can check for Six VODKA updates on both platforms. Release candidate users can find newer prereleases and install them manually.
-- Plugin authors can use the modding API to register native assets, manage entities and synchronize mod data with game saves. Six Mods remains a separate download.
+- The launcher can check for VIcki updates on both platforms. Release candidate users can find newer prereleases and install them manually.
+- Plugin authors can use the modding API to register native assets, manage entities and synchronize mod data with game saves. VIckiMOD remains a separate download.
 
 **Known issue:** Camera movement with a mouse showed less consistent frame times than controller input in local testing. The cause is still under investigation.
 
-## 1.0.0-rc.1 - Six VODKA
+## 1.0.0-rc.1 - VIcki
 
-First Six VODKA release candidate, based on VODKA 0.8.1 for game build 1.0.2.1.
+First VIcki release candidate, based on VODKA 0.8.1 for game build 1.0.2.1.
 
-- The launcher and runtime now share an independent Six version. Open **Settings → Launcher → Version** to see the release channel, upstream base, game target, platform and build identity.
+- The launcher and runtime now share an independent VIcki version. Open **Settings → Launcher → Version** to see the release channel, upstream base, game target, platform and build identity.
 - Native keyboard and mouse controls include an editable PC keymap and action-specific prompts. USB DualSense support includes speaker audio and haptics.
-- Optional native plugins can supply textures, streamed resources, metadata and text. Install Six Mods separately.
+- Optional native plugins can supply textures, streamed resources, metadata and text. Install VIckiMOD separately.
 - Launcher updates are manual. Runtime components can be installed through **System → Runtimes**. Frame Warp requires a verified local file.
 
 The following entries preserve the upstream VODKA history.

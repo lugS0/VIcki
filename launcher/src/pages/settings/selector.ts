@@ -202,7 +202,7 @@ function defaultText(row: HTMLElement, key: string): string {
   if (typeof value === 'boolean') return switchLabels(key)[Number(value)]
   if (key === 'rememberWindowState') return t('On')
   if (key.startsWith('pad:')) return remapDefaultName(key)
-  if (key === 'theme') return t('VODKA')
+  if (key === 'theme') return t('VIcki')
   if (key === 'preset') return t('Balanced')
   if (row.querySelector('[data-slider]')) return formatSliderReadout(key, 'default').text
   if (row.querySelector('[data-title-switch]')) return t('Off')

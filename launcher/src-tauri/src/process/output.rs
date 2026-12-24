@@ -120,8 +120,8 @@ mod tests {
 
     #[test]
     fn mod_save_markers_only_count_on_game_stderr_and_blocked_takes_priority() {
-        let warning = line("VODKA_MOD_SAVE_WARNING six.core");
-        let blocked = line("VODKA_MOD_SAVE_BLOCKED six.inventory");
+        let warning = line("VICKI_MOD_SAVE_WARNING vickimod.core");
+        let blocked = line("VICKI_MOD_SAVE_BLOCKED vickimod.inventory");
         let mut issue = None;
         for entry in [&warning, &blocked, &warning] {
             issue = issue.max(entry.mod_save_issue(Kind::Play));
@@ -129,8 +129,8 @@ mod tests {
         assert_eq!(serde_json::to_value(issue).unwrap(), "blocked");
         assert_eq!(warning.mod_save_issue(Kind::Play), Some(ModSaveIssue::Warning));
         assert_eq!(blocked.mod_save_issue(Kind::Shaders), None);
-        assert_eq!(line("VODKA_MOD_SAVE_WARNING_OTHER").mod_save_issue(Kind::Play), None);
-        assert_eq!(line("noise VODKA_MOD_SAVE_BLOCKED").mod_save_issue(Kind::Play), None);
+        assert_eq!(line("VICKI_MOD_SAVE_WARNING_OTHER").mod_save_issue(Kind::Play), None);
+        assert_eq!(line("noise VICKI_MOD_SAVE_BLOCKED").mod_save_issue(Kind::Play), None);
         assert_eq!(Line { source: "stdout", ..blocked }.mod_save_issue(Kind::Play), None);
     }
 

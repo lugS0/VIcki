@@ -33,7 +33,7 @@ def check_public(repo, dist, revision, version):
     # directory entries, even for optional features like mods or runtime DLLs.
     with zipfile.ZipFile(archive) as z:
         require(len(z.infolist()) == len(pkg["files"]), "unexpected ZIP directory")
-    tree = dist / "vodka-win64"
+    tree = dist / "vicki-win64"
     proof.verify_package(pkg, tree)
     for name in TOOLS:
         check_paths(repo, tree / name)
@@ -70,7 +70,7 @@ def verify_public(expected):
         if "GITHUB_OUTPUT" in os.environ:
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as output:
                 output.write(f"build_id={expected}\n")
-    print(f"Verified Six VODKA v{version}, build {pkg['buildId']}, {len(pkg['files'])} files")
+    print(f"Verified VIcki v{version}, build {pkg['buildId']}, {len(pkg['files'])} files")
     print(f"{proof.sha(dist / ZIP)}  {ZIP}")
     return 0
 '@

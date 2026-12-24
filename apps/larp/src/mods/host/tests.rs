@@ -77,7 +77,7 @@ fn path_output_is_sized_without_partial_writes() {
 
 #[test]
 fn settings_calls_do_not_cross_contexts() {
-    let root = std::env::temp_dir().join(format!("vodka-host-{}-settings", std::process::id()));
+    let root = std::env::temp_dir().join(format!("vicki-host-{}-settings", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let make = |name: &str| Context::new(&root.join(name), Some(root.clone()));
     let (a, b) = (make("first.dll"), make("second.dll"));
@@ -219,7 +219,7 @@ fn declined_initialization_discards_subscriptions() {
 #[test]
 #[ignore = "Load the compiled SDK examples only in an isolated test process"]
 fn local_host_plugins() {
-    let folder = PathBuf::from(std::env::var_os("VODKA_TEST_HOST_EXAMPLES").unwrap());
+    let folder = PathBuf::from(std::env::var_os("VICKI_TEST_HOST_EXAMPLES").unwrap());
     let data = PathBuf::from(std::env::var_os("LARP_DATA_DIR").unwrap());
     assert!(data.is_absolute() && !data.exists());
     let mut providers = Vec::new();
@@ -319,7 +319,7 @@ fn unsubscribe_does_not_revoke_the_current_snapshot() {
 
 #[test]
 fn stalled_shutdown_is_bounded() {
-    const CHILD: &str = "VODKA_TEST_STALLED_LISTENER";
+    const CHILD: &str = "VICKI_TEST_STALLED_LISTENER";
     if std::env::var_os(CHILD).is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "mods::host::tests::stalled_shutdown_is_bounded"])
@@ -363,16 +363,16 @@ fn stalled_shutdown_is_bounded() {
 #[test]
 fn station_service_checks_profile_owner_and_spans() {
     use larp_gpu::overlay::indicators::{Anchor, LIMIT as MAX};
-    let core = plugin("six_core.dll");
-    let guest = plugin("six_playground.asi");
+    let core = plugin("vickimod_core.dll");
+    let guest = plugin("vickimod_playground.asi");
     let host = core.table();
     let mut out = ptr::null();
     let name = b"world_indicators";
     let result = unsafe {
         (host.query)(host.context, name.as_ptr(), name.len(), ABI_VERSION, 16, &mut out)
     };
-    if std::env::var("VODKA_WORLD_INDICATORS").as_deref() == Ok("1")
-        && std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+    if std::env::var("VICKI_WORLD_INDICATORS").as_deref() == Ok("1")
+        && std::env::var("VICKIMOD_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
     {
         assert_eq!(result, OK);
         assert_eq!(out, ptr::addr_of!(INDICATORS).cast());

@@ -1,4 +1,4 @@
-//! Private Six Core coordination protocol. Only a loaded, process-lifetime
+//! Private VIckiMOD Core coordination protocol. Only a loaded, process-lifetime
 //! Core can reserve these sites. No plugin receives a trampoline or save buffer.
 
 type Call = extern "system" fn(u32, usize) -> u32;
@@ -27,7 +27,7 @@ fn symbol(name: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
     }
     // The mod loader retains native modules for the lifetime of the process.
     // This also covers Core loaded as an import of an ASI.
-    let module = unsafe { GetModuleHandleA(c"six_core.dll".as_ptr().cast()) };
+    let module = unsafe { GetModuleHandleA(c"vickimod_core.dll".as_ptr().cast()) };
     if module.is_null() {
         return None;
     }
@@ -36,7 +36,7 @@ fn symbol(name: &std::ffi::CStr) -> Option<*mut std::ffi::c_void> {
 
 #[cfg(windows)]
 pub(super) fn loaded() -> Core {
-    let Some(symbol) = symbol(c"six_core_clock_v1") else {
+    let Some(symbol) = symbol(c"vickimod_core_clock_v1") else {
         return Core::Absent;
     };
     if symbol.is_null() {
@@ -52,7 +52,7 @@ pub(super) fn loaded() -> Core {
 #[cfg(windows)]
 pub(super) fn observe(callback: extern "system" fn(u32)) -> bool {
     type Register = extern "system" fn(Option<extern "system" fn(u32)>) -> u32;
-    let Some(address) = symbol(c"six_core_clock_trace_v1") else {
+    let Some(address) = symbol(c"vickimod_core_clock_trace_v1") else {
         return false;
     };
     if address.is_null() {
@@ -75,9 +75,9 @@ impl Reservation {
         match core {
             Core::Absent => Ok(Self(None)),
             Core::Legacy if hooks_disabled => Ok(Self(None)),
-            Core::Legacy => Err("installed Six Core lacks clock coordination"),
+            Core::Legacy => Err("installed VIckiMOD Core lacks clock coordination"),
             Core::Compatible(call) if call(RESERVE, 0) == 1 => Ok(Self(Some(call))),
-            Core::Compatible(_) => Err("Six Core declined clock reservation"),
+            Core::Compatible(_) => Err("VIckiMOD Core declined clock reservation"),
         }
     }
 
@@ -85,7 +85,7 @@ impl Reservation {
         if let Some(call) = self.0
             && call(COMMIT, base) != 1
         {
-            return Err("Six Core rejected the mapped clock image".into());
+            return Err("VIckiMOD Core rejected the mapped clock image".into());
         }
         Ok(Observer(self.0.take()))
     }
@@ -103,7 +103,7 @@ impl Drop for Reservation {
         if let Some(call) = self.0
             && call(CANCEL, 0) != 1
         {
-            tracing::error!("weather: Six Core rejected clock cancellation");
+            tracing::error!("weather: VIckiMOD Core rejected clock cancellation");
         }
     }
 }

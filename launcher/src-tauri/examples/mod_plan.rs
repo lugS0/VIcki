@@ -22,7 +22,7 @@ fn main() -> Result<()> {
     if path == "--index" {
         let path = args.next().context("Missing index path")?;
         let signature = args.next().context("Missing signature path")?;
-        let version = args.next().context("Missing expected Six Mods version")?;
+        let version = args.next().context("Missing expected VIckiMOD version")?;
         let catalog = index::inspect(
             &String::from_utf8(read(&path, MAX_MANIFEST_BYTES)?)?,
             &String::from_utf8(read(&signature, MAX_SIGNATURE_BYTES)?)?,

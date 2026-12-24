@@ -46,7 +46,7 @@ pub fn find_saves(
     // contact another machine.
     let found = own_candidates(configs, launcher)
         .into_iter()
-        .map(|dir| (dir, "Another VODKA folder".to_owned()))
+        .map(|dir| (dir, "Another VIcki folder".to_owned()))
         .chain(crate::platform::save_candidates());
     candidates.extend(found.filter(|(dir, _)| fixed_drive(dir)));
     collect_sources(current, candidates, extra)
@@ -97,9 +97,11 @@ fn releases(dir: &Path) -> Vec<PathBuf> {
             )
         })
         .filter(|(name, dir)| {
-            name.contains("vodka")
+            name.contains("vicki")
+                || name.contains("vodka")
                 || name.contains("larp")
                 || dir.join("launcher-config.json").is_file()
+                || dir.join("vicki.exe").is_file()
                 || dir.join("vodka.exe").is_file()
         })
         .map(|(_, dir)| dir)
@@ -250,7 +252,7 @@ mod tests {
         for data in [&nested, &renamed, &chosen, &unrelated] {
             story(data);
         }
-        fs::write(downloads.join("before/vodka.exe"), b"").unwrap();
+        fs::write(downloads.join("before/vicki.exe"), b"").unwrap();
         let config = temp.path().join("config");
         fs::create_dir(&config).unwrap();
         let json = serde_json::json!({ "paths": { "dataDir": chosen, "gameDir": "relative" } });

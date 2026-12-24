@@ -49,9 +49,9 @@ __pycache__/
 /shader-replace/
 /webview/
 /.vodka-install.lock
-/six-mods-install.json
-/.six-install-*/
-/.six-uninstall-*/
+/vickimod-install.json
+/.vickimod-install-*/
+/.vickimod-uninstall-*/
 /.mod-recovery-*/
 /bindings.ini
 /game-dir.txt

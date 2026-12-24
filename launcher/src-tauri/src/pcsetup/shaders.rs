@@ -1,10 +1,10 @@
 use super::*;
-/// Summary of files inside `shader-replace/` compared against VODKA's own shipped list.
+/// Summary of files inside `shader-replace/` compared against VIcki's own shipped list.
 #[derive(Debug, Default)]
 pub struct ShaderPackAudit {
     pub vodka_files: usize,
     missing: std::collections::BTreeSet<&'static str>,
-    /// Shader files and pack markers that are not VODKA's (see [`release_shader_name`]).
+    /// Shader files and pack markers that are not VIcki's (see [`release_shader_name`]).
     pub foreign_files: Vec<PathBuf>,
     pub foreign_dxil: usize,
     pub has_victory_marker: bool,
@@ -46,7 +46,7 @@ fn environment_override() -> Option<PathBuf> {
 
 type KnownFiles = [(u64, &'static str)];
 
-/// The lighting-tile shaders of releases before v0.9.0 that vodka.exe refuses
+/// The lighting-tile shaders of releases before v0.9.0 that vicki.exe refuses
 /// to start with: the files of `LEGACY_TILE_DXIL` in
 /// `crates/larp-gpu/src/shader_replace.rs`, here by size and SHA-256. The
 /// runtime stays the judge. This only finds out early, and says which folder.
@@ -118,9 +118,9 @@ fn old_selected_folder(setting: &Path, variable: Option<PathBuf>, root: &Path, k
     if let Some(selected) = variable {
         let dir: &Path = if setting.as_os_str().is_empty() { &selected } else { setting };
         let next = if dir == selected {
-            "The environment variable LARP_SHADER_REPLACE selects it. Remove the variable and restart VODKA to use the bundled shaders."
+            "The environment variable LARP_SHADER_REPLACE selects it. Remove the variable and restart VIcki to use the bundled shaders."
         } else {
-            "The setting selects it, and the environment variable LARP_SHADER_REPLACE selects another folder. Clear the setting, remove the variable and restart VODKA to use the bundled shaders."
+            "The setting selects it, and the environment variable LARP_SHADER_REPLACE selects another folder. Clear the setting, remove the variable and restart VIcki to use the bundled shaders."
         };
         return has_old_tile_shaders(dir, known).then(|| old_folder(dir, next));
     }
@@ -134,7 +134,7 @@ fn old_selected_folder(setting: &Path, variable: Option<PathBuf>, root: &Path, k
 pub(crate) fn ensure_bundled_shaders(root: &Path) -> Result<()> {
     if let Some(dir) = environment_override() {
         anyhow::bail!(
-            "The environment variable LARP_SHADER_REPLACE selects the shader folder {}. Remove the variable and restart VODKA to use the bundled shaders.",
+            "The environment variable LARP_SHADER_REPLACE selects the shader folder {}. Remove the variable and restart VIcki to use the bundled shaders.",
             dir.display()
         );
     }
@@ -144,14 +144,14 @@ pub(crate) fn ensure_bundled_shaders(root: &Path) -> Result<()> {
 fn ensure_bundled(dir: &Path) -> Result<()> {
     anyhow::ensure!(
         super::bundled_pack_complete(dir, super::SHADER_PACK_SHA256),
-        "The bundled shaders are not complete. Extract the complete VODKA release again."
+        "The bundled shaders are not complete. Extract the complete VIcki release again."
     );
     Ok(())
 }
 
 fn old_folder(dir: &Path, next: &str) -> Check {
     Check::new("shader-folder", "Shader replacements", Status::Bad, format!(
-        "The selected shader folder {} holds files from an older VODKA release. This version cannot start with them, \
+        "The selected shader folder {} holds files from an older VIcki release. This version cannot start with them, \
          and reinstalling does not change the setting. {next}",
         dir.display()
     ))
@@ -169,7 +169,7 @@ fn old_custom_folder(dir: &Path, root: &Path, known: &KnownFiles, complete: impl
     Some(if complete(&bundled) {
         old_folder(dir, "Switch to the bundled shaders to play. The old folder is kept.").fix("Use bundled shaders", false, false)
     } else {
-        old_folder(dir, "Extract the complete VODKA release again to restore the bundled shaders, then switch to them.")
+        old_folder(dir, "Extract the complete VIcki release again to restore the bundled shaders, then switch to them.")
     })
 }
 
@@ -193,7 +193,7 @@ pub(crate) fn release_shader_name(name: &str) -> bool {
 }
 
 /// Audits `dir` for foreign shader-pack files (e.g. Victory/ReVictory or LarpCity packs
-/// mixed into VODKA's `shader-replace/`).
+/// mixed into VIcki's `shader-replace/`).
 pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
     let mut audit = ShaderPackAudit::default();
     let Ok(entries) = fs::read_dir(dir) else {
@@ -249,7 +249,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             if crate::platform::WRAPPED {
                 "Missing shader-replace folder. Extract the complete Linux archive or select a shader folder."
             } else {
-                "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder."
+                "Missing shader-replace folder next to vicki.exe. Extract the full vicki-win64.zip archive (including shader-replace) into one folder."
             },
         );
     };
@@ -267,7 +267,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             )
         } else {
             format!(
-                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."
+                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VIcki's shipped shaders remain."
             )
         };
         let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
@@ -287,9 +287,9 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             title,
             Status::Bad,
             if crate::platform::WRAPPED {
-                "The shader-replace folder has no VODKA shader files. Restore shader-replace from the matching Linux archive."
+                "The shader-replace folder has no VIcki shader files. Restore shader-replace from the matching Linux archive."
             } else {
-                "The shader-replace folder has no VODKA shader files. Extract shader-replace again from the complete release archive."
+                "The shader-replace folder has no VIcki shader files. Extract shader-replace again from the complete release archive."
             },
         );
     }
@@ -305,8 +305,8 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             title,
             Status::Warn,
             format!(
-                "Incomplete bundled shader pack ({missing} missing) in {}. This is the shader-replace folder next to the selected vodka.exe: \
-                 restore it from the matching VODKA release, or select the vodka.exe of the new release in Settings → Launcher → Folders → VODKA core. Missing files: {names}",
+                "Incomplete bundled shader pack ({missing} missing) in {}. This is the shader-replace folder next to the selected vicki.exe: \
+                 restore it from the matching VIcki release, or select the vicki.exe of the new release in Settings → Launcher → Folders → VIcki core. Missing files: {names}",
                 dir.display()
             ),
         );
@@ -316,7 +316,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         title,
         Status::Ok,
         format!(
-            "Clean ({} VODKA shader files, no foreign shader packs).",
+            "Clean ({} VIcki shader files, no foreign shader packs).",
             audit.vodka_files
         ),
     )
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn only_the_folder_beside_the_core_counts_as_bundled() {
         let temp = tempfile::tempdir().unwrap();
-        let exe = temp.path().join("vodka.exe");
+        let exe = temp.path().join("vicki.exe");
         let bundled = temp.path().join("shader-replace");
         let other = temp.path().join("my-shaders");
         fs::create_dir(&bundled).unwrap();
@@ -428,7 +428,7 @@ mod tests {
                 fs::remove_dir_all(&bundled).unwrap();
             }
             let check = find(&old, false).unwrap();
-            assert!(check.fix.is_none() && check.detail.contains("Extract the complete VODKA release"));
+            assert!(check.fix.is_none() && check.detail.contains("Extract the complete VIcki release"));
         }
         // Names alone do not make the pack of this release.
         fs::create_dir_all(bundled.join("nvidia-od")).unwrap();
@@ -492,7 +492,7 @@ mod tests {
             assert_eq!(check.status, Status::Warn);
             assert!(check.detail.contains("1 missing") && check.fix.is_none());
             assert!(check.detail.contains(name.as_str()));
-            // #3799: name the scanned folder, which follows the selected vodka.exe.
+            // #3799: name the scanned folder, which follows the selected vicki.exe.
             assert!(check.detail.contains(&dir.display().to_string()), "{}", check.detail);
             fs::write(dir.join(name), b"fixture").unwrap();
         }
@@ -655,7 +655,7 @@ mod tests {
         let shipped = RELEASE_SHADERS[0];
         fs::write(dir.join(shipped), b"vodka").unwrap();
         let unrelated = [
-            "vodka.exe",
+            "vicki.exe",
             "launcher-config.json",
             "readme.txt",
             "custom.dxil",
@@ -687,7 +687,7 @@ mod tests {
         assert!(msg.contains("Removed 2"), "{msg}");
         assert!(
             dir.join(shipped).is_file(),
-            "VODKA's shipped file must remain"
+            "VIcki's shipped file must remain"
         );
         assert!(!dir.join(".shader-pack-version").exists());
         assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());

@@ -22,7 +22,7 @@ const { state } = await import('../src/state.ts')
 const { connectViews } = await import('../src/views.ts')
 const { LAUNCHER_LANGUAGES, setLanguage, t } = await import('../src/i18n.ts')
 
-const manifest = readFileSync(new URL('../../docs/examples/six-vehicles/vodka-mod.json', import.meta.url), 'utf8')
+const manifest = readFileSync(new URL('../../docs/examples/vickimod-vehicles/vicki-mod.json', import.meta.url), 'utf8')
 const catalog = JSON.parse(manifest)
 Object.assign(catalog.components[0], { requires: [], features: [] })
 const feature = catalog.components[1].features[0]
@@ -85,7 +85,7 @@ test('the review escapes untrusted text, lists the actual sources and translates
     assert.match(view, /data-package-choice="vehicles\/real-car-logos\/names"[^>]*checked/)
     assert.ok(view.includes(names.url))
     assert.ok(view.includes(logos.sha256))
-    assert.match(view, /tools\/six-logos\.exe/)
+    assert.match(view, /tools\/vickimod-logos\.exe/)
     assert.match(view, /windows-x86_64/)
     assert.doesNotMatch(view, /linux-x86_64/)
     assert.match(view, /https:\/\/site\.example\/ZIP\?1&amp;2/)
@@ -116,7 +116,7 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
     html = renderModPackage(state.modsBusy)
     wireModPackage(() => state.modsBusy, async () => assert.fail('Unexpected mod refresh'))
   } })
-  const paths = ['package.zip', 'different/folder/vodka-mod.json', 'downloads/names.md']
+  const paths = ['package.zip', 'different/folder/vicki-mod.json', 'downloads/names.md']
   globalThis.picker = () => paths.shift()
   globalThis.backend = (name, args) => {
     if (name === 'managed_mod_status') return null
@@ -154,7 +154,7 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
   assert.equal(calls.length, 0)
   await click('manifest')
   assert.deepEqual(calls[0], {
-    name: 'review_mod_package', args: { packagePath: 'package.zip', manifestPath: 'different/folder/vodka-mod.json' },
+    name: 'review_mod_package', args: { packagePath: 'package.zip', manifestPath: 'different/folder/vicki-mod.json' },
   })
   await check(vehicles)
   await check(all)
@@ -227,15 +227,16 @@ test('IPC review does not transfer on selection, ignores stale status and suppor
 const [{ path, sha256 }] = feature.prepare
 const preview = {
   trust: 'pinned', runtime: 'C:/Games/<example>', gameDir: 'D:/My & your game',
-  paths: ['mods/six_core.dll', 'mods/six_vehicles.asi', 'mods/six_mods/vehicle-assets/'],
+  paths: ['mods/vickimod_core.dll', 'mods/vickimod_vehicles.asi', 'mods/vickimod/vehicle-assets/'],
   packageSha256: catalog.package.sha256, inputs: [logos.sha256, names.sha256], tool: { path, sha256 },
 }
 
-test('only approved Six Mods selections with all inputs ready can advance to installation', () => {
+test('only approved VIckiMOD selections with all inputs ready can advance to installation', () => {
   const pkg = session()
   pkg.sources.cached = preview.inputs
-  assert.doesNotMatch(renderPackage(pkg, false), /mod-pkg-preview/)
+  assert.doesNotMatch(renderPackage(pkg, false), /mod-pkg-preview|package-mark/)
   pkg.review.trust = 'signed'
+  assert.match(renderPackage(pkg, false), /package-mark">VIckiMOD<\/bdi> ·/)
   assert.match(renderPackage(pkg, false), /Signed by lugS0/)
   assert.match(renderPackage(pkg, false), /mod-pkg-preview/)
   assert.match(renderPackage(pkg, false), /Verify files/)
@@ -259,7 +260,7 @@ test('review localizes the approvals, escapes paths and identifies the exact too
     await setLanguage(lang, null)
     const html = renderPackage(pkg, false)
     assert.ok(html.includes(t('Review installation')), lang)
-    assert.ok(html.includes(t('Run {0} offline with my full user permissions.', 'six-logos.exe')), lang)
+    assert.ok(html.includes(t('Run {0} offline with my full user permissions.', 'vickimod-logos.exe')), lang)
     assert.ok(html.includes(sha256))
     assert.match(html, /C:\/Games\/&lt;example&gt;/)
     assert.match(html, /My &amp; your game/)
@@ -298,7 +299,7 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
   let refreshes = 0
   let withTool = true
   const calls = []
-  const paths = { manifestPath: 'p/vodka-mod.json', packagePath: 'p/six.zip' }
+  const paths = { manifestPath: 'p/vicki-mod.json', packagePath: 'p/vickimod.zip' }
   const files = [paths.manifestPath, paths.packagePath]
   const noTool = { ...preview, gameDir: null, tool: null, inputs: [], paths: preview.paths.slice(0, 2) }
   const { click, select, grant, installButton } = mountInstaller(view => { html = view }, async () => { refreshes++ })
@@ -408,7 +409,7 @@ test('IPC binds two independent approvals to one preview, retries from scratch a
   assert.equal(html, undefined)
 })
 
-const combinedManifest = readFileSync(new URL('../../docs/examples/six-mods/vodka-mod.json', import.meta.url), 'utf8')
+const combinedManifest = readFileSync(new URL('../../docs/examples/vickimod/vicki-mod.json', import.meta.url), 'utf8')
 const combined = JSON.parse(combinedManifest)
 Object.assign(combined.components.find(c => c.id === 'core'), { requires: [], features: [] })
 const interiors = combined.components.find(c => c.id === 'interiors')
@@ -437,15 +438,15 @@ test('the Interiors review follows host-specific inputs and localizes both catal
     await setLanguage(lang, null)
     const picker = renderPackage(pkg, false)
     assert.ok(picker.includes(t('Reuse interiors_catalog.json')), lang)
-    assert.ok(picker.includes(t('Matches the reviewed Six Mods package')), lang)
+    assert.ok(picker.includes(t('Matches the reviewed VIckiMOD package')), lang)
     assert.deepEqual(generator.inputs, [])
     assert.ok(!picker.includes(script.path))
     assert.ok(picker.includes(script.linuxPath))
     assert.match(picker, /data-package-choice="interiors\/catalog"[^>]*checked disabled/)
     pkg.confirmation = { preview: { ...preview, catalog: { ...generated, path: script.linuxPath, sha256: script.linuxSha256 } } }
     const scan = renderPackage(pkg, false)
-    assert.ok(scan.includes(t('Run {0} offline with my full user permissions.', 'six-catalog')), lang)
-    assert.doesNotMatch(scan, /six-catalog\.exe|Mandy|python/i)
+    assert.ok(scan.includes(t('Run {0} offline with my full user permissions.', 'vickimod-catalog')), lang)
+    assert.doesNotMatch(scan, /vickimod-catalog\.exe|Mandy|python/i)
     assert.ok(scan.includes(script.linuxSha256))
     pkg.confirmation.stage = 'scanning'
     assert.ok(renderPackage(pkg, true).includes(t('Scanning game files…')), lang)
@@ -454,7 +455,7 @@ test('the Interiors review follows host-specific inputs and localizes both catal
     assert.ok(local.includes(t('Interior placements · {0}', reused.placements)), lang)
     assert.ok(local.includes(reused.sha256))
     assert.match(local, /home\/&lt;mods&gt;\/interiors_catalog.json/)
-    assert.doesNotMatch(local, /mod-consent-generator|mod-consent-tool|six-catalog/)
+    assert.doesNotMatch(local, /mod-consent-generator|mod-consent-tool|vickimod-catalog/)
     pkg.confirmation = undefined
   }
   await setLanguage('en', null)
@@ -472,7 +473,7 @@ test('catalog choices replan, stale pickers cannot restore a deselected path and
   const late = Promise.withResolvers()
   const previousPreview = Promise.withResolvers()
   const replacement = Promise.withResolvers()
-  const files = ['vodka-mod.json', 'six.zip', late.promise, 'first.json', reused.path, reused.path, replacement.promise]
+  const files = ['vicki-mod.json', 'vickimod.zip', late.promise, 'first.json', reused.path, reused.path, replacement.promise]
   const calls = []
   const approval = { ...preview, catalog: reused, inputs: [], tool: null, gameDir: null }
   let firstPreview = true
@@ -516,10 +517,10 @@ test('catalog choices replan, stale pickers cannot restore a deselected path and
   assert.deepEqual(calls.at(-1).args.selections, ['interiors', 'interiors/catalog', existing])
   assert.match(html, /first.json/)
   await click('catalog')
-  assert.doesNotMatch(html, /first.json|six-catalog|mod-pkg-fetch/)
+  assert.doesNotMatch(html, /first.json|vickimod-catalog|mod-pkg-fetch/)
   await click('generate')
   assert.ok(!calls.at(-1).args.selections.includes(existing))
-  assert.match(html, /six-catalog/)
+  assert.match(html, /vickimod-catalog/)
   await click('catalog')
   await click('preview')
   await click('catalog')
@@ -553,7 +554,7 @@ test('catalog choices replan, stale pickers cannot restore a deselected path and
 async function mixedInstall(platform) {
   let html, install
   const { click, select, grant, installButton } = mountInstaller(view => { html = view }, async () => {})
-  const files = ['vodka-mod.json', 'six.zip']
+  const files = ['vicki-mod.json', 'vickimod.zip']
   const downloads = [...generator.inputs, logos, names]
   const resolved = structuredClone(combined)
   const importer = resolved.components.find(c => c.id === 'vehicles').features[0].prepare[0]
@@ -589,7 +590,7 @@ async function mixedInstall(platform) {
   await select('interiors')
   assert.ok(html.includes(platform))
   assert.ok(html.includes(tool.path))
-  assert.doesNotMatch(html, linux ? /windows-x86_64|six-logos\.exe/ : /linux-x86_64/)
+  assert.doesNotMatch(html, linux ? /windows-x86_64|vickimod-logos\.exe/ : /linux-x86_64/)
   for (const mismatch of ['path', 'sha256', 'platform']) {
     approval.tool = { ...tool }
     if (mismatch === 'path') approval.tool.path += '.other'
@@ -603,9 +604,9 @@ async function mixedInstall(platform) {
   }
   approval.tool = tool
   await click('preview')
-  assert.ok(html.includes(t('Run {0} offline with my full user permissions.', linux ? 'six-logos' : 'six-logos.exe')))
+  assert.ok(html.includes(t('Run {0} offline with my full user permissions.', linux ? 'vickimod-logos' : 'vickimod-logos.exe')))
   assert.ok(html.includes(tool.sha256))
-  if (linux) assert.doesNotMatch(html, /six-logos\.exe|six-catalog\.exe/)
+  if (linux) assert.doesNotMatch(html, /vickimod-logos\.exe|vickimod-catalog\.exe/)
   await grant('native')
   await grant('tool')
   assert.equal(installButton.disabled, true)
@@ -645,7 +646,7 @@ const managed = {
   version: '0.0.9', runtime: 'C:/<runtime>', receiptSha256: '3'.repeat(64),
   owned: 13, generated: 1, generatedPlugins: ['interiors'], sharedCore: true,
   selections: ['core', 'interiors', 'interiors/catalog', 'vehicles', vehicles, all],
-  missing: ['mods/six_interiors.asi'], disabled: ['mods/six_vehicles.asi.off'], modified: [],
+  missing: ['mods/vickimod_interiors.asi'], disabled: ['mods/vickimod_vehicles.asi.off'], modified: [],
 }
 const reusedAssets = ['interiors/catalog', vehicles]
 const managedManifest = structuredClone(combined)
@@ -656,25 +657,25 @@ const managedPlan = { platform: 'linux-x86_64', manifest: managedManifest, downl
 const managedPreview = {
   ...preview, tool: null, catalog: null, gameDir: null, inputs: [], reusedAssets,
   stateSha256: 'a'.repeat(64),
-  previousVersion: managed.version, repaired: managed.missing, replaced: ['mods/six_core.dll'], disabled: managed.disabled,
+  previousVersion: managed.version, repaired: managed.missing, replaced: ['mods/vickimod_core.dll'], disabled: managed.disabled,
 }
 
 const indexSha256 = 'd'.repeat(64)
-const gps = { id: 'gps', name: 'Six GPS', requires: ['core'], features: [] }
+const gps = { id: 'gps', name: 'VIckiMOD GPS', requires: ['core'], features: [] }
 const split = { ...combined, components: [...combined.components, gps] }
 const splitReview = { manifest: JSON.stringify(split), catalog: split, trust: 'signed', indexSha256 }
 const sameRelease = { ...managed, missing: [], packageSha256: indexSha256, version: split.version }
 
 const remoteRelease = {
-  manifestPath: 'cache/vodka-mod.json', packagePath: 'cache/six-mods-index.json', review: splitReview,
+  manifestPath: 'cache/vicki-mod.json', packagePath: 'cache/vickimod-index.json', review: splitReview,
   notes: '', update: null,
 }
 const currentUpdate = {
   installedVersion: sameRelease.version, receiptSha256: sameRelease.receiptSha256, state: 'current',
   packages: { core: 'unchanged', interiors: 'unchanged', vehicles: 'unchanged' },
 }
-const coreZip = { id: 'core', file: 'six-core-win64.zip', bytes: 2048, cached: true, sha256: 'b'.repeat(64) }
-const gpsZip = { id: 'gps', file: 'six-gps-win64.zip', bytes: 1024, cached: false, sha256: 'c'.repeat(64) }
+const coreZip = { id: 'core', file: 'vickimod-core-win64.zip', bytes: 2048, cached: true, sha256: 'b'.repeat(64) }
+const gpsZip = { id: 'gps', file: 'vickimod-gps-win64.zip', bytes: 1024, cached: false, sha256: 'c'.repeat(64) }
 const gpsMiss = { packages: [coreZip, gpsZip], downloadBytes: gpsZip.bytes }
 const gpsHit = { packages: [coreZip, { ...gpsZip, cached: true }], downloadBytes: 0 }
 
@@ -692,7 +693,7 @@ test('catalog filters hide rows without losing choices, approval scope or escape
   assert.match(html, /mod-choice-vehicles/)
   assert.doesNotMatch(html, /mod-choice-gps|mod-choice-interiors|mod-choice-core|<img|\p{Bidi_Control}/u)
   assert.match(html, /Selected plugins · 2/)
-  assert.match(html, /Hidden by filters · <bdi>Six Core<\/bdi> · <bdi>&lt;img onerror=&quot;x&quot;&gt;GPS/)
+  assert.match(html, /Hidden by filters · <bdi>VIckiMOD Core<\/bdi> · <bdi>&lt;img onerror=&quot;x&quot;&gt;GPS/)
   assert.match(html, /ZIPs cached · 1<br>ZIPs to download · 1/)
   pkg.filter = 'available'
   html = renderPackage(pkg, false)
@@ -721,9 +722,9 @@ test('typing, keyboard selection and clearing filters leave controls mounted and
     calls.push(name)
     switch (name) {
       case 'managed_mod_status': return sameRelease
-      case 'discover_six_mods': return { ...remoteRelease, update: currentUpdate }
-      case 'plan_six_packages': return gpsMiss
-      case 'download_six_packages': approved = args; throw new Error('test transfer')
+      case 'discover_vickimod': return { ...remoteRelease, update: currentUpdate }
+      case 'plan_vickimod_packages': return gpsMiss
+      case 'download_vickimod_packages': approved = args; throw new Error('test transfer')
       default: assert.fail(name)
     }
   }
@@ -738,7 +739,7 @@ test('typing, keyboard selection and clearing filters leave controls mounted and
   filter.value = 'installed'
   filter.onchange()
   assert.match(list.innerHTML, /No matching plugins/)
-  assert.match(summary.innerHTML, /Hidden by filters .*Six Core.*Six GPS/)
+  assert.match(summary.innerHTML, /Hidden by filters .*VIckiMOD Core.*VIckiMOD GPS/)
   await click('reset-filter')
   assert.equal(search.focused, true)
   assert.equal(search.value, '')
@@ -748,7 +749,7 @@ test('typing, keyboard selection and clearing filters leave controls mounted and
   assert.equal(rendered, old)
   search.value = 'interiors'
   search.oninput()
-  assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods', 'plan_six_packages'])
+  assert.deepEqual(calls, ['managed_mod_status', 'discover_vickimod', 'plan_vickimod_packages'])
   await click('packages')
   assert.deepEqual(approved.selections, ['gps'])
   assert.deepEqual(approved.approvedDownloads, [gpsZip.sha256])
@@ -762,21 +763,21 @@ test('release discovery requires a click and rejects unsigned, mismatched and la
   globalThis.backend = name => {
     switch (name) {
       case 'managed_mod_status': return null
-      case 'discover_six_mods': requests++; return next
+      case 'discover_vickimod': requests++; return next
       case 'cancel_mod_review': canceled++; return Promise.resolve()
       default: assert.fail(name)
     }
   }
   await openModPackage()
   assert.equal(requests, 0)
-  assert.match(html, /Browse Six Mods/)
+  assert.match(html, /Browse VIckiMOD/)
   next = null
   await click('browse')
-  assert.match(html, /No compatible Six Mods release is available/)
+  assert.match(html, /No compatible VIckiMOD release is available/)
   assert.match(html, /mod-pkg-zip/)
   for (next of [
     { ...remoteRelease, review: { ...splitReview, trust: 'pinned' } },
-    { ...remoteRelease, manifestPath: 'different/vodka-mod.json' },
+    { ...remoteRelease, manifestPath: 'different/vicki-mod.json' },
     { ...remoteRelease, update: currentUpdate },
   ]) {
     await click('browse')
@@ -786,7 +787,7 @@ test('release discovery requires a click and rejects unsigned, mismatched and la
   const late = Promise.withResolvers()
   next = late.promise
   await click('browse')
-  assert.match(html, /Checking for Six Mods releases/)
+  assert.match(html, /Checking for VIckiMOD releases/)
   await click('cancel')
   late.resolve(remoteRelease)
   await tick()
@@ -801,17 +802,17 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   const calls = []
   const { click, select, grant } = mountInstaller(view => { html = view }, async () => {})
   const preview = { ...managedPreview, trust: 'signed', packageSha256: indexSha256, previousVersion: sameRelease.version,
-    receiptSha256: sameRelease.receiptSha256, paths: ['mods/six_core.dll', 'mods/six_gps.asi'], repaired: [], replaced: [], reusedAssets: [] }
+    receiptSha256: sameRelease.receiptSha256, paths: ['mods/vickimod_core.dll', 'mods/vickimod_gps.asi'], repaired: [], replaced: [], reusedAssets: [] }
   let receiptSha256 = sameRelease.receiptSha256
   globalThis.backend = (name, args) => {
     calls.push(name)
     switch (name) {
       case 'managed_mod_status': return { ...sameRelease, receiptSha256 }
-      case 'discover_six_mods': return { ...remoteRelease, update: { ...currentUpdate, receiptSha256 } }
-      case 'plan_six_packages':
+      case 'discover_vickimod': return { ...remoteRelease, update: { ...currentUpdate, receiptSha256 } }
+      case 'plan_vickimod_packages':
         assert.deepEqual(args, { indexSha256, selections: ['gps'] })
         return cached ? gpsHit : gpsMiss
-      case 'download_six_packages': request = args; cached = true; return
+      case 'download_vickimod_packages': request = args; cached = true; return
       case 'review_mod_package': return splitReview
       case 'plan_managed_mod_install':
         return { ...managedPlan, manifest: { ...split, components: [split.components[0], gps] }, reusedAssets: [] }
@@ -824,16 +825,16 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   assert.match(html, /Check for updates/)
   assert.deepEqual(calls, ['managed_mod_status'])
   await click('browse')
-  assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods'])
+  assert.deepEqual(calls, ['managed_mod_status', 'discover_vickimod'])
   assert.match(html, /<strong>Current<\/strong>/)
   assert.match(html, /ZIP unchanged/)
   assert.match(html, /Signed by lugS0/)
   assert.doesNotMatch(html, /cache\/|mod-pkg-zip|mod-pkg-packages/)
   await select('gps')
-  assert.deepEqual(calls.slice(2), ['plan_six_packages'])
+  assert.deepEqual(calls.slice(2), ['plan_vickimod_packages'])
   assert.match(html, /data-package-choice="core"[^>]*checked disabled/)
-  assert.match(html, /six-core-win64.zip · 2 KiB · Cached/)
-  assert.match(html, /six-gps-win64.zip · 1 KiB/)
+  assert.match(html, /vickimod-core-win64.zip · 2 KiB · Cached/)
+  assert.match(html, /vickimod-gps-win64.zip · 1 KiB/)
   assert.match(html, /New downloads<\/dt><dd>1 KiB/)
   assert.match(html, /mod-pkg-packages/)
   assert.doesNotMatch(html, /mod-pkg-fetch|mod-pkg-preview/)
@@ -841,7 +842,7 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   assert.deepEqual(request.approvedDownloads, [gpsZip.sha256])
   assert.equal(request.indexSha256, indexSha256)
   assert.deepEqual(request.selections, ['gps'])
-  assert.deepEqual(calls.slice(3), ['download_six_packages', 'review_mod_package', 'plan_six_packages', 'plan_managed_mod_install'])
+  assert.deepEqual(calls.slice(3), ['download_vickimod_packages', 'review_mod_package', 'plan_vickimod_packages', 'plan_managed_mod_install'])
   assert.match(html, /mod-pkg-preview/)
   assert.doesNotMatch(html, /mod-pkg-packages|mod-consent-native/)
   preview.previousVersion = '2.0.0-rc.1'
@@ -859,7 +860,7 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   assert.equal(calls.at(-1), 'managed_mod_status')
   await click('browse')
   await select('gps')
-  assert.equal(calls.filter(c => c === 'download_six_packages').length, 1)
+  assert.equal(calls.filter(c => c === 'download_vickimod_packages').length, 1)
   await click('preview')
   await click('install')
   assert.equal(installed, undefined)
@@ -869,27 +870,27 @@ test('release browser approves only missing ZIPs then rechecks the signed catalo
   assert.equal(installed.packagePath, remoteRelease.packagePath)
   await click('back')
   assert.match(html, /mod-pkg-zip/)
-  assert.equal(calls.filter(c => c === 'discover_six_mods').length, 3)
+  assert.equal(calls.filter(c => c === 'discover_vickimod').length, 3)
   await click('back')
 })
 
 test('upgrades keep installed features and request separate approval for external inputs after the ZIPs', async () => {
   let html, zipRequest, external, hit = false
   const { click } = mountInstaller(view => { html = view }, async () => assert.fail())
-  const vehicleZip = { id: 'vehicles', file: 'six-vehicles-win64.zip', bytes: 4096, sha256: 'e'.repeat(64) }
+  const vehicleZip = { id: 'vehicles', file: 'vickimod-vehicles-win64.zip', bytes: 4096, sha256: 'e'.repeat(64) }
   const choices = ['core', 'vehicles', vehicles, all]
   const calls = []
   globalThis.backend = (name, args) => {
     calls.push(name)
     switch (name) {
       case 'managed_mod_status': return { ...managed, selections: choices, packageSha256: '7'.repeat(64) }
-      case 'discover_six_mods': return { ...remoteRelease, update: {
+      case 'discover_vickimod': return { ...remoteRelease, update: {
         ...currentUpdate, installedVersion: managed.version, state: 'update', packages: { core: 'unknown', vehicles: 'changed' },
       } }
-      case 'plan_six_packages':
+      case 'plan_vickimod_packages':
         assert.deepEqual(args.selections, choices)
         return { packages: [coreZip, { ...vehicleZip, cached: hit }], downloadBytes: hit ? 0 : vehicleZip.bytes }
-      case 'download_six_packages': zipRequest = args; hit = true; return
+      case 'download_vickimod_packages': zipRequest = args; hit = true; return
       case 'review_mod_package': return splitReview
       case 'plan_managed_mod_install': return plan
       case 'mod_dependency_status': return { cached: [logos.sha256], manual: [] }
@@ -899,7 +900,7 @@ test('upgrades keep installed features and request separate approval for externa
   }
   await openModPackage()
   await click('browse')
-  assert.deepEqual(calls, ['managed_mod_status', 'discover_six_mods', 'plan_six_packages'])
+  assert.deepEqual(calls, ['managed_mod_status', 'discover_vickimod', 'plan_vickimod_packages'])
   assert.match(html, /Update available/)
   assert.ok(html.includes('Installed v' + managed.version + ' · Available v' + split.version))
   assert.match(html, /ZIP changed/)
@@ -929,8 +930,8 @@ test('a rebuild shows plain release notes and rejects mismatched receipts before
   globalThis.backend = (name, args) => {
     switch (name) {
       case 'managed_mod_status': return installed
-      case 'discover_six_mods': return { ...remoteRelease, notes, update }
-      case 'plan_six_packages': plans.push(args); return gpsMiss
+      case 'discover_vickimod': return { ...remoteRelease, notes, update }
+      case 'plan_vickimod_packages': plans.push(args); return gpsMiss
       default: assert.fail(name)
     }
   }
@@ -963,9 +964,9 @@ test('a retained data receipt still requires an exact match before approving a n
   globalThis.backend = name => {
     switch (name) {
       case 'managed_mod_status': return retained
-      case 'discover_six_mods': return remoteRelease
+      case 'discover_vickimod': return remoteRelease
       case 'review_mod_package': return splitReview
-      case 'plan_six_packages': return gpsHit
+      case 'plan_vickimod_packages': return gpsHit
       case 'plan_managed_mod_install': return {
         ...managedPlan, manifest: { ...split, components: [split.components[0], gps] }, reusedAssets: [],
       }
@@ -976,7 +977,7 @@ test('a retained data receipt still requires an exact match before approving a n
     }
   }
   await openModPackage()
-  assert.match(html, /Browse Six Mods/)
+  assert.match(html, /Browse VIckiMOD/)
   assert.doesNotMatch(html, /Check for updates/)
   await click('browse')
   assert.doesNotMatch(html, /Installed v|Update available|Release notes/)
@@ -1002,10 +1003,10 @@ test('canceled and stale package plans cannot authorize another transfer or trus
   globalThis.backend = (name, args) => {
     switch (name) {
       case 'managed_mod_status': return null
-      case 'discover_six_mods': return remoteRelease
-      case 'plan_six_packages': return plan
+      case 'discover_vickimod': return remoteRelease
+      case 'plan_vickimod_packages': return plan
       case 'cancel_mod_review': return Promise.resolve()
-      case 'download_six_packages': request = args; downloads++; return transfer.promise
+      case 'download_vickimod_packages': request = args; downloads++; return transfer.promise
       case 'cancel_mod_dependencies': canceled = args.batch; return
       case 'review_mod_package': return currentReview
       default: assert.fail(name)
@@ -1063,10 +1064,10 @@ test('same-index additions preserve installed options when reselecting their plu
 test('local index selection adds just GPS and binds approval to the signed index', async () => {
   let html, planned, installed, picked
   const { click, select, grant } = mountInstaller(view => { html = view }, async () => {})
-  const files = ['p/six-mods-index.json', 'p/vodka-mod.json']
+  const files = ['p/vickimod-index.json', 'p/vicki-mod.json']
   globalThis.picker = options => { picked = options; return files.shift() }
   const approval = { ...managedPreview, trust: 'signed', packageSha256: indexSha256, reusedAssets: [],
-    paths: ['mods/six_core.dll', 'mods/six_gps.asi'], replaced: [], repaired: [] }
+    paths: ['mods/vickimod_core.dll', 'mods/vickimod_gps.asi'], replaced: [], repaired: [] }
   let next = { ...approval, packageSha256: '1'.repeat(64) }
   globalThis.backend = (name, args) => {
     switch (name) {
@@ -1081,12 +1082,12 @@ test('local index selection adds just GPS and binds approval to the signed index
     }
   }
   await openModPackage()
-  assert.match(html, /six-mods-index\.json/)
+  assert.match(html, /vickimod-index\.json/)
   await click('zip')
   assert.deepEqual(picked.filters[0].extensions, ['zip', 'json'])
   await click('manifest')
   assert.equal(planned, undefined)
-  assert.doesNotMatch(html, /checked|six-mods-win64\.zip/)
+  assert.doesNotMatch(html, /checked|vickimod-win64\.zip/)
   assert.ok(html.includes(indexSha256))
   await select('gps')
   assert.deepEqual(planned.selections, ['gps'])
@@ -1100,11 +1101,11 @@ test('local index selection adds just GPS and binds approval to the signed index
   }
   next = approval
   await click('preview')
-  assert.match(html, /mods\/six_gps\.asi/)
+  assert.match(html, /mods\/vickimod_gps\.asi/)
   await grant('native')
   await click('install')
   assert.deepEqual(installed.selections, ['gps'])
-  assert.equal(installed.packagePath, 'p/six-mods-index.json')
+  assert.equal(installed.packagePath, 'p/vickimod-index.json')
   assert.equal(installed.preview.packageSha256, indexSha256)
   await click('back')
 })
@@ -1116,7 +1117,7 @@ test('managed status and uninstall confirmation list all split plugins', () => {
     pkg.removal = removal
     const html = renderPackage(pkg, false)
     for (const name of ['Core', 'Vehicles', 'Interiors', 'Activities', 'Co-op', 'Districts', 'GPS', 'Properties', 'Robberies', 'Story']) {
-      assert.ok(html.includes('Six ' + name), name)
+      assert.ok(html.includes('VIckiMOD ' + name), name)
     }
   }
 })
@@ -1134,7 +1135,7 @@ test('every language shows the removal safeguards and reviewed update destinatio
       pkg.removal = { removeData: false }
       const removal = renderPackage(pkg, true)
       assert.ok(removal.includes(t('Remove generated files')), lang)
-      assert.ok(removal.includes(t('Six Core stays installed because another mod uses it.')), lang)
+      assert.ok(removal.includes(t('VIckiMOD Core stays installed because another mod uses it.')), lang)
       assert.match(removal, /id="mod-pkg-confirm-removal"[^>]*disabled/)
       assert.doesNotMatch(removal, /checked/)
       pkg.removal = undefined
@@ -1154,7 +1155,7 @@ test('every language shows the removal safeguards and reviewed update destinatio
 test('managed update and repair restore installed choices, skip verified assets and require a new native approval', async () => {
   let html, installed, planned, refreshes = 0
   const { click, select, grant } = mountInstaller(view => { html = view }, async () => { refreshes++ })
-  const files = ['vodka-mod.json', 'six.zip', reused.path]
+  const files = ['vicki-mod.json', 'vickimod.zip', reused.path]
   globalThis.picker = () => files.shift()
   globalThis.backend = (name, args) => {
     switch (name) {
@@ -1172,19 +1173,19 @@ test('managed update and repair restore installed choices, skip verified assets 
     }
   }
   await openModPackage()
-  assert.match(html, /Six Mods · Installed v0.0.9/)
-  assert.match(html, /Six Core · Six Vehicles · Real Car Logos · Six Interiors/)
+  assert.match(html, /VIckiMOD · Installed v0.0.9/)
+  assert.match(html, /VIckiMOD Core · VIckiMOD Vehicles · Real Car Logos · VIckiMOD Interiors/)
   assert.match(html, /C:\/&lt;runtime&gt;/)
   assert.match(html, /Missing · 1/)
   assert.match(html, /Installed but turned off · 1/)
   await click('manifest')
   await click('zip')
   assert.deepEqual(planned, {
-    manifestPath: 'vodka-mod.json', packagePath: 'six.zip', manifest: combinedManifest, selections: managed.selections,
+    manifestPath: 'vicki-mod.json', packagePath: 'vickimod.zip', manifest: combinedManifest, selections: managed.selections,
   })
   assert.match(html, /data-package-choice="vehicles\/real-car-logos\/names"[^>]*checked disabled/)
   assert.match(html, /Reuse verified files/)
-  assert.doesNotMatch(html, /mod-pkg-fetch|Tool requires approval|six-catalog|six-logos|windows-x86_64|linux-x86_64/)
+  assert.doesNotMatch(html, /mod-pkg-fetch|Tool requires approval|vickimod-catalog|vickimod-logos|windows-x86_64|linux-x86_64/)
   await select('vehicles', false)
   assert.deepEqual(planned.selections, managed.selections)
   await click('catalog')
@@ -1197,7 +1198,7 @@ test('managed update and repair restore installed choices, skip verified assets 
   await click('preview')
   assert.match(html, /Files to restore · 1/)
   assert.match(html, /Files to replace · 1/)
-  assert.match(html, /six_vehicles\.asi\.off/)
+  assert.match(html, /vickimod_vehicles\.asi\.off/)
   assert.doesNotMatch(html, /mod-consent-tool|mod-consent-generator|Interior placements/)
   await click('install')
   assert.equal(installed, undefined)
@@ -1213,7 +1214,7 @@ test('managed update and repair restore installed choices, skip verified assets 
 test('managed review never grants permission for a changed reuse plan, a missing generator or an unexpected tool', async () => {
   let html
   const { click } = mountInstaller(view => { html = view }, async () => assert.fail())
-  const files = ['six.zip', 'vodka-mod.json']
+  const files = ['vickimod.zip', 'vicki-mod.json']
   globalThis.picker = () => files.shift()
   let next, nextPlan
   globalThis.backend = (name) => {
@@ -1245,7 +1246,7 @@ test('managed review never grants permission for a changed reuse plan, a missing
 test('shared generated data stays protected after removing the managed copy', () => {
   const session = new ModPackage()
   session.managed = { ...managed, selections: ['core'], generatedPlugins: [], sharedDataPlugins: ['interiors'] }
-  assert.match(renderPackage(session, false), /Keeping generated data for Six Interiors/)
+  assert.match(renderPackage(session, false), /Keeping generated data for VIckiMOD Interiors/)
   assert.doesNotMatch(renderPackage(session, false), /mod-pkg-remove-retained/)
   session.removal = { removeData: false }
   assert.doesNotMatch(renderPackage(session, false), /data-remove-generated/)
@@ -1269,7 +1270,7 @@ test('plugin removal scopes selection and generated file approval to whole insta
   assert.match(html, /Remove selected plugins/)
   assert.match(html, /mod-pkg-uninstall/)
   await click('remove-plugins')
-  assert.match(html, /Six Core stays installed\./)
+  assert.match(html, /VIckiMOD Core stays installed\./)
   assert.match(html, /modified files and files you added stay in place/)
   assert.doesNotMatch(html, /checked|data-remove-generated|mod-pkg-zip/)
   assert.deepEqual([...html.matchAll(/data-remove-plugin="([^"]+)"/g)].map(m => m[1]), ['vehicles', 'interiors', 'gps'])
@@ -1280,19 +1281,19 @@ test('plugin removal scopes selection and generated file approval to whole insta
   await change({ removePlugin: 'gps' })
   assert.doesNotMatch(html, /data-remove-generated/)
   await change({ removePlugin: 'vehicles' })
-  assert.match(html, /Remove generated files for Six Vehicles/)
+  assert.match(html, /Remove generated files for VIckiMOD Vehicles/)
   await change({ removeGenerated: '' })
   assert.match(html, /id="mod-remove-generated" checked/)
   const old = document.getElementById('mod-package')
   await change({ removePlugin: 'interiors' })
-  assert.match(html, /Remove generated files for Six Vehicles · Six Interiors/)
+  assert.match(html, /Remove generated files for VIckiMOD Vehicles · VIckiMOD Interiors/)
   assert.doesNotMatch(html, /id="mod-remove-generated" checked/)
   old.onclick({ target: { closest: () => ({ dataset: { packageAction: 'confirm-removal' } }) } })
   assert.equal(removals.length, 0)
   await change({ removeGenerated: '' })
   await change({ removePlugin: 'vehicles' }, false)
   assert.doesNotMatch(html, /id="mod-remove-generated" checked/)
-  assert.match(html, /<strong>Six GPS · Six Interiors<\/strong>/)
+  assert.match(html, /<strong>VIckiMOD GPS · VIckiMOD Interiors<\/strong>/)
   await change({ removeGenerated: '' })
   await click('confirm-removal')
   assert.equal(state.modsBusy, true)
@@ -1369,10 +1370,10 @@ test('cleaning retained data excludes installed plugins and needs a separate con
     return { removed: 1, kept: 20 }
   }
   await openModPackage()
-  assert.match(html, /Remove generated files for Six Interiors/)
+  assert.match(html, /Remove generated files for VIckiMOD Interiors/)
   await click('remove-retained')
-  assert.doesNotMatch(html, /data-remove-plugin|data-remove-generated|Remove generated files for Six Vehicles/)
-  assert.match(html, /<strong>Remove generated files for Six Interiors<\/strong>/)
+  assert.doesNotMatch(html, /data-remove-plugin|data-remove-generated|Remove generated files for VIckiMOD Vehicles/)
+  assert.match(html, /<strong>Remove generated files for VIckiMOD Interiors<\/strong>/)
   await click('back')
   await click('confirm-removal')
   assert.equal(request, undefined)
@@ -1410,8 +1411,8 @@ test('uninstall requires a fresh review, keeps generated data by default and rem
   await click('confirm-removal')
   assert.equal(removals.length, 0)
   await click('uninstall')
-  assert.match(html, /Uninstall Six Mods\?/)
-  assert.match(html, /Six Core stays installed/)
+  assert.match(html, /Uninstall VIckiMOD\?/)
+  assert.match(html, /VIckiMOD Core stays installed/)
   assert.doesNotMatch(html, /mod-pkg-zip|checked/)
   await change({ removeGenerated: '' })
   assert.match(html, /id="mod-remove-generated" checked/)
@@ -1421,7 +1422,7 @@ test('uninstall requires a fresh review, keeps generated data by default and rem
   await click('confirm-removal')
   assert.deepEqual(removals, [{ preview: full, removeData: false }])
   assert.match(html, /Removed 2 · Kept 11/)
-  assert.match(html, /Six Mods · Generated files/)
+  assert.match(html, /VIckiMOD · Generated files/)
   assert.doesNotMatch(html, /mod-pkg-remove-plugins|mod-pkg-remove-retained/)
   await click('uninstall')
   assert.match(html, /mod-pkg-confirm-removal"[^>]+disabled/)
@@ -1475,7 +1476,7 @@ test('leaving during a status check and stale receipt errors cannot reapply a re
 test('Back cancels verification of retained vehicle assets and ignores late results', async () => {
   let html, canceled = 0
   const { click, select } = mountInstaller(view => { html = view }, async () => assert.fail())
-  const files = ['six.zip', 'vodka-mod.json']
+  const files = ['vickimod.zip', 'vicki-mod.json']
   const late = Promise.withResolvers()
   globalThis.picker = () => files.shift()
   globalThis.backend = (name, args) => {
@@ -1507,7 +1508,7 @@ test('Back cancels verification of retained vehicle assets and ignores late resu
 test('unverified packages never inherit installed selections or reuse privileges', async () => {
   let html
   const { click, select } = mountInstaller(view => { html = view }, async () => assert.fail())
-  const files = ['six.zip', 'vodka-mod.json']
+  const files = ['vickimod.zip', 'vicki-mod.json']
   globalThis.picker = () => files.shift()
   globalThis.backend = (name, args) => {
     switch (name) {

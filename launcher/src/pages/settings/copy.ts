@@ -307,7 +307,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   },
   version: { label: 'Version', description: 'Check for updates' },
   gameDir: { label: 'Game', description: 'The folder with game_scarlett_master.exe.' },
-  larpExe: { label: 'VODKA core' },
+  larpExe: { label: 'VIcki core' },
   dataDir: { label: 'Saves and settings' },
   cacheDir: { label: 'Shader cache', description: 'Compiled shaders. Keep it on a fast SSD.' },
   bindings: {
@@ -349,7 +349,7 @@ export const settingCopy: Record<string, SettingCopy> = {
   prepareMode: {
     label: 'Shader preparation',
     description:
-      'How many shaders VODKA compiles before the game starts. Full prevents the most stutter. Fast starts sooner but stutters more.',
+      'How many shaders VIcki compiles before the game starts. Full prevents the most stutter. Fast starts sooner but stutters more.',
   },
   lazyPipelines: {
     label: 'Compile shaders on demand',
@@ -408,6 +408,6 @@ export const settingCopy: Record<string, SettingCopy> = {
   driverProfile: {
     label: 'NVIDIA driver profile',
     description:
-      'Writes VODKA’s recommended shader settings to the NVIDIA driver. Windows asks for administrator approval.',
+      'Writes VIcki’s recommended shader settings to the NVIDIA driver. Windows asks for administrator approval.',
   },
 }

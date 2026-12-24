@@ -31,7 +31,7 @@ class SessionTest(unittest.TestCase):
         self.profile = self.ws / s.PROFILE
         self.root = self.profile / "playground"
         self.logs = self.profile / "logs"
-        self.target = self.ws / "six-mods/target/playground"
+        self.target = self.ws / "VIckiMOD/target/playground"
         self.save = self.profile / "data/slots/first"
         self.manifest = self.profile / "playground-build.json"
         self.meta = self.root / "runtime.json"
@@ -55,7 +55,7 @@ class SessionTest(unittest.TestCase):
         tested = []
         for name in s.PLUGINS.values():
             data = (name.encode() + b"A" * 110000)
-            if name == "six_core.dll":
+            if name == "vickimod_core.dll":
                 data += s.VALIDATION_MARKER
             write(self.target / "release" / name, data)
             tested.append(hashlib.sha256(data).hexdigest())
@@ -78,7 +78,7 @@ class SessionTest(unittest.TestCase):
     def test_other_profile_never_starts_or_stops(self):
         for action in s.ACTIONS:
             with self.assertRaises(RuntimeError):
-                s.control(self.ws / "vodka-runtime/playground", action)
+                s.control(self.ws / "vicki-runtime/playground", action)
         self.Popen.assert_not_called()
         self.close.assert_not_called()
 
@@ -107,7 +107,7 @@ class SessionTest(unittest.TestCase):
         host = self.ws / s.GAME
         old = host.read_bytes()
         build = self.ws / s.CAMERA_BUILD
-        new = b"MZtest vodka_playground_look_v1\0"
+        new = b"MZtest vicki_playground_look_v1\0"
         write(build, new)
         sha = s.digest(build)
         with self.assertRaises(RuntimeError):
@@ -145,7 +145,7 @@ class SessionTest(unittest.TestCase):
         self.assert_unchanged()
 
     def test_refuse_changed_candidate_or_game(self):
-        release = self.target / "release/six_core.dll"
+        release = self.target / "release/vickimod_core.dll"
         data = release.read_bytes()
         write(release, data + b"X")
         with self.assertRaisesRegex(RuntimeError, "tested hashes"):
@@ -177,7 +177,7 @@ class SessionTest(unittest.TestCase):
                 s.control(self.root, "build")
             self.assertEqual(run.call_count, 1)
             self.assertIn("--offline", run.call_args.args[0])
-            self.assertIn("six-core/validation", run.call_args.args[0])
+            self.assertIn("vickimod-core/validation", run.call_args.args[0])
             self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(self.target))
             with self.assertRaisesRegex(RuntimeError, "tested hashes"):
                 s.control(self.root, "update")
@@ -188,7 +188,7 @@ class SessionTest(unittest.TestCase):
         self.assert_unchanged()
 
     def test_player_core_cannot_be_certified_for_validation(self):
-        write(self.target / "release/six_core.dll", b"P" * 110000)
+        write(self.target / "release/vickimod_core.dll", b"P" * 110000)
         with patch.object(s.subprocess, "run"), self.assertRaisesRegex(RuntimeError, "validation build"):
             s.control(self.root, "build")
         self.assert_unchanged()

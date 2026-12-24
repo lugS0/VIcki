@@ -1199,7 +1199,7 @@ pub fn plan(blake3_hex: &str, execute: bool) -> Option<Plan> {
         tracing::debug!("weather: no hook table for this build");
         return None;
     };
-    let disabled = std::env::var("SIX_CORE_NO_HOOKS").as_deref() == Ok("1");
+    let disabled = std::env::var("VICKIMOD_CORE_NO_HOOKS").as_deref() == Ok("1");
     match clock::Reservation::begin(clock::loaded(), disabled) {
         Ok(reservation) => Some(Plan { w, reservation }),
         Err(reason) => {

@@ -29,12 +29,12 @@ fn inventory<'a>(recipe: &'a Manifest, id: &str) -> Result<BTreeMap<String, Memb
             files.insert(path.into(), Member::VerifyOnly);
         }
     } else {
-        files.insert(format!("optional/six_{id}.asi"), Member::Install);
-        files.insert(format!("licenses/six-{id}.txt"), Member::VerifyOnly);
+        files.insert(format!("optional/vickimod_{id}.asi"), Member::Install);
+        files.insert(format!("licenses/vickimod-{id}.txt"), Member::VerifyOnly);
     }
     match id {
         "coop" => {
-            files.insert("tools/six_coop_server.exe".into(), Member::VerifyOnly);
+            files.insert("tools/vickimod_coop_server.exe".into(), Member::VerifyOnly);
         }
         "vehicles" | "interiors" => {
             let step = component
@@ -86,7 +86,7 @@ fn verify_member(
             && file
                 .unix_mode()
                 .is_none_or(|m| matches!(m & 0o170000, 0 | 0o100000)),
-        "Invalid Six Mods member {name}"
+        "Invalid VIckiMOD member {name}"
     );
     *remaining = remaining
         .checked_sub(size)

@@ -44,7 +44,7 @@ test('native keymap stays active on catalog fetch failure, allows mode toggle, a
   const engine = loadTsModule('../src/pages/native-keymap-engine.ts', {})
 
   const state = {
-    config: { paths: { larpExe: 'D:\\vodka\\vodka.exe', dataDir: 'D:\\vodka\\data' } },
+    config: { paths: { larpExe: 'D:\\vodka\\vicki.exe', dataDir: 'D:\\vodka\\data' } },
     tab: 'Settings',
     settingsTab: 'keybinds',
     savingCount: 0,

@@ -1,4 +1,4 @@
-//! Compare the complete managed selection to one verified Six Mods release.
+//! Compare the complete managed selection to one verified VIckiMOD release.
 //! A receipt can help explain changes, but only the new signed index can
 //! authorize a ZIP, including one copied from a previous cache.
 use super::*;

@@ -142,7 +142,7 @@ fn capture_requires_one_valid_emission_and_success() {
 
 #[test]
 fn registration_is_scoped_to_ready_and_requires_both_switches() {
-    const CHILD: &str = "VODKA_TEST_MOD_SAVE_API";
+    const CHILD: &str = "VICKI_TEST_MOD_SAVE_API";
     if std::env::var_os(CHILD).is_none() {
         for (events, managed) in [("0", "0"), ("1", "0"), ("0", "1"), ("1", "1")] {
             let name = format!(
@@ -152,8 +152,8 @@ fn registration_is_scoped_to_ready_and_requires_both_switches() {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &name])
                 .env(CHILD, "1")
-                .env("VODKA_MOD_SAVES", managed)
-                .env("VODKA_EXPERIMENTAL_SAVE_EVENTS", events)
+                .env("VICKI_MOD_SAVES", managed)
+                .env("VICKI_EXPERIMENTAL_SAVE_EVENTS", events)
                 .output()
                 .unwrap();
             let out = String::from_utf8_lossy(&result.stdout);
@@ -176,8 +176,8 @@ fn registration_is_scoped_to_ready_and_requires_both_switches() {
     let plugin = Context::new(Path::new("mods/test.asi"), None);
     let table = plugin.table();
     let host = unsafe { Host::from_raw(&table) }.unwrap();
-    if std::env::var("VODKA_MOD_SAVES").unwrap() != "1"
-        || std::env::var("VODKA_EXPERIMENTAL_SAVE_EVENTS").unwrap() != "1"
+    if std::env::var("VICKI_MOD_SAVES").unwrap() != "1"
+        || std::env::var("VICKI_EXPERIMENTAL_SAVE_EVENTS").unwrap() != "1"
     {
         assert!(matches!(host.mod_saves(), Err(UNAVAILABLE)));
         return;

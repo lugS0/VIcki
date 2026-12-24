@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
 import {
-  PALETTE_PRESETS, THEME_TOKENS, buildThemeForPreset, detectActivePreset, getPreset,
+  DEFAULT_PRESET, PALETTE_PRESETS, THEME_TOKENS, buildThemeForPreset, detectActivePreset, getPreset,
   hasCustomTokenOverrides, resolveEffectiveTokens,
 } from '../src/palette.ts'
 
@@ -27,8 +27,8 @@ function readable(label, foreground, background) {
 
 test('both pickers offer six named presets that need no saved overrides', () => {
   assert.deepEqual(PALETTE_PRESETS.map(({ id, name }) => [id, name]), [
-    ['ember', 'VODKA'], ['obsidian', 'Obsidian'], ['paper', 'Paper'],
-    ['vice', 'Vice'], ['ocean', 'Ocean'], ['leonida', 'Leonida'],
+    ['vice', 'VIcki'], ['ember', 'Ember'], ['obsidian', 'Obsidian'],
+    ['paper', 'Paper'], ['ocean', 'Ocean'], ['leonida', 'Leonida'],
   ])
   for (const { id, tokens, scheme } of PALETTE_PRESETS) {
     const theme = buildThemeForPreset(id)
@@ -38,6 +38,14 @@ test('both pickers offer six named presets that need no saved overrides', () => 
     assert.deepEqual(Object.keys(tokens).sort(), THEME_TOKENS.map(({ key }) => key).sort())
     assert.deepEqual(resolveEffectiveTokens(theme), tokens)
   }
+})
+
+test('VIcki is the startup and fallback theme while an explicit Ember keeps its colors', () => {
+  assert.equal(DEFAULT_PRESET.id, 'vice')
+  assert.equal(detectActivePreset({ preset: 'unknown', colors: {} }), DEFAULT_PRESET.id)
+  assert.match(css('theme.css'), /:root,\s*:root\[data-theme="vice"\]/)
+  assert.equal(resolveEffectiveTokens({ preset: 'ember', colors: {} }).accent, '#f97316')
+  assert.equal(resolveEffectiveTokens({ preset: 'ember', colors: { bg: '#123456' } }).bg, '#123456')
 })
 
 test('legacy themes retain their saved surfaces and overrides outside the pickers', () => {
@@ -64,6 +72,11 @@ test('theme defaults keep descriptions and warnings readable on their actual sur
     const rules = themes.split(`[data-theme="${id}"] {`)[1].split('}')[0]
     assert.ok(rules.includes(`color-scheme: ${scheme};`), id)
     readable(id + ' accent text', rgb(tokens['accent-fg']), rgb(tokens.accent))
+    const accent = rgb(tokens.accent)
+    const selection = mix(accent, rgb(tokens['bg-elevated']), 0.14)
+    readable(id + ' selected tab text', rgb(tokens.fg), selection)
+    readable(id + ' selected tab icon', accent, selection)
+    readable(id + ' launch gradient', rgb(tokens['accent-fg']), mix(accent, rgb(tokens['fg-muted']), 0.68))
     for (const surface of ['bg', 'bg-elevated', 'surface', 'surface-hover']) {
       for (const text of ['fg', 'fg-muted']) {
         readable(id + ' ' + text + ' on ' + surface, rgb(tokens[text]), rgb(tokens[surface]))

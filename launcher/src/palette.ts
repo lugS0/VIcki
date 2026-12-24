@@ -36,9 +36,32 @@ export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
 export const PALETTE_PRESETS: PalettePreset[] = [
   {
+    id: 'vice',
+    backendPreset: 'vice',
+    name: 'VIcki',
+    tagline: 'Midnight plum & sunset pink',
+    scheme: 'dark',
+    tokens: {
+      bg: '#0b0714',
+      'bg-elevated': '#140d21',
+      surface: '#1d132e',
+      'surface-hover': '#291c40',
+      border: '#32224c',
+      'border-strong': '#5a3880',
+      fg: '#fff6fb',
+      'fg-muted': '#c4b1d8',
+      'fg-subtle': '#8771a1',
+      accent: '#ff4d8d',
+      'accent-fg': '#160510',
+      ok: '#2ee6c5',
+      warn: '#ffb454',
+      danger: '#ff5c6c',
+    },
+  },
+  {
     id: 'ember',
     backendPreset: 'ember',
-    name: 'VODKA',
+    name: 'Ember',
     tagline: 'Dark volcanic charcoal & orange',
     scheme: 'dark',
     tokens: {
@@ -105,29 +128,6 @@ export const PALETTE_PRESETS: PalettePreset[] = [
     },
   },
   {
-    id: 'vice',
-    backendPreset: 'vice',
-    name: 'Vice',
-    tagline: 'Midnight plum & sunset pink',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0b0714',
-      'bg-elevated': '#140d21',
-      surface: '#1d132e',
-      'surface-hover': '#291c40',
-      border: '#32224c',
-      'border-strong': '#5a3880',
-      fg: '#fff6fb',
-      'fg-muted': '#c4b1d8',
-      'fg-subtle': '#8771a1',
-      accent: '#ff4d8d',
-      'accent-fg': '#160510',
-      ok: '#2ee6c5',
-      warn: '#ffb454',
-      danger: '#ff5c6c',
-    },
-  },
-  {
     id: 'ocean',
     backendPreset: 'ocean',
     name: 'Ocean',
@@ -174,6 +174,8 @@ export const PALETTE_PRESETS: PalettePreset[] = [
     },
   },
 ]
+
+export const DEFAULT_PRESET = PALETTE_PRESETS[0]
 
 // Preserve saved palettes and their overrides without offering them in either picker.
 const LEGACY_PRESETS: PalettePreset[] = [
@@ -260,7 +262,7 @@ export function normalizeHex(value: string): string {
 }
 
 export function getPreset(id: PresetId): PalettePreset {
-  return ALL_PRESETS.find(preset => preset.id === id) ?? PALETTE_PRESETS[0]
+  return ALL_PRESETS.find(preset => preset.id === id) ?? DEFAULT_PRESET
 }
 
 const INK_PRESET = getPreset('ink')
@@ -279,7 +281,7 @@ export function detectActivePreset(theme: Theme): PresetId {
   const found = ALL_PRESETS.find(
     preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
   )
-  return found ? found.id : 'ember'
+  return found?.id ?? DEFAULT_PRESET.id
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {
@@ -345,5 +347,5 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* VODKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* VIcki Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }

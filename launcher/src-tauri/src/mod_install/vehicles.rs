@@ -28,7 +28,7 @@ pub(super) fn check_game(game: &Path) -> Result<()> {
     Ok(())
 }
 
-// SHA-256 of the sorted SHA256SUMS inventory from the independent Six Mods
+// SHA-256 of the sorted SHA256SUMS inventory from the independent VIckiMOD
 // vehicle_files check. Include credits and every resource. No generated cache,
 // unexpected file or nested directory is allowed into the active installation.
 fn validate(
@@ -73,13 +73,13 @@ fn spec(names: bool) -> (usize, u64, &'static str) {
         (
             1152,
             3_309_234_393_u64,
-            "2332c99140748bbaeae29e054af54f3425d22b4d927431775663eb88cb917ed1",
+            "54503d1ca235d604c9b3d9f1c19108b2a777c036d34b8e5b723794fbe8db4a83",
         )
     } else {
         (
             1151,
             3_309_228_550_u64,
-            "272457f63f2c1669d5bdf1e6c8b50f98d81f59b74615e190bb20c5bce1fab06b",
+            "755ff831f7c931fc2d617889e1f9195a063a5ac34fac6c57aa242331224f8f87",
         )
     }
 }
@@ -93,7 +93,7 @@ pub(super) fn verify_inventory(inventory: &BTreeMap<String, String>, names: bool
     }
     ensure!(
         inventory.len() == count && format!("{:x}", hash.finalize()) == expected,
-        "The generated Six Vehicles data did not match the verified v1.7 inventory."
+        "The generated VIckiMOD Vehicles data did not match the verified v1.7 inventory."
     );
     Ok(())
 }
@@ -118,7 +118,7 @@ fn run(
     super::run_tool(
         command,
         cwd,
-        "six-logos",
+        "vickimod-logos",
         std::time::Duration::from_secs(30 * 60),
         cancel,
     )
@@ -140,7 +140,7 @@ pub(super) fn generate(
     let names = work.join("VEHICLES.md");
     ensure!(
         (1..=2).contains(&inputs.len()),
-        "Invalid Six Vehicles inputs."
+        "Invalid VIckiMOD Vehicles inputs."
     );
     snapshot(cache, &inputs[0], &logos, cancel)?;
     if let Some(list) = inputs.get(1) {

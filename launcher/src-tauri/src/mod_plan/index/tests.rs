@@ -9,18 +9,18 @@ fn fixture() -> Value {
         .map(|(i, id)| {
             json!({
                 "id": id, "requires": if i == 0 { vec![] } else { vec!["core"] },
-                "file": format!("six-{id}-win64.zip"), "bytes": (i+1)*100,
+                "file": format!("vickimod-{id}-win64.zip"), "bytes": (i+1)*100,
                 "sha256": format!("{i:064x}"),
             })
         })
         .collect();
     json!({
-        "schema": 1, "id": "six-mods", "version": "0.1.0",
-        "gameBuild": env!("SIX_GAME_VERSION"), "source": "a".repeat(40),
+        "schema": 1, "id": "vickimod", "version": "0.1.0",
+        "gameBuild": env!("VICKI_GAME_VERSION"), "source": "a".repeat(40),
         "packages": packages,
         "launcher": {
-            "package": {"file": "six-mods-win64.zip", "bytes": 5400, "sha256": "b".repeat(64)},
-            "manifest": {"file": "vodka-mod.json", "bytes": 5756, "sha256": "c".repeat(64)}
+            "package": {"file": "vickimod-win64.zip", "bytes": 5400, "sha256": "b".repeat(64)},
+            "manifest": {"file": "vicki-mod.json", "bytes": 5756, "sha256": "c".repeat(64)}
         }
     })
 }
@@ -44,8 +44,8 @@ fn signed(raw: &str, version: &str) -> Result<VerifiedIndex> {
 /// Exercise the actual packer's output without altering the preview or
 /// teaching production code to trust local packages.
 #[test]
-#[ignore = "Set SIX_MODS_PREVIEW to the unsigned Six Mods build output"]
-fn six_mods_preview_split_archives() -> Result<()> {
+#[ignore = "Set VICKIMOD_PREVIEW to the unsigned VIckiMOD build output"]
+fn vickimod_preview_split_archives() -> Result<()> {
     use sha2::{Digest, Sha256};
     use std::{
         fs::File,
@@ -53,7 +53,7 @@ fn six_mods_preview_split_archives() -> Result<()> {
         path::PathBuf,
     };
 
-    let dir = PathBuf::from(std::env::var_os("SIX_MODS_PREVIEW").context("Missing preview")?);
+    let dir = PathBuf::from(std::env::var_os("VICKIMOD_PREVIEW").context("Missing preview")?);
     let read = |name: &str, limit: usize| -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         File::open(dir.join(name))?
@@ -62,8 +62,8 @@ fn six_mods_preview_split_archives() -> Result<()> {
         ensure!(bytes.len() <= limit, "Oversized {name}");
         Ok(bytes)
     };
-    let raw = String::from_utf8(read("six-mods-index.json", MAX_MANIFEST_BYTES)?)?;
-    let recipe = String::from_utf8(read("vodka-mod.json", MAX_MANIFEST_BYTES)?)?;
+    let raw = String::from_utf8(read("vickimod-index.json", MAX_MANIFEST_BYTES)?)?;
+    let recipe = String::from_utf8(read("vicki-mod.json", MAX_MANIFEST_BYTES)?)?;
     let manifest = super::super::inspect(&recipe)?;
     let version = manifest.version();
     // Even when signed by the test publisher, a preview is not a release.
@@ -79,7 +79,7 @@ fn six_mods_preview_split_archives() -> Result<()> {
     let index = signed(&candidate, version)?;
     assert!(inspect(&candidate, &sign(&candidate, NAMESPACE).1, version).is_err());
     let catalog = index.catalog(&recipe)?;
-    let full = read("six-mods-win64.zip", MAX_PACKAGE_BYTES)?;
+    let full = read("vickimod-win64.zip", MAX_PACKAGE_BYTES)?;
     assert_eq!(full.len() as u64, index.0.launcher.package.bytes);
     catalog.verify_package(&full)?;
     let selection: Vec<_> = PACKAGES[1..].iter().map(|id| id.to_string()).collect();
@@ -94,10 +94,10 @@ fn six_mods_preview_split_archives() -> Result<()> {
         .flat_map(|c| c.install.iter().map(|file| file.from.as_str()))
         .collect();
     wanted.extend([
-        "tools/six-catalog.exe",
-        "tools/six-catalog",
-        "tools/six-logos.exe",
-        "tools/six-logos",
+        "tools/vickimod-catalog.exe",
+        "tools/vickimod-catalog",
+        "tools/vickimod-logos.exe",
+        "tools/vickimod-logos",
     ]);
     assert_eq!(split.file_names().collect::<BTreeSet<_>>(), wanted);
     for i in 0..split.len() {
@@ -118,7 +118,7 @@ fn six_mods_preview_split_archives() -> Result<()> {
 #[test]
 fn catalog_binds_the_signed_recipe_and_resolves_split_plugins_and_features() -> Result<()> {
     use sha2::{Digest, Sha256};
-    let raw = include_str!("../../../../../docs/examples/six-mods/vodka-mod.json");
+    let raw = include_str!("../../../../../docs/examples/vickimod/vicki-mod.json");
     let recipe = super::super::inspect(raw)?;
     let mut doc = fixture();
     doc["version"] = recipe.version().into();
@@ -142,7 +142,7 @@ fn catalog_binds_the_signed_recipe_and_resolves_split_plugins_and_features() -> 
     assert!(plan.catalog_generator().is_none());
     assert!(
         plan.files()
-            .any(|mapping| mapping == ("optional/six_gps.asi", "mods/six_gps.asi"))
+            .any(|mapping| mapping == ("optional/vickimod_gps.asi", "mods/vickimod_gps.asi"))
     );
     assert!(index.catalog(&format!("{raw} ")).is_err());
     doc["launcher"]["package"]["sha256"] = "f".repeat(64).into();
@@ -165,7 +165,7 @@ fn verifies_original_bytes_namespace_publisher_and_release() {
     for wrong in [
         "",
         "bad signature",
-        &sign(&raw, "six-vodka-mod-v1").1,
+        &sign(&raw, "vicki-mod-v1").1,
         &" ".repeat(8193),
     ] {
         assert!(authenticate(&raw, wrong, "0.1.0", &key).is_err());
@@ -174,7 +174,7 @@ fn verifies_original_bytes_namespace_publisher_and_release() {
 }
 
 #[test]
-fn release_versions_follow_the_six_mods_tag_contract() {
+fn release_versions_follow_the_vickimod_tag_contract() {
     for (version, valid) in [
         ("0.1.0", true),
         ("1.2.3-beta.0", true),
@@ -210,8 +210,8 @@ fn rejects_signed_malformed_records_even_for_unselected_packages() {
         ("/packages/2/requires", json!([])),
         ("/packages/2/requires", json!(["core", "core"])),
         ("/packages/2/requires", json!(["coop"])),
-        ("/packages/2/file", json!("../six-coop-win64.zip")),
-        ("/packages/4/file", json!("six-core-win64.zip")),
+        ("/packages/2/file", json!("../vickimod-coop-win64.zip")),
+        ("/packages/4/file", json!("vickimod-core-win64.zip")),
         ("/packages/2/sha256", json!("ab")),
         ("/packages/3/sha256", json!("A".repeat(64))),
         ("/packages/7/bytes", json!(0)),
@@ -221,11 +221,11 @@ fn rejects_signed_malformed_records_even_for_unselected_packages() {
         ("/launcher/manifest/bytes", json!(MAX_MANIFEST_BYTES + 1)),
         (
             "/launcher/manifest",
-            json!(["vodka-mod.json", 123, "d".repeat(64)]),
+            json!(["vicki-mod.json", 123, "d".repeat(64)]),
         ),
         (
             "/packages/0",
-            json!(["core", [], "six-core-win64.zip", 100, "d".repeat(64)]),
+            json!(["core", [], "vickimod-core-win64.zip", 100, "d".repeat(64)]),
         ),
     ] {
         let mut doc = fixture();

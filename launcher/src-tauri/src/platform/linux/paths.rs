@@ -269,7 +269,7 @@ impl Install {
             );
         }
         ensure!(
-            dev || root.join("vodka.exe").is_file(),
+            dev || root.join("vicki.exe").is_file(),
             "Extract the complete Linux package beside the launcher"
         );
         let mut install = Self {
@@ -293,7 +293,7 @@ impl Install {
         ensure!(
             paths.next().is_none()
                 && install.core.canonicalize()? == install.core
-                && (dev || install.core == root.join("vodka.exe")),
+                && (dev || install.core == root.join("vicki.exe")),
             "The runtime is outside this installation"
         );
         if !dev && pack.as_os_str().is_empty() && env.value("LARP_SHADER_REPLACE").is_none() {
@@ -481,7 +481,7 @@ mod tests {
         let err = check_path("larpExe", Path::new(""))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("Check the VODKA core"), "{err}");
+        assert!(err.contains("Check the VIcki core"), "{err}");
 
         check_path("wine", &wine_bin).unwrap();
         let err = check_path("wine", &fsr_dir).unwrap_err().to_string();
@@ -521,7 +521,7 @@ pub(crate) fn check_path(key: &str, path: &Path) -> Result<()> {
         "larpExe" => {
             ensure!(
                 !path.as_os_str().is_empty(),
-                "Check the VODKA core in Settings → Launcher → Folders."
+                "Check the VIcki core in Settings → Launcher → Folders."
             );
             super::validate_runtime(path)?;
         }

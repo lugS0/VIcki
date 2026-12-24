@@ -478,7 +478,7 @@ class Tests(unittest.TestCase):
         monitor.started = monitor.completed = True
         monitor.baseline = module.summary(self.state)
         monitor.deadline = time.monotonic() - 1
-        with patch.dict(os.environ, SIX_PLAYGROUND_SESSION=self.sid):
+        with patch.dict(os.environ, VICKIMOD_PLAYGROUND_SESSION=self.sid):
             self.state.pop("inventory_tree")
             monitor.tick(None)
             self.assertIsNone(monitor.verdict)
@@ -511,7 +511,7 @@ class Tests(unittest.TestCase):
                 return {"result": "ok"}
 
         monitor = module.Monitor(Client(), io.BytesIO(), self.root)
-        with patch.dict(os.environ, SIX_PLAYGROUND_SESSION=self.sid):
+        with patch.dict(os.environ, VICKIMOD_PLAYGROUND_SESSION=self.sid):
             from threading import Event
             stop = Event()
             monitor.tick(stop)
@@ -532,7 +532,7 @@ class Tests(unittest.TestCase):
 
     def test_crate_requires_a_new_serial_depth_and_renderer_reset(self):
         def sample(seq, stage, serial, **updates):
-            crate = dict(asset="six_playground.crate", enabled=True, stage=stage,
+            crate = dict(asset="vickimod_playground.crate", enabled=True, stage=stage,
                          serial=serial, depth=True, depth_mode=2, renderer_status=2,
                          draws=1, inspections=0, position=dict(x=1, y=2, z=3))
             crate.update(updates)
@@ -689,7 +689,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(msg["result"]["content"][1]["mimeType"], "image/png")
 
     def test_managed_and_monitor_separation(self):
-        with patch.dict(os.environ, SIX_MONITOR_SESSION=self.sid):
+        with patch.dict(os.environ, VICKIMOD_MONITOR_SESSION=self.sid):
             monitor = b.Bridge(self.root, manage=True)
         for client in [monitor, self.client]:
             with self.assertRaises(b.Unavailable):
@@ -740,7 +740,7 @@ class Tests(unittest.TestCase):
 
     def prop_state(self, stage, seq, bag=False, inspected=0, serial=12):
         item = e.FILLABLE_BAG if bag else 0xBEFB879F
-        contents = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2} if bag else {"six.loot_befb879f": 1}
+        contents = {"vickimod.loot_befb879f": 3, "vickimod.loot_0e75d177": 2} if bag else {"vickimod.loot_befb879f": 1}
         physical = dict(enabled=True, stage=stage, kind="bag" if bag else "loose", item=item,
                         quantity=sum(contents.values()), contents=contents, inspections=inspected,
                         serial=serial, bound=False, description="Manifest", reason="",
@@ -785,7 +785,7 @@ class Tests(unittest.TestCase):
         self.assertIsNone(e.proof("spawnbag", old | dict(seq=1), old))
         removed["diagnostics"]["visual"]["resolution"]["status"] = 12
         self.assertIsNone(e.proof("clearprop", inspected, removed))
-        live["diagnostics"]["physical"]["contents"]["six.loot_befb879f"] = 4
+        live["diagnostics"]["physical"]["contents"]["vickimod.loot_befb879f"] = 4
         self.assertIsNone(e.proof("spawnbag", old, live))
 
     def test_crate_open_requires_a_new_bound_bag_and_the_same_crate(self):
@@ -866,7 +866,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(e.proof("takebag", old, new)[0], "pass")
         new["pickup"]["equipment"]["counts"][1] = [0, 0, 2, 1, 0, 0]
         self.assertIsNone(e.proof("takebag", old, new))
-        old["diagnostics"]["physical"]["contents"]["six.loot_961ede90"] = True
+        old["diagnostics"]["physical"]["contents"]["vickimod.loot_961ede90"] = True
         self.assertFalse(e.handoff_ready(old))
 
     def test_keep_withdraw_show_forget(self):
@@ -931,7 +931,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(all("takebag" not in steps for steps in e.SUITES.values()))
         self.assertFalse(b.valid_args("takebag", {}))
         for changes in [dict(handoff_enabled=False), dict(bound=False), dict(handoff=2),
-                        dict(source="six_manifest"), dict(handoff=6), dict(settling=True)]:
+                        dict(source="vickimod_manifest"), dict(handoff=6), dict(settling=True)]:
             state = self.handoff()
             state["diagnostics"]["physical"].update(changes)
             with self.assertRaises(b.Unavailable):
@@ -958,7 +958,7 @@ class Tests(unittest.TestCase):
         live = self.handoff(3, 5)
         self.assertEqual(e.proof("takebag", old, live)[1]["equipped_slot"], 456)
         for change in [dict(serial=91), dict(bound=False), dict(handoff=0),
-                       dict(source="six_manifest"), dict(stage="present"), dict(quantity=3)]:
+                       dict(source="vickimod_manifest"), dict(stage="present"), dict(quantity=3)]:
             bad = self.handoff(3, 5)
             bad["diagnostics"]["physical"].update(change)
             self.assertNotEqual((e.proof("takebag", old, bad) or (None,))[0], "pass")

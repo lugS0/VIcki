@@ -44,7 +44,7 @@ try {
         Invoke-Check $cargo @(
             'test', '--locked', '--lib',
             '-p', 'larp-core', '-p', 'larp-loader', '-p', 'larp-pipeline', '-p', 'larp-formats',
-            '-p', 'larp-deflate', '-p', 'larp-opus', '-p', 'vodka-mod-api',
+            '-p', 'larp-deflate', '-p', 'larp-opus', '-p', 'vicki-mod-api',
             '-p', 'larp-gpu', '-p', 'larp-shader', '-p', 'larp-hle', '-p', 'larp-game', '-p', 'larp-ultrawide'
         )
         Invoke-Check $cargo @('test', '--locked', '-p', 'larp')
@@ -60,7 +60,7 @@ try {
         }
 
         # Packages exclude retired shaders, so check the staged tree strictly.
-        $staged = Join-Path $repo 'dist\vodka-win64\shader-replace'
+        $staged = Join-Path $repo 'dist\vicki-win64\shader-replace'
         if (-not $env:VODKA_SHADER_REPLACE_DIR -and (Test-Path -LiteralPath $staged)) {
             try {
                 $env:VODKA_SHADER_REPLACE_DIR = $staged

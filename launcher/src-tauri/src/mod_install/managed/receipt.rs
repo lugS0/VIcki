@@ -44,18 +44,18 @@ fn pins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Strin
         type Value = BTreeMap<String, String>;
 
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a nonempty map of Six Mods package hashes")
+            f.write_str("a nonempty map of VIckiMOD package hashes")
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut pins = BTreeMap::new();
             while let Some((id, hash)) = map.next_entry()? {
                 if pins.insert(id, hash).is_some() {
-                    return Err(A::Error::custom("Duplicate Six Mods package pin."));
+                    return Err(A::Error::custom("Duplicate VIckiMOD package pin."));
                 }
             }
             if pins.is_empty() {
-                return Err(A::Error::custom("Empty Six Mods package inventory."));
+                return Err(A::Error::custom("Empty VIckiMOD package inventory."));
             }
             Ok(pins)
         }
@@ -99,7 +99,7 @@ impl Receipt {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.schema == 1 && sha(&self.package_sha256) && !self.files.is_empty(),
-            "Invalid Six Mods installation record."
+            "Invalid VIckiMOD installation record."
         );
         semver::Version::parse(&self.version)?;
         let mut previous = BTreeSet::new();
@@ -134,13 +134,13 @@ impl Receipt {
                     .map(String::as_str)
                     .eq(components.copied())
                     && self.package_pins.values().all(|pin| sha(pin)),
-                "Invalid Six Mods package inventory."
+                "Invalid VIckiMOD package inventory."
             );
         }
         // Only compiled-in recipes can extend this set. Never derive permission
         // to overwrite a settings file from an arbitrary path in the receipt.
         if previous.contains("core") {
-            let recipe = mod_plan::inspect(super::super::trust::SIX_MODS)?;
+            let recipe = mod_plan::inspect(super::super::trust::VICKIMOD)?;
             allowed.extend(
                 recipe
                     .package_files()
@@ -150,7 +150,7 @@ impl Receipt {
         }
         ensure!(
             allowed.iter().all(|path| self.files.contains_key(path)),
-            "Incomplete Six Mods package record."
+            "Incomplete VIckiMOD package record."
         );
         for (id, key) in &self.assets {
             ensure!(
@@ -213,7 +213,7 @@ pub(super) fn read(
     if let Some(meta) = mods::metadata(&path)? {
         ensure!(
             meta.len() <= LIMIT as u64,
-            "Oversized Six Mods installation record."
+            "Oversized VIckiMOD installation record."
         );
     }
     let Some(digest) = transaction::inspect(runtime, FILE, cancel)? else {
@@ -242,7 +242,7 @@ pub(super) fn publish(
         let bytes = serde_json::to_vec_pretty(&record)?;
         ensure!(
             bytes.len() <= LIMIT,
-            "Oversized Six Mods installation record."
+            "Oversized VIckiMOD installation record."
         );
         let mut output = fs::File::create_new(staged.join(FILE))?;
         output.write_all(&bytes)?;

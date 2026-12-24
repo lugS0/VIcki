@@ -1,4 +1,4 @@
-//! Read-only Six Mods release catalog. A valid index authenticates ZIP metadata
+//! Read-only VIckiMOD release catalog. A valid index authenticates ZIP metadata
 //! only. It never authorizes extraction, activation or running a package tool.
 mod archives;
 
@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-const NAMESPACE: &str = "six-mods-index-v1";
+const NAMESPACE: &str = "vickimod-index-v1";
 pub const PACKAGES: [&str; 10] = [
     "core",
     "activities",
@@ -25,7 +25,7 @@ pub const PACKAGES: [&str; 10] = [
 pub fn plugin_destination(id: &str) -> Option<String> {
     PACKAGES[1..]
         .contains(&id)
-        .then(|| format!("mods/six_{id}.asi"))
+        .then(|| format!("mods/vickimod_{id}.asi"))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -96,7 +96,7 @@ fn asset(file: &str, expected: &str, bytes: u64, limit: usize, sha256: &str) -> 
 
 /// Supply the version from the selected release, without its leading v.
 pub fn inspect(raw: &str, signature: &str, expected_version: &str) -> Result<VerifiedIndex> {
-    authenticate(raw, signature, expected_version, publisher::SIX)
+    authenticate(raw, signature, expected_version, publisher::VICKIMOD_KEY)
 }
 
 fn authenticate(
@@ -107,7 +107,7 @@ fn authenticate(
 ) -> Result<VerifiedIndex> {
     ensure!(raw.len() <= MAX_MANIFEST_BYTES, "Index exceeds 256 KiB");
     publisher::verify(key, NAMESPACE, raw.as_bytes(), signature.as_bytes())?;
-    let mut index: Index = serde_json::from_str(raw).context("Invalid Six Mods index")?;
+    let mut index: Index = serde_json::from_str(raw).context("Invalid VIckiMOD index")?;
     // Typed deserialization rejects duplicate fields, but also accepts positional arrays.
     let root: serde_json::Value = serde_json::from_str(raw)?;
     ensure!(
@@ -120,11 +120,11 @@ fn authenticate(
         "Index records must be named JSON objects"
     );
     ensure!(
-        index.schema == 1 && index.id == "six-mods",
+        index.schema == 1 && index.id == "vickimod",
         "Unsupported release index"
     );
     ensure!(
-        index.game_build == env!("SIX_GAME_VERSION"),
+        index.game_build == env!("VICKI_GAME_VERSION"),
         "Unsupported game build"
     );
     let number = r"(?:0|[1-9][0-9]*)";
@@ -133,7 +133,7 @@ fn authenticate(
     ))?;
     ensure!(
         index.version == expected_version && version.is_match(&index.version),
-        "Unexpected Six Mods version"
+        "Unexpected VIckiMOD version"
     );
     ensure!(
         index.source.len() == 40
@@ -146,12 +146,12 @@ fn authenticate(
     for (entry, file, limit) in [
         (
             &index.launcher.package,
-            "six-mods-win64.zip",
+            "vickimod-win64.zip",
             MAX_PACKAGE_BYTES,
         ),
         (
             &index.launcher.manifest,
-            "vodka-mod.json",
+            "vicki-mod.json",
             MAX_MANIFEST_BYTES,
         ),
     ] {
@@ -176,7 +176,7 @@ fn authenticate(
         );
         asset(
             &package.file,
-            &format!("six-{id}-win64.zip"),
+            &format!("vickimod-{id}-win64.zip"),
             package.bytes,
             MAX_PACKAGE_BYTES,
             &package.sha256,
@@ -212,20 +212,20 @@ impl VerifiedIndex {
         // The release manifest already owns Core and both data preparation
         // recipes. The remaining plugins can only add their own native ASI.
         for (id, name) in [
-            ("activities", "Six Activities"),
-            ("coop", "Six Co-op"),
-            ("districts", "Six Districts"),
-            ("gps", "Six GPS"),
-            ("properties", "Six Properties"),
-            ("robberies", "Six Robberies"),
-            ("story", "Six Story"),
+            ("activities", "VIckiMOD Activities"),
+            ("coop", "VIckiMOD Co-op"),
+            ("districts", "VIckiMOD Districts"),
+            ("gps", "VIckiMOD GPS"),
+            ("properties", "VIckiMOD Properties"),
+            ("robberies", "VIckiMOD Robberies"),
+            ("story", "VIckiMOD Story"),
         ] {
             recipe.components.push(super::Component {
                 id: id.into(),
                 name: name.into(),
                 requires: vec!["core".into()],
                 install: vec![super::FileMapping {
-                    from: format!("optional/six_{id}.asi"),
+                    from: format!("optional/vickimod_{id}.asi"),
                     to: plugin_destination(id).context("Unsupported plugin")?,
                 }],
                 features: vec![],

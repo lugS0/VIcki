@@ -2,7 +2,7 @@
 use anyhow::{Result, anyhow, ensure};
 use ssh_key::{PublicKey, SshSig};
 
-pub const SIX: &str =
+pub const VICKIMOD_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIc3t24dnu7kJFLfics3WJ7yzlMvMOn0xxIjqcqAyLJQ";
 pub const MAX_SIGNATURE_BYTES: usize = 8192;
 

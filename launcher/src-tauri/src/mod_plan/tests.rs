@@ -3,20 +3,20 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write};
 
-const VEHICLES: &str = include_str!("../../../../docs/examples/six-vehicles/vodka-mod.json");
+const VEHICLES: &str = include_str!("../../../../docs/examples/vickimod-vehicles/vicki-mod.json");
 const WINDOWS: &str = "windows-x86_64";
 const LINUX: &str = "linux-x86_64";
 const GAME: &str = "1.0.2.1";
 const LOGOS: &str = "vehicles/real-car-logos";
 const NAMES: &str = "vehicles/real-car-logos/names";
-const SIX_MODS: &str = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
+const VICKIMOD: &str = include_str!("../../../../docs/examples/vickimod/vicki-mod.json");
 const EXISTING: &str = "interiors/catalog/existing";
 
 #[test]
 fn catalog_generation_and_reuse_need_no_external_inputs_on_either_host() -> Result<()> {
     let resolve_for = |host, choices: &[&str]| {
         resolve(
-            inspect(SIX_MODS)?,
+            inspect(VICKIMOD)?,
             &choices.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             host,
             GAME,
@@ -31,13 +31,13 @@ fn catalog_generation_and_reuse_need_no_external_inputs_on_either_host() -> Resu
         windows
             .destinations()
             .iter()
-            .any(|p| p == "mods/six_mods/catalog/generated/interiors_catalog.json")
+            .any(|p| p == "mods/vickimod/catalog/generated/interiors_catalog.json")
     );
-    let doc: Value = serde_json::from_str(SIX_MODS)?;
+    let doc: Value = serde_json::from_str(VICKIMOD)?;
     let tool = &doc["components"][2]["features"][0]["prepare"][0];
     for (host, name, pin) in [
-        (WINDOWS, "tools/six-catalog.exe", "sha256"),
-        ("linux-x86_64", "tools/six-catalog", "linuxSha256"),
+        (WINDOWS, "tools/vickimod-catalog.exe", "sha256"),
+        ("linux-x86_64", "tools/vickimod-catalog", "linuxSha256"),
     ] {
         let scan = resolve_for(host, &["interiors"])?;
         assert!(scan.requires_tool_approval);
@@ -69,21 +69,21 @@ fn catalog_generation_and_reuse_need_no_external_inputs_on_either_host() -> Resu
     let linux = resolve_for(LINUX, &[EXISTING, LOGOS])?;
     assert!(linux.catalog_generator().is_none() && linux.tools_supported());
     assert_eq!(linux.download_bytes, reuse.download_bytes);
-    assert_eq!(linux.tools().next().unwrap().0, "tools/six-logos");
+    assert_eq!(linux.tools().next().unwrap().0, "tools/vickimod-logos");
     Ok(())
 }
 
 #[test]
 fn catalog_requires_fixed_output_and_checks_both_packaged_files() -> Result<()> {
-    let mut doc: Value = serde_json::from_str(SIX_MODS)?;
+    let mut doc: Value = serde_json::from_str(VICKIMOD)?;
     let c = doc["components"][2].clone();
     doc["components"] = json!([c]);
     doc["components"][0]["requires"] = json!([]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for name in [
-        "optional/six_interiors.asi",
-        "tools/six-catalog.exe",
-        "tools/six-catalog",
+        "optional/vickimod_interiors.asi",
+        "tools/vickimod-catalog.exe",
+        "tools/vickimod-catalog",
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())?;
         zip.write_all(name.as_bytes())?;
@@ -93,8 +93,8 @@ fn catalog_requires_fixed_output_and_checks_both_packaged_files() -> Result<()> 
     doc["package"]["sha256"] = hash(&bytes);
     let verify = |m: &Value| inspect(&m.to_string())?.verify_package(&bytes);
     for (field, file) in [
-        ("sha256", "tools/six-catalog.exe"),
-        ("linuxSha256", "tools/six-catalog"),
+        ("sha256", "tools/vickimod-catalog.exe"),
+        ("linuxSha256", "tools/vickimod-catalog"),
     ] {
         doc["components"][0]["features"][0]["prepare"][0][field] = hash(file.as_bytes());
     }
@@ -140,7 +140,7 @@ const IMPORTER: &str = "/components/1/features/0/prepare/0";
 fn dual_fixture() -> Value {
     let mut doc = fixture();
     let tool = doc.pointer_mut(IMPORTER).unwrap();
-    tool["linuxPath"] = json!("tools/six-logos");
+    tool["linuxPath"] = json!("tools/vickimod-logos");
     tool["linuxSha256"] = json!("a".repeat(64));
     doc
 }
@@ -186,7 +186,7 @@ fn package_tool_plan_selects_only_the_host_binary() -> Result<()> {
     let mut native = fixture();
     let tool = native.pointer_mut(IMPORTER).unwrap();
     tool["platform"] = json!(LINUX);
-    tool["path"] = json!("tools/six-logos");
+    tool["path"] = json!("tools/vickimod-logos");
     assert!(
         resolve(inspect(&native.to_string())?, &[LOGOS.into()], LINUX, GAME)?.tools_supported()
     );
@@ -207,8 +207,8 @@ fn both_platforms_are_validated_even_for_unselected_features() {
     }
     for (field, value) in [
         ("linuxPath", json!("tools/../outside")),
-        ("linuxPath", json!("tools/six-logos.exe")),
-        ("linuxPath", json!("tools/SIX-LOGOS.exe/bin")),
+        ("linuxPath", json!("tools/vickimod-logos.exe")),
+        ("linuxPath", json!("tools/VICKIMOD-LOGOS.exe/bin")),
         ("linuxPath", json!("other/bin")),
         ("linuxSha256", json!("A".repeat(64))),
         ("linuxSha256", json!("bad")),
@@ -228,8 +228,8 @@ fn both_platforms_are_validated_even_for_unselected_features() {
     tool["path"] = json!("tools/another");
     assert!(inspect(&doc.to_string()).is_err());
 
-    let mut all: Value = serde_json::from_str(SIX_MODS).unwrap();
-    all.pointer_mut(IMPORTER).unwrap()["linuxPath"] = json!("tools/six-catalog");
+    let mut all: Value = serde_json::from_str(VICKIMOD).unwrap();
+    all.pointer_mut(IMPORTER).unwrap()["linuxPath"] = json!("tools/vickimod-catalog");
     assert!(inspect(&all.to_string()).is_err());
 }
 
@@ -276,7 +276,7 @@ fn vehicles_only_adds_core_without_any_tool_or_download() {
     let components = &p["manifest"]["components"];
     assert_eq!(components[0]["id"], "core");
     assert_eq!(components[1]["id"], "vehicles");
-    assert_eq!(components[1]["install"][0]["to"], "mods/six_vehicles.asi");
+    assert_eq!(components[1]["install"][0]["to"], "mods/vickimod_vehicles.asi");
     assert_eq!(components[1]["features"], json!([]));
     assert_eq!(
         preview(VEHICLES, &["core"]).unwrap()["manifest"]["components"]
@@ -334,7 +334,7 @@ fn copy_only_features_must_produce_every_declared_output() {
     f["inputs"].as_array_mut().unwrap().pop();
     assert!(inspect(&m.to_string()).is_err());
     m["components"][1]["features"][0]["install"] = json!({
-        "to":"mods/six_mods/", "files":["real-car-logos-credits.txt"]
+        "to":"mods/vickimod/", "files":["real-car-logos-credits.txt"]
     });
     assert_eq!(
         preview(&m.to_string(), &[LOGOS]).unwrap()["requiresToolApproval"],
@@ -550,10 +550,10 @@ fn rejects_unsafe_or_overlapping_destinations_on_every_host() {
         "mods/COM1.ini",
         "mods/a. ",
         "mods/a:stream",
-        "mods/SIX_CORE.dll",
-        "mods/six_core.dll/a",
-        "mods/SIX_MODS",
-        "mods/six_mods/VEHICLE-assets/x",
+        "mods/VICKIMOD_CORE.dll",
+        "mods/vickimod_core.dll/a",
+        "mods/VICKIMOD",
+        "mods/vickimod/VEHICLE-assets/x",
     ] {
         assert!(
             inspect(&change("/components/1/install/0/to", json!(to))).is_err(),
@@ -580,14 +580,14 @@ fn preflight_requires_both_pinned_importers_regardless_of_host() -> Result<()> {
     let mut doc = dual_fixture();
     doc["components"][0]["install"] = json!([{"from":"mods/core.dll","to":"mods/core.dll"}]);
     let hash = |bytes: &[u8]| json!(format!("{:x}", Sha256::digest(bytes)));
-    let windows = "tools/six-logos.exe";
-    let linux = "tools/six-logos";
+    let windows = "tools/vickimod-logos.exe";
+    let linux = "tools/vickimod-logos";
     let tool = doc.pointer_mut(IMPORTER).unwrap();
     tool["sha256"] = hash(windows.as_bytes());
     tool["linuxSha256"] = hash(linux.as_bytes());
     for missing in [Some(windows), Some(linux), None] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for name in ["mods/core.dll", "optional/six_vehicles.asi", windows, linux] {
+        for name in ["mods/core.dll", "optional/vickimod_vehicles.asi", windows, linux] {
             if Some(name) != missing {
                 zip.start_file(name, zip::write::SimpleFileOptions::default())?;
                 zip.write_all(name.as_bytes())?;
@@ -616,8 +616,8 @@ fn preflight_checks_archive_digest_declared_members_and_tool_bytes() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for name in [
         "mods/core.dll",
-        "optional/six_vehicles.asi",
-        "tools/six-logos.exe",
+        "optional/vickimod_vehicles.asi",
+        "tools/vickimod-logos.exe",
     ] {
         archive
             .start_file(name, zip::write::SimpleFileOptions::default())

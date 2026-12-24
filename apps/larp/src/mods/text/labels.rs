@@ -26,7 +26,7 @@ fn key(name: &[u8]) -> Option<u32> {
     {
         return None;
     }
-    // Jenkins one-at-a-time, case folded as in the Six SDK.
+    // Jenkins one-at-a-time, case folded as in the VIckiMOD SDK.
     let mut h = 0u32;
     for c in name {
         h = h.wrapping_add(u32::from(c.to_ascii_lowercase()));
@@ -160,12 +160,12 @@ unsafe extern "system" fn read(key: u32, out: *mut u8, capacity: usize) -> usize
 #[cfg(test)]
 pub(super) fn verify_reader(overrides: &Overrides) {
     unsafe extern "system" fn provider(ctx: *mut c_void, add: Emit, _read: Read) -> bool {
-        let name = b"MOD_SIX_PLAYGROUND";
+        let name = b"MOD_VICKIMOD_PLAYGROUND";
         let text = "Test café".as_bytes();
         unsafe { add(ctx, name.as_ptr(), name.len(), text.as_ptr(), text.len()) }
     }
     let mut buf = [0xcc; 12];
-    let key = 0x049c11a4;
+    let key = 0x20b8c4ee;
     let copy = |buf: &mut [u8], k| unsafe { read(k, buf.as_mut_ptr(), buf.len()) };
     assert_eq!(copy(&mut buf, key), 0);
     publish(collect(vec![("playground".into(), provider)], overrides));
@@ -188,17 +188,17 @@ mod tests {
 
     #[test]
     fn canonical_hash_and_real_collision_reject_the_whole_later_batch() {
-        assert_eq!(key(b"MOD_SIX_PLAYGROUND"), Some(0x049c11a4));
+        assert_eq!(key(b"MOD_VICKIMOD_PLAYGROUND"), Some(0x20b8c4ee));
         assert_eq!(key(b"MOD_TEST_220560"), Some(0x00fb2cbb));
         assert_eq!(key(b"MOD_TEST_228318"), Some(0x00fb2cbb));
         let mut old = super::super::Batch::default();
-        assert!(old.add(0x049c11a4, b"old", b"new"));
+        assert!(old.add(0x20b8c4ee, b"old", b"new"));
         let overrides = Overrides::new(old, 12);
         let mut catalog = Catalog::new();
         let mut first = Batch::default();
         assert!(first.add(b"MOD_TEST_220560", b"Initial"));
         assert!(first.merge(&mut catalog, &overrides));
-        for duplicate in [b"MOD_TEST_228318".as_slice(), b"MOD_SIX_PLAYGROUND"] {
+        for duplicate in [b"MOD_TEST_228318".as_slice(), b"MOD_VICKIMOD_PLAYGROUND"] {
             let mut second = Batch::default();
             assert!(second.add(b"MOD_UNRELATED", b"Unrelated"));
             assert!(second.add(duplicate, b"Collision"));

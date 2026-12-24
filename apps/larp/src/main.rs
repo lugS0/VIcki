@@ -5,19 +5,19 @@
 
 #[cfg(feature = "playground-camera")]
 #[unsafe(no_mangle)]
-pub extern "C" fn vodka_playground_look_v1(direction: u32) -> u32 {
+pub extern "C" fn vicki_playground_look_v1(direction: u32) -> u32 {
     larp_hle::modules::gameinput::playground::pulse(direction)
 }
 
 #[cfg(feature = "playground-camera")]
 #[unsafe(no_mangle)]
-pub extern "C" fn vodka_playground_gesture_v1(action: u32) -> u32 {
+pub extern "C" fn vicki_playground_gesture_v1(action: u32) -> u32 {
     larp_hle::modules::gameinput::playground::gesture(action)
 }
 
 #[cfg(feature = "playground-camera")]
 #[unsafe(no_mangle)]
-pub extern "C" fn vodka_playground_interaction_v1() -> u64 {
+pub extern "C" fn vicki_playground_interaction_v1() -> u64 {
     larp_hle::modules::gameinput::interaction::read()
 }
 
@@ -111,9 +111,9 @@ static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 
 #[derive(Parser)]
 #[command(
-    name = "vodka",
+    name = "vicki",
     version,
-    about = "Six VODKA - Run an Xbox Series title natively on Windows"
+    about = "VIcki - Run an Xbox Series title natively on Windows"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -249,7 +249,7 @@ enum Command {
         require_equal: bool,
     },
     /// Pre-warm the gameplay disk shader cache (`LARP_CACHE_DIR/shaders`)
-    /// using the exact same host device limits and cache key as `vodka run`.
+    /// using the exact same host device limits and cache key as `vicki run`.
     PrepareShaders {
         paths: Vec<PathBuf>,
         /// Match the console selected for gameplay.
@@ -300,7 +300,7 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
-    /// Configure the NVIDIA shader heap for VODKA.
+    /// Configure the NVIDIA shader heap for VIcki.
     /// Returns 0 on success, 1 on failure, 2 if administrator rights are
     /// required, or 3 if no NVIDIA driver settings are available.
     // VILauncher reports the hyphenated spelling (#668).
@@ -368,7 +368,7 @@ fn main() -> Result<()> {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         build = std::hint::black_box(BUILD_ID),
-        "vodka build"
+        "vicki build"
     );
     if let Some(low_memory) = low_memory {
         low_memory.log("at the start");
@@ -544,21 +544,21 @@ mod tests {
     #[test]
     fn digest_flags_are_paired() {
         for args in [
-            vec!["vodka", "translate", "--profile", "amd"],
-            vec!["vodka", "translate", "--promoted-only"],
-            vec!["vodka", "translate", "--reverse"],
-            vec!["vodka", "translate", "--digests", "out"],
-            vec!["vodka", "translate", "--digests", "out", "--profile", "amd", "--list"],
-            vec!["vodka", "translate", "--digests", "out", "--profile", "amd", "--pipelines"],
-            vec!["vodka", "shader-key", "--require-equal"],
+            vec!["vicki", "translate", "--profile", "amd"],
+            vec!["vicki", "translate", "--promoted-only"],
+            vec!["vicki", "translate", "--reverse"],
+            vec!["vicki", "translate", "--digests", "out"],
+            vec!["vicki", "translate", "--digests", "out", "--profile", "amd", "--list"],
+            vec!["vicki", "translate", "--digests", "out", "--profile", "amd", "--pipelines"],
+            vec!["vicki", "shader-key", "--require-equal"],
         ] {
             assert!(Cli::try_parse_from(args).is_err());
         }
-        let args = ["vodka", "translate", "--digests", "out", "--profile", "amd"];
+        let args = ["vicki", "translate", "--digests", "out", "--profile", "amd"];
         assert!(matches!(Cli::try_parse_from(args).unwrap().command, Command::Translate {
             promoted_only: false, reverse: false, ..
         }));
-        assert!(Cli::try_parse_from(["vodka", "translate", "--check-placement"]).is_err());
+        assert!(Cli::try_parse_from(["vicki", "translate", "--check-placement"]).is_err());
         let audit = Cli::try_parse_from(args.into_iter().chain(["--check-placement"])).unwrap();
         assert!(matches!(audit.command, Command::Translate { check_placement: true, .. }));
         let child = Cli::try_parse_from(args.into_iter().chain(["--promoted-only", "--reverse"])).unwrap();
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn only_a_run_of_the_title_reserves_low_memory() {
         let starts = |args: &[&str]| {
-            Cli::try_parse_from([&["vodka"], args].concat()).is_ok_and(|cli| cli.command.starts_title())
+            Cli::try_parse_from([&["vicki"], args].concat()).is_ok_and(|cli| cli.command.starts_title())
         };
         // As the launcher starts it, and as the title starts itself again.
         assert!(starts(&["run", "game.exe", "--execute"]));
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn legacy_translate_dispatch_is_unchanged() {
-        let cli = Cli::try_parse_from(["vodka", "translate", "--list", "--pipelines"]).unwrap();
+        let cli = Cli::try_parse_from(["vicki", "translate", "--list", "--pipelines"]).unwrap();
         assert!(matches!(cli.command, Command::Translate {
             digests: None, profile: None, list: true, pipelines: true, ..
         }));
@@ -619,18 +619,18 @@ mod tests {
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {
         for name in ["nvprofile", "nv-profile"] {
-            let cli = Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let cli = Cli::try_parse_from(["vicki", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(matches!(cli.command, Command::Nvprofile), "{name}");
-            let help = Cli::try_parse_from(["vodka", name, "--help"]).err().expect("subcommand help");
+            let help = Cli::try_parse_from(["vicki", name, "--help"]).err().expect("subcommand help");
             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
-            assert!(help.to_string().contains("VODKA"), "{help}");
+            assert!(help.to_string().contains("VIcki"), "{help}");
         }
-        assert!(Cli::try_parse_from(["vodka", "nv_profile"]).is_err());
+        assert!(Cli::try_parse_from(["vicki", "nv_profile"]).is_err());
     }
 
     #[test]
     fn nvprofile_alias_is_visible_in_help() {
-        let help = Cli::try_parse_from(["vodka", "--help"]).err().expect("top-level help");
+        let help = Cli::try_parse_from(["vicki", "--help"]).err().expect("top-level help");
         assert_eq!(help.kind(), ErrorKind::DisplayHelp);
         let text = help.to_string();
         assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");

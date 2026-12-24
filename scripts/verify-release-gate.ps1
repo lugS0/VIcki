@@ -14,9 +14,9 @@ Virage requires -VirageBaselineRun and the repository collector inputs in -Virag
 .EXAMPLE
 .\scripts\verify-release-gate.ps1 -Base $shippedSha -TargetDir F:\DevCaches\vodka-gate
 .EXAMPLE
-.\scripts\verify-release-gate.ps1 -Base $shippedSha -Mode Full -ExePath F:\Build\vodka.exe -BenchScript F:\Tools\Run-Bench.ps1 -CacheSeed F:\Seeds\shipped
+.\scripts\verify-release-gate.ps1 -Base $shippedSha -Mode Full -ExePath F:\Build\vicki.exe -BenchScript F:\Tools\Run-Bench.ps1 -CacheSeed F:\Seeds\shipped
 .EXAMPLE
-.\scripts\verify-release-gate.ps1 -Base $shippedSha -Mode Full -ExePath F:\Build\vodka.exe -Virage -VirageInputs $inputs -CacheSeed F:\Seeds\shipped -VirageBaselineRun F:\Runs\reference
+.\scripts\verify-release-gate.ps1 -Base $shippedSha -Mode Full -ExePath F:\Build\vicki.exe -Virage -VirageInputs $inputs -CacheSeed F:\Seeds\shipped -VirageBaselineRun F:\Runs\reference
 #>
 [CmdletBinding()]
 param(
@@ -151,7 +151,7 @@ function Read-BenchResult([string[]]$Lines, [int]$Rain, [int[]]$GpuSamples) {
 }
 
 function Invoke-WithCache([scriptblock]$Action) {
-    if (Get-Process -Name 'vodka*', 'larp*' -ErrorAction Stop) {
+    if (Get-Process -Name 'vicki*','vodka*', 'larp*' -ErrorAction Stop) {
         throw 'Exit the active session before benchmarking.'
     }
     $bytes = (Get-ChildItem -LiteralPath $CacheSeed -Recurse -File -Force | Measure-Object Length -Sum).Sum
@@ -378,7 +378,7 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 
-    Invoke-Suite 'larp' @('--bin', 'vodka') 'rain::'
+    Invoke-Suite 'larp' @('--bin', 'vicki') 'rain::'
     Invoke-Suite 'larp-gpu' @('--test', 'v072_cache_compat') ''
     foreach ($filter in @('barriers::', 'descriptor::', 'framewarp::', 'overlay::', 'pipeline::', 'vendor::', 'list::', 'draw::')) {
         Invoke-Suite 'larp-gpu' @('--lib') $filter

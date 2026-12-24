@@ -167,7 +167,7 @@ mod tests {
             config.launch.console = console.into();
             for mode in ["fast", "balanced", "full"] {
                 config.launch.prepare_mode = mode.into();
-                let mut child = Command::new("vodka");
+                let mut child = Command::new("vicki");
                 append_action_args(&mut child, &config, Kind::Shaders, false);
                 let args: Vec<_> = child.get_args().collect();
                 let options = if crate::platform::WRAPPED {
@@ -187,7 +187,7 @@ mod tests {
         let mut config = Config::default();
         for mode in ["fast", "full"] {
             config.launch.prepare_mode = mode.into();
-            let mut child = Command::new("vodka");
+            let mut child = Command::new("vicki");
             append_action_args(&mut child, &config, Kind::Shaders, true);
             assert!(!child.get_args().any(|arg| arg == "--console"));
         }

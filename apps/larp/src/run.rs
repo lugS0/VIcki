@@ -124,7 +124,7 @@ pub fn run(
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
-    // Six Core's watcher can see the title as soon as it is mapped.
+    // VIckiMOD Core's watcher can see the title as soon as it is mapped.
     let weather = crate::weather::plan(&hash, execute);
     let image = larp_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its

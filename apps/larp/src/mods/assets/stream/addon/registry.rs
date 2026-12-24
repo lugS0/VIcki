@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicU32, Ordering::Acquire},
     },
 };
-use vodka_mod_api::native_assets::{AssetV1, MAX_ASSETS, MAX_PER_PROVIDER, Query};
+use vicki_mod_api::native_assets::{AssetV1, MAX_ASSETS, MAX_PER_PROVIDER, Query};
 
 type Provider = (String, PathBuf, Query);
 static PROVIDERS: Mutex<Vec<Provider>> = Mutex::new(Vec::new());
@@ -25,18 +25,18 @@ pub(in crate::mods::assets) fn discover(name: String, folder: PathBuf, query: Qu
 }
 
 fn general() -> bool {
-    env::var("VODKA_NATIVE_ASSETS").as_deref() == Ok("1")
+    env::var("VICKI_NATIVE_ASSETS").as_deref() == Ok("1")
 }
 
 fn legacy() -> bool {
     cfg!(feature = "playground-camera")
-        && env::var("VODKA_PLAYGROUND_NATIVE_CRATE").as_deref() == Ok("1")
-        && env::var("SIX_PLAYGROUND_AUTOMATION").as_deref() == Ok("1")
-        && env::var("SIX_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
-        && env::var("SIX_PLAYGROUND_SESSION")
+        && env::var("VICKI_PLAYGROUND_NATIVE_CRATE").as_deref() == Ok("1")
+        && env::var("VICKIMOD_PLAYGROUND_AUTOMATION").as_deref() == Ok("1")
+        && env::var("VICKIMOD_CORE_SAVE_PROFILE").as_deref() == Ok("7d")
+        && env::var("VICKIMOD_PLAYGROUND_SESSION")
             .is_ok_and(|s| s.len() == 32 && s.bytes().all(|v| v.is_ascii_hexdigit()))
         && env::current_exe()
-            .is_ok_and(|p| p.file_name().is_some_and(|n| n == "vodka-playground.exe"))
+            .is_ok_and(|p| p.file_name().is_some_and(|n| n == "vicki-playground.exe"))
 }
 
 pub(in crate::mods::assets) fn enabled() -> bool {
@@ -213,20 +213,20 @@ fn legacy_model(catalog: &Catalog) -> Option<Model> {
     let root = mods.parent()?;
     if root.file_name()? != "validation-7d"
         || mods.file_name()? != "mods"
-        || path("VODKA_VALIDATION_MODS_DIR")? != mods
+        || path("VICKI_VALIDATION_MODS_DIR")? != mods
         || path("LARP_DATA_DIR")? != root.join("data")
-        || path("VODKA_VALIDATION_DATA_DIR")? != root.join("data")
+        || path("VICKI_VALIDATION_DATA_DIR")? != root.join("data")
         || !catalog.available(&[], NAME, SHORT, LONG)
     {
         return None;
     }
     model(
-        &folder(&mods, "six_mods")?,
+        &folder(&mods, "vickimod")?,
         NAME,
         SHORT,
         LONG,
-        digest(&env::var("VODKA_PLAYGROUND_CRATE_ZDR_SHA256").ok()?)?,
-        digest(&env::var("VODKA_PLAYGROUND_CRATE_ZTYP_SHA256").ok()?)?,
+        digest(&env::var("VICKI_PLAYGROUND_CRATE_ZDR_SHA256").ok()?)?,
+        digest(&env::var("VICKI_PLAYGROUND_CRATE_ZTYP_SHA256").ok()?)?,
         false,
     )
 }

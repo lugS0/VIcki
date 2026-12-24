@@ -1,33 +1,33 @@
-# Six VODKA
+# <img src="launcher/public/brand/vicki.svg" width="48" alt=""> VIcki
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/N2S02CUQ60)
 
-Six VODKA runs the Xbox Series version of the game on Windows x64. This independent fork of the **VODKA** compatibility layer adds native PC controls, USB DualSense support and interfaces for mods to replace assets as the game loads them.
+VIcki runs the Xbox Series version of the game on Windows x64. This independent fork of the **VODKA** compatibility layer adds native PC controls, USB DualSense support and interfaces for mods to replace assets as the game loads them.
 
-**You can play without mods.** The public Windows package includes the launcher, runtime and replacement shaders. The launcher downloads recommended components on first use. [Six Mods](https://github.com/lugS0/six-mods) is a separate project with optional gameplay plugins.
+**You can play without mods.** The public Windows package includes the launcher, runtime and replacement shaders. The launcher downloads recommended components on first use. [VIckiMOD](https://github.com/lugS0/VIckiMOD) is a separate project with optional gameplay plugins.
 
-[Windows](#install-on-windows) · [Linux](#install-on-linux-experimental) · [Add Six Mods](#add-six-mods) · [Guides](#guides) · [Build from source](#build-from-source)
+[Windows](#install-on-windows) · [Linux](#install-on-linux-experimental) · [Add VIckiMOD](#add-vickimod) · [Guides](#guides) · [Build from source](#build-from-source)
 
 > [!IMPORTANT]
-> You need your own copy of the game, including the original executable and assets. Neither this repository nor the standard Six VODKA package includes game files. This project is independent of the game's developer and publisher.
+> You need your own copy of the game, including the original executable and assets. Neither this repository nor the standard VIcki package includes game files. This project is independent of the game's developer and publisher.
 
 ## What changes in this fork?
 
-| Area | Changes in Six VODKA |
+| Area | Changes in VIcki |
 | --- | --- |
 | Keyboard and mouse | Bind keys directly to game actions, see prompts for the active input and edit bindings from the launcher or the **F10** menu. |
 | Controllers | Use the DualSense speaker, adaptive triggers and haptic feedback over USB. |
 | Native mods | Let plugins supply replacement textures, streamed models, metadata and text while leaving the original game archives intact. |
 | Performance | The runtime adjusts thread scheduling on multi-chip CPUs and includes optimizations for audio decoding and rendering. |
-| Portable setup | Start with the VODKA PC keymap, a matched launcher and runtime, and clean settings. Updates are manual. |
+| Portable setup | Start with the VIcki PC keymap, a matched launcher and runtime, and clean settings. Updates are manual. |
 
 ## Compatibility
 
 | Component | Target |
 | --- | --- |
 | Game | Xbox Series build `1.0.2.1` |
-| Six VODKA | See [version.toml](version.toml) for the current development version and [the changelog](CHANGELOG.md) for release notes. |
-| VODKA base | `v0.9.2` with the changes on `custom-pack` |
+| VIcki | See [version.toml](version.toml) for the current development version and [the changelog](CHANGELOG.md) for release notes. |
+| VODKA base | `v0.9.2` with the changes on `main` |
 | Windows | Windows 10 or 11 x64, the primary platform |
 | CPU | x86-64-v3 with AVX2 |
 | GPU | NVIDIA RTX or AMD Radeon RX 6000 series or newer, with at least 8 GB of VRAM and a [compatible Direct3D 12 driver](docs/installation.md#hardware-and-drivers) |
@@ -38,9 +38,9 @@ Radeon support is experimental. Start with frame generation and FSR off. See [gr
 
 ## Install on Windows
 
-1. Look for the Windows ZIP on the [Six VODKA releases page](https://github.com/lugS0/six-vodka/releases). If there is no compatible archive yet, [build from source](#build-from-source).
-2. Extract the archive into a new, writable location outside the game directory. Keep `vodka.exe`, `vodka-launcher.exe` and `shader-replace/` together.
-3. Open `vodka-launcher.exe` and select the folder containing `game_scarlett_master.exe`. Connect to the internet for first-time setup and check **System → Runtimes** for any missing components.
+1. Look for the Windows ZIP on the [VIcki releases page](https://github.com/lugS0/VIcki/releases). If there is no compatible archive yet, [build from source](#build-from-source).
+2. Extract the archive into a new, writable location outside the game directory. Keep `vicki.exe`, `vicki-launcher.exe` and `shader-replace/` together.
+3. Open `vicki-launcher.exe` and select the folder containing `game_scarlett_master.exe`. Connect to the internet for first-time setup and check **System → Runtimes** for any missing components.
 4. Choose a console profile in **Settings → Graphics** and a resolution in **Settings → Display**. Start with **Series S** if you're unsure.
 5. Select **Prepare shaders**, then **Play**. The first run can take longer as the cache fills.
 
@@ -48,16 +48,16 @@ Press **F9** for frame times and **F10** for in-game settings. To change the PC 
 
 ## Install on Linux (experimental)
 
-Choose `vodka-linux-x86_64.tar.gz` on the [releases page](https://github.com/lugS0/six-vodka/releases) when available. Verify the checksum, extract into a new folder and run `./vodka-launcher` inside `vodka/`. The launcher runs natively on Linux. The same Windows runtime and shaders run through Proton or Wine.
+Choose `vicki-linux-x86_64.tar.gz` on the [releases page](https://github.com/lugS0/VIcki/releases) when available. Verify the checksum, extract into a new folder and run `./vicki-launcher` inside `vicki/`. The launcher runs natively on Linux. The same Windows runtime and shaders run through Proton or Wine.
 
-Follow the [Linux guide](linux/README.md#desktop-quick-start) to set up the runner and shader compiler. Releases with only a Windows ZIP, including `v1.0.0-rc.1`, support the [terminal launch path](linux/README.md#terminal-quick-start-with-proton). Test gameplay on your hardware before adding [Six Mods on Linux](linux/README.md#six-mods-and-gameplay-checks).
+Follow the [Linux guide](linux/README.md#desktop-quick-start) to set up the runner and shader compiler. Releases with only a Windows ZIP, including `v1.0.0-rc.1`, support the [terminal launch path](linux/README.md#terminal-quick-start-with-proton). Test gameplay on your hardware before adding [VIckiMOD on Linux](linux/README.md#vickimod-and-gameplay-checks).
 
-## Add Six Mods
+## Add VIckiMOD
 
-Six VODKA loads native plugins and exposes the game's resources to them. [Six Mods](https://github.com/lugS0/six-mods) supplies the shared `six_core.dll` and individual `.asi` plugins. For example, the vehicle plugin can ask Six VODKA to substitute a texture when the game reads it.
+VIcki loads native plugins and exposes the game's resources to them. [VIckiMOD](https://github.com/lugS0/VIckiMOD) supplies the shared `vickimod_core.dll` and individual `.asi` plugins. For example, the vehicle plugin can ask VIcki to substitute a texture when the game reads it.
 
 1. Start the game once without mods, then close it and back up your saves.
-2. In launchers with **Mods → Install mod → Browse Six Mods**, choose the plugins you want, download the selected ZIPs and [review the installation](docs/modding.md#browse-six-mods-on-github). This requires a signed Six Mods release. For older launchers or manual setup, follow the [Six Mods instructions](https://github.com/lugS0/six-mods#readme).
+2. In launchers with **Mods → Install mod → Browse VIckiMOD**, choose the plugins you want, download the selected ZIPs and [review the installation](docs/modding.md#browse-vickimod-on-github). This requires a signed VIckiMOD release. For older launchers or manual setup, follow the [VIckiMOD instructions](https://github.com/lugS0/VIckiMOD#readme).
 3. In the launcher, open **Mods**, enable **Native mods** and check the core and the plugins you want. Start the game again.
 
 To update a managed installation, choose **Mods → Install mod → Check for updates**. Review the release notes, changed plugin ZIPs and download size before proceeding. The launcher keeps compatible generated data and leaves disabled plugins turned off.
@@ -66,13 +66,15 @@ Only install native code you trust. If a problem appears, turn off **Native mods
 
 ## Update manually
 
-Select **Check for updates** in the version menu or **Settings → Launcher → Version**. This checks [Six VODKA releases](https://github.com/lugS0/six-vodka/releases) for your platform only when you ask. Stable builds look for stable releases. Prerelease builds also look for release candidates.
+**Switching from an earlier fork build?** Download the first VIcki archive manually. Older launchers look for the previous archive names. Follow the [migration steps](docs/installation.md#switch-to-vicki) to keep your settings and saves.
 
-Use **Open releases** to download the archive and checksum. Back up settings, saves and mod data. Extract the new build into a separate folder, check that the launcher uses the new `vodka.exe`, then try it before adding compatible mods. Keep the old folder until you have verified your saves.
+Select **Check for updates** in the version menu or **Settings → Launcher → Version**. This checks [VIcki releases](https://github.com/lugS0/VIcki/releases) for your platform only when you ask. Stable builds look for stable releases. Prerelease builds also look for release candidates.
+
+Use **Open releases** to download the archive and checksum. Back up settings, saves and mod data. Extract the new build into a separate folder, check that the launcher uses the new `vicki.exe`, then try it before adding compatible mods. Keep the old folder until you have verified your saves.
 
 ## Guides
 
-Reading this from a ZIP? [Open this section on GitHub](https://github.com/lugS0/six-vodka#guides) to follow the links below.
+Reading this from a ZIP? [Open this section on GitHub](https://github.com/lugS0/VIcki#guides) to follow the links below.
 
 | I want to… | Guide |
 | --- | --- |
@@ -80,22 +82,22 @@ Reading this from a ZIP? [Open this section on GitHub](https://github.com/lugS0/
 | Remap actions or set up a controller | [Controls](docs/controls.md) |
 | Tune image quality, HDR or frame generation | [Graphics](docs/graphics.md) |
 | Install, update or remove plugins | [Modding guide](docs/modding.md) |
-| Build a native plugin | [Six VODKA Modding API](docs/modding-api.md) · [Host services](docs/mod-host.md) · [C/C++ header](docs/examples/vodka_mod_api.h) · [Rust SDK](crates/vodka-mod-api) · [Proposed extensions](docs/modding-api-proposals.md) |
+| Build a native plugin | [VIcki Modding API](docs/modding-api.md) · [Host services](docs/mod-host.md) · [C/C++ header](docs/examples/vicki_mod_api.h) · [Rust SDK](crates/vicki-mod-api) · [Proposed extensions](docs/modding-api-proposals.md) |
 | Investigate stutter, startup errors or crashes | [Performance](docs/performance.md) · [Troubleshooting](docs/troubleshooting.md) |
 
 ## Build from source
 
-Use the `custom-pack` branch. Follow the [Windows build guide](docs/building.md) for prerequisites and checks. See [versioning](docs/versioning.md) for build identification and [local packaging](docs/packaging.md) for the separate mod-free share ZIP.
+Use the `main` branch. Follow the [Windows build guide](docs/building.md) for prerequisites and checks. See [versioning](docs/versioning.md) for build identification and [local packaging](docs/packaging.md) for the separate mod-free share ZIP.
 
 ## Contributing
 
-Maintainers coordinate development on `custom-pack`. Issues are disabled here and only collaborators can open pull requests. See the [PR guidelines](CONTRIBUTING.md#one-problem-per-pr) and [testing guide](docs/development/testing.md).
+Maintainers coordinate development on `main`. Issues are disabled here and only collaborators can open pull requests. See the [PR guidelines](CONTRIBUTING.md#one-problem-per-pr) and [testing guide](docs/development/testing.md).
 
 ## License and credits
 
-Six VODKA builds on **VODKA** by **skuza** and the work of the LarpCity and VIctory communities. The [replacement shaders](shaders/replace/README.md) are written by hand or adapted from the layer's own shader translation output.
+VIcki builds on **VODKA** by **skuza** and the work of the LarpCity and VIctory communities. The [replacement shaders](shaders/replace/README.md) are written by hand or adapted from the layer's own shader translation output.
 
-Six VODKA is licensed under **GPL-3.0-or-later**. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
+VIcki is licensed under **GPL-3.0-or-later**. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
 
 <details>
 <summary>Full upstream credits and acknowledgements</summary>

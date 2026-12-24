@@ -1,14 +1,14 @@
 [package]
 name = "larp"
 description = "Command-line front end: inspect, census, convert, run."
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "vodka"
+name = "vicki"
 path = "src/main.rs"
 
 [dependencies]
@@ -32,7 +32,7 @@ larp-ultrawide.workspace = true
 tracing.workspace = true
 serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
-vodka-mod-api = { path = "../../crates/vodka-mod-api" }
+vicki-mod-api = { path = "../../crates/vicki-mod-api" }
 
 [features]
 playground-camera = ["larp-hle/playground-camera"]
@@ -54,7 +54,7 @@ tracy = ["larp-tracy/tracy"]
 # when asked for (`--features aftermath`).
 aftermath = ["larp-hle/aftermath"]
 # Periodically flush LLVM PGO counters during -Cprofile-generate training runs
-# (VODKA exits via TerminateProcess so atexit handlers do not run).
+# (VIcki exits via TerminateProcess so atexit handlers do not run).
 pgo-flush = []
 
 [lints]

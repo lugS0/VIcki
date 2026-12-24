@@ -122,7 +122,7 @@ pub(super) fn uninstall(
     let root = runtime(&config)?;
     ensure!(
         root == preview.runtime,
-        "The runtime changed. Review Six Mods again."
+        "The runtime changed. Review VIckiMOD again."
     );
     let _installation = instance::lock_install(root)?;
     let snapshot = Snapshot::load(root, cancel)?;
@@ -134,10 +134,10 @@ pub(super) fn uninstall(
                 .status(root, mods::extra_dir(&current)?.as_deref())?
                 .as_ref()
                 == Some(&preview),
-        "The installation changed. Review Six Mods again."
+        "The installation changed. Review VIckiMOD again."
     );
     let work = tempfile::Builder::new()
-        .prefix(".six-uninstall-")
+        .prefix(".vickimod-uninstall-")
         .tempdir_in(root)?;
     match request {
         Removal::Plugins { ids, remove_data } => {

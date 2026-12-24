@@ -254,7 +254,7 @@ impl Theme {
     /// The launcher sends `ember;accent=#f97316;...`. A named preset resets
     /// the palette. Apply overrides before choosing text for the coloured fills.
     pub fn parse(spec: &str) -> Self {
-        Self::parse_from(spec, Self::EMBER)
+        Self::parse_from(spec, Self::VICE)
     }
 
     /// Mouse prompts have a fixed white shell and black outline. Start with
@@ -403,7 +403,7 @@ mod tests {
         ] {
             assert_eq!(Theme::prompt_accent(spec), Rgb::hex(0xff3ea5), "{spec}");
         }
-        assert_eq!(Theme::parse(""), Theme::EMBER);
+        assert_eq!(Theme::parse(""), Theme::VICE);
     }
 
     #[test]
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn ignores_unknown_and_malformed_values() {
-        assert_eq!(Theme::parse("unknown"), Theme::EMBER);
+        assert_eq!(Theme::parse("unknown"), Theme::VICE);
         let spec = "ink;;junk;fg=#abc;bg=1€23;warn=+00123;foo=#123456;preset=missing;ok=#000000ff";
         assert_eq!(Theme::parse(spec), Theme::INK);
     }

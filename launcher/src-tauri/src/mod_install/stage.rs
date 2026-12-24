@@ -1,4 +1,4 @@
-//! Only launcher-approved Six Mods recipes reach this boundary.
+//! Only launcher-approved VIckiMOD recipes reach this boundary.
 //! Unselected files, other tools and scripts are never unpacked.
 use super::{Package, Preview, active, interiors, vehicles};
 use crate::mods;
@@ -158,9 +158,9 @@ pub(super) fn prepare(
             report,
         )?;
         for (path, sha) in inventory {
-            generated.insert(format!("mods/six_mods/{path}"), sha);
+            generated.insert(format!("mods/vickimod/{path}"), sha);
         }
-        let data = staged.join("mods/six_mods");
+        let data = staged.join("mods/vickimod");
         fs::create_dir_all(data.parent().unwrap())?;
         mods::rename_new(&output, &data)?;
     }

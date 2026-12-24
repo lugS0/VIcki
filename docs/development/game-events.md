@@ -1,8 +1,8 @@
 # Game-thread events and save slots
 
-**Implementation status.** The [host API](../mod-host.md#game-updates) provides ticks and [opt-in save observations](#experimental-save-event-delivery). The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with Six Core. [Slot dispatch](#testing-slot-transitions) runs with a synthetic source in tests. No supported build advertises active slots. Six Core still dispatches its own plugin ticks.
+**Implementation status.** The [host API](../mod-host.md#game-updates) provides ticks and [opt-in save observations](#experimental-save-event-delivery). The [dispatcher](../../apps/larp/src/mods/host/game_events.rs) runs independent listeners. The [weather installer](#shared-hook-ownership) coordinates the three shared clock sites with VIckiMOD Core. [Slot dispatch](#testing-slot-transitions) runs with a synthetic source in tests. No supported build advertises active slots. VIckiMOD Core still dispatches its own plugin ticks.
 
-Use VODKA's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
+Use VIcki's existing in-game update callback for a read-only tick service. Keep active-slot notifications behind a separate capability. We can identify the update thread in the source today. We still need evidence that the game accepted a particular save.
 
 ## Where to run plugin work
 
@@ -12,8 +12,8 @@ Use VODKA's existing in-game update callback for a read-only tick service. Keep 
 | [Startup](../../apps/larp/src/run.rs) | Installs hooks, then delivers ready before `spawn_main`. | Publish confirmed capabilities immediately before ready. Even a successful ready event can be followed by startup failure. |
 | [`ingame_ticking`](../../apps/larp/src/hooks.rs) | Calls the original state update between Reflex markers. The [build table](../../crates/larp-game/src/hooks.rs) identifies the update thread and excludes the loading screen. | Deliver one tick after the outermost original returns and `tick_end()` completes. Preserve the original result and marker order. Measure plugin time separately. |
 | Render token, input, overlay or timer | Each has its own thread or cadence. | Never substitute any of these for a missing game update. |
-| [Six Core bridge](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/game_thread.rs) | After `CheatsUpdate`, Core reads the clock, dispatches ABI v7 ticks for valid samples and separately schedules deferred work. | Preserve sampling, queued commands, spawning and UI work. A post-update observation does not grant a script context. |
-| [Script interpreter](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/script_context.rs) | Runs bounded work for a matching script owner. Navigation and map publishing rely on that ownership. | Keep this in Core. Do not add an interpreter hook or expose native calls through tick. |
+| [VIckiMOD Core bridge](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-core/src/game_thread.rs) | After `CheatsUpdate`, Core reads the clock, dispatches ABI v7 ticks for valid samples and separately schedules deferred work. | Preserve sampling, queued commands, spawning and UI work. A post-update observation does not grant a script context. |
+| [Script interpreter](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-core/src/script_context.rs) | Runs bounded work for a matching script owner. Navigation and map publishing rely on that ownership. | Keep this in Core. Do not add an interpreter hook or expose native calls through tick. |
 
 The installer in `hooks::reflex` attempts the tick and render hooks independently. Record success for **the tick site itself** outside the diagnostics feature gate. The [driver backend](../../crates/larp-gpu/src/reflex.rs) can be inactive even when the wrapper runs. A missing build entry or failed placement leaves the service unavailable. Never install a second detour or require a particular GPU.
 
@@ -21,7 +21,7 @@ The installer in `hooks::reflex` attempts the tick and render hooks independentl
 
 Query `game_events`, major 1, **from the ready callback**. Return `UNAVAILABLE` before ready, on unsupported builds, or after closing begins. The [existing lifecycle dispatcher](../../apps/larp/src/mods/host/lifecycle.rs) consumes one-shot event bits and has no payload argument. Leave its ABI and behavior unchanged.
 
-Use the [host v1](../mod-host.md#call-the-host) calling convention, size and version checks, status codes, context and lifetime rules. Both functions return an `i32` status. The [C header](../examples/vodka_mod_api.h) and [Rust SDK](../../crates/vodka-mod-api/src/lib.rs) assert the x64 layout.
+Use the [host v1](../mod-host.md#call-the-host) calling convention, size and version checks, status codes, context and lifetime rules. Both functions return an `i32` status. The [C header](../examples/vicki_mod_api.h) and [Rust SDK](../../crates/vicki-mod-api/src/lib.rs) assert the x64 layout.
 
 | Table member | Semantics |
 | --- | --- |
@@ -29,7 +29,7 @@ Use the [host v1](../mod-host.md#call-the-host) calling convention, size and ver
 | `subscribe(context, mask, callback, user, token_out)` | On `OK` write a nonzero `u64` token scoped to this plugin and service. Clear a valid output on failure. Reject null callbacks or token outputs with `INVALID`. Reject empty or unknown bits with `INVALID` and unavailable bits with `UNAVAILABLE`. Never silently downgrade a combined request. |
 | `unsubscribe(context, token)` | Remove a live subscription and return `OK`, or return `UNAVAILABLE`. Already captured callbacks may still run. Keep user data and code valid across threads through exit. |
 
-The callback signature is `void WINAPI callback(void *user, const VodkaGameEventV1 *event)`. Borrow the immutable event for the call only. Use fixed-width fields in this order.
+The callback signature is `void WINAPI callback(void *user, const VickiGameEventV1 *event)`. Borrow the immutable event for the call only. Use fixed-width fields in this order.
 
 | Field | Meaning |
 | --- | --- |
@@ -38,7 +38,7 @@ The callback signature is `void WINAPI callback(void *user, const VodkaGameEvent
 | `u64 generation, scope` | Slot revision and opaque process-local profile/configuration identity. Zero means unavailable. Never use scope as a persistent filename. |
 | `u32 slot_state, reserved` and `u8 slot[8]` | Unknown (0), reserved for confirmed identity (1), inferred load (2) or committed destination (3). Clear reserved and unused bytes. An identified slot contains exactly `SARC` and four ASCII digits, without a terminator. No paths, account IDs or save data. |
 
-On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDKs. Check field offsets and calling conventions too. A tick reports a completed update. It makes no promises about elapsed simulation time, pause, player readiness or script ownership. Keep the event independent of Six's [`GameClockSnapshot`](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-sdk/src/abi.rs). A later state service can expose validated samples. Never synthesize missing clock values from wall time.
+On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDKs. Check field offsets and calling conventions too. A tick reports a completed update. It makes no promises about elapsed simulation time, pause, player readiness or script ownership. Keep the event independent of VIckiMOD Core's [`GameClockSnapshot`](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-sdk/src/abi.rs). A later state service can expose validated samples. Never synthesize missing clock values from wall time.
 
 ### Ordering and shutdown
 
@@ -51,9 +51,9 @@ On Windows x64, assert a 32-byte service table and a 48-byte payload in both SDK
 
 ## When a save slot is trustworthy
 
-[VODKA storage](../../crates/larp-hle/src/modules/xgamesave.rs) scopes containers by user and service configuration. A size probe, successful read, async retry, enumeration, migration or committed write can involve a different slot from the one being played. [Launcher inventory](../../launcher/src-tauri/src/save_import.rs) distinguishes profile, title and slot. It cannot tell which world the game entered.
+[VIcki storage](../../crates/larp-hle/src/modules/xgamesave.rs) scopes containers by user and service configuration. A size probe, successful read, async retry, enumeration, migration or committed write can involve a different slot from the one being played. [Launcher inventory](../../launcher/src-tauri/src/save_import.rs) distinguishes profile, title and slot. It cannot tell which world the game entered.
 
-[Six's current scan](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-sdk/src/state.rs) picks the newest matching directory by modification time. [Core](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/host.rs) polls about every 2.5 seconds and scans after clock load. Registration immediately replays its current value, initially `SARC0000`. That name is also a possible real slot. Never use it to mean unknown.
+[VIckiMOD Core's current scan](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-sdk/src/state.rs) picks the newest matching directory by modification time. [Core](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-core/src/host.rs) polls about every 2.5 seconds and scans after clock load. Registration immediately replays its current value, initially `SARC0000`. That name is also a possible real slot. Never use it to mean unknown.
 
 **Keep SLOT unavailable until a supported build can correlate a title-confirmed load with one exact logical container and scope.** Require a reliable transition-start signal too, so consumers can invalidate old work. Storage operations alone never trigger a selection. Validate the following rules before advertising the bit.
 
@@ -78,9 +78,9 @@ The [scheduler](../../apps/larp/src/mods/host/game_events.rs) takes one slot sna
 The optional [storage trace](../../crates/larp-hle/src/modules/xgamesave/slot_trace.rs) helps distinguish browsing, reading, writing and restoring the clock. It cannot confirm the active world. It is off by default. For a Windows run, use a disposable installation with a **separate data directory** and copies of test saves. Close other launchers first. From a fresh PowerShell session beside the test launcher, run the following commands.
 
 ```powershell
-$env:VODKA_TRACE_SAVE_SLOTS = '1'
-$env:LARP_LOG_FILE = Join-Path $env:TEMP ("vodka-save-" + [guid]::NewGuid() + ".log")
-Start-Process -FilePath .\vodka-launcher.exe -Wait
+$env:VICKI_TRACE_SAVE_SLOTS = '1'
+$env:LARP_LOG_FILE = Join-Path $env:TEMP ("vicki-save-" + [guid]::NewGuid() + ".log")
+Start-Process -FilePath .\vicki-launcher.exe -Wait
 Select-String -LiteralPath $env:LARP_LOG_FILE -SimpleMatch 'save-slot trace' |
     ForEach-Object { $_.Line }
 ```
@@ -93,10 +93,10 @@ Play one session and exit both the game and launcher. The runtime replaces the l
 | `commit` | A container update committed. An autosave can target a different slot from the last manual load. |
 | `delete` | An existing SARC container was removed. A failed request, missing container or individual blob removal produces no deletion notification. |
 | `stale_read` | A read crossed a successful SARC deletion. Its bytes still reach the game. It clears pending load evidence and cannot identify a load. |
-| `clock_installed`, `clock_unavailable` | Six Core reported success or failure installing its clock hooks. The startup line `Core clock observer registered=true` alone only confirms callback registration. |
-| `before_load`, `after_load`, `after_save` | The existing clock hook owner (`core` or `vodka`) observed the operation. A matching `entry` joins the load entry and return on the same thread. The hook itself supplies no slot ID. |
+| `clock_installed`, `clock_unavailable` | VIckiMOD Core reported success or failure installing its clock hooks. The startup line `Core clock observer registered=true` alone only confirms callback registration. |
+| `before_load`, `after_load`, `after_save` | The existing clock hook owner (`core` or `vicki`) observed the operation. A matching `entry` joins the load entry and return on the same thread. The hook itself supplies no slot ID. |
 
-With tracing enabled, VODKA asks an already loaded Six Core for its optional private `six_core_clock_trace_v1` callback before mapping the game. Core can therefore report clock activity with the weather fix off. With VODKA's weather hooks active, VODKA reports directly. Tracing never installs extra hooks. Storage tracing still works if neither owner reports clock events.
+With tracing enabled, VIcki asks an already loaded VIckiMOD Core for its optional private `vickimod_core_clock_trace_v1` callback before mapping the game. Core can therefore report clock activity with the weather fix off. With VIcki's weather hooks active, VIcki reports directly. Tracing never installs extra hooks. Storage tracing still works if neither owner reports clock events.
 
 ### Interpreting the tracker
 
@@ -115,9 +115,9 @@ Compare browsing without loading, cancelling, loading an older manual save after
 
 ## Experimental save event delivery
 
-Set `VODKA_EXPERIMENTAL_SAVE_EVENTS=1` before launching the runtime. The default is off. This switch is independent of `VODKA_TRACE_SAVE_SLOTS=1`. The 4,096-row log limit never stops event processing. With both switches off, the runtime skips observation and keeps the original tick-only capability mask. The existing update hook must be available. The flag adds no new game hooks.
+Set `VICKI_EXPERIMENTAL_SAVE_EVENTS=1` before launching the runtime. The default is off. This switch is independent of `VICKI_TRACE_SAVE_SLOTS=1`. The 4,096-row log limit never stops event processing. With both switches off, the runtime skips observation and keeps the original tick-only capability mask. The existing update hook must be available. The flag adds no new game hooks.
 
-Subscribe at `READY` using [the SDK](../modding-api.md#experimental-save-events). The [C and C++ sample](../examples/save_events.c) reports observations without opening save files. A clock owner is necessary to infer a load. Without compatible Six Core or the VODKA weather hooks, load identity stays unknown and successful writes still report their destinations. An advertised capability only indicates support for notifications.
+Subscribe at `READY` using [the SDK](../modding-api.md#experimental-save-events). The [C and C++ sample](../examples/save_events.c) reports observations without opening save files. A clock owner is necessary to infer a load. Without compatible VIckiMOD Core or the VIcki weather hooks, load identity stays unknown and successful writes still report their destinations. An advertised capability only indicates support for notifications.
 
 | Moment | Delivery rule |
 | --- | --- |
@@ -134,24 +134,24 @@ This interface is for observation. Do not persist sidecars from inferred loads, 
 
 To check the gate, run the [native sample tests](testing.md) with a Windows x64 developer shell. The harness builds C and C++ listeners and exercises both switch values. For a disposable game test enable tracing as well, load A, save to B, reload A and inspect the trace next to the listener messages. Expect a commit for B while A remains the inferred load. Repeat with a cancelled save and an autosave when possible. A save callback without a data commit must produce no destination event. Delete a disposable inactive slot and then the loaded slot. Confirm that only the latter clears the load, and a repeated delete produces no second event.
 
-## Six Core migration gates
+## VIckiMOD Core migration gates
 
 ### Shared hook ownership
 
-On build 1.0.2.1 the [VODKA hook table](../../crates/larp-game/src/hooks.rs) and [original Six Core definitions](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/title_v1021.rs) target the same bytes for `update_overtime`, `weather_clock_save` and `weather_clock_load`. Previously the [Core watcher](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/crates/six-core/src/host.rs) could miss the mapped image once the save entry changed, or either installer could reject the other's hooks.
+On build 1.0.2.1 the [VIcki hook table](../../crates/larp-game/src/hooks.rs) and [original VIckiMOD Core definitions](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-core/src/title_v1021.rs) target the same bytes for `update_overtime`, `weather_clock_save` and `weather_clock_load`. Previously the [Core watcher](https://github.com/lugS0/VIckiMOD/blob/main/crates/vickimod-core/src/host.rs) could miss the mapped image once the save entry changed, or either installer could reject the other's hooks.
 
-The [weather fix](../../apps/larp/src/weather.rs) remains opt-in. The [private clock protocol](../../apps/larp/src/weather/clock.rs) decides ownership once per process. It applies to the normal startup path with one resident `six_core.dll` loaded before the title. Restart after updating either binary. Loading or replacing Core during play is unsupported.
+The [weather fix](../../apps/larp/src/weather.rs) remains opt-in. The [private clock protocol](../../apps/larp/src/weather/clock.rs) decides ownership once per process. It applies to the normal startup path with one resident `vickimod_core.dll` loaded before the title. Restart after updating either binary. Loading or replacing Core during play is unsupported.
 
 | Startup condition | Owner of the three shared sites |
 | --- | --- |
 | Weather fix off, unsupported build or loader without coordination | Core uses its existing validation and only adds the overtime hook if the primary bridge fails. Older loaders with their own weather fix can still conflict. |
-| Weather fix on without Core | VODKA installs its usual weather hooks after validation. |
-| Weather fix on with an older Core that wants hooks, or a refused reservation | VODKA skips the optional fix and logs the reason. |
-| Compatible Core accepts the installation | VODKA owns all three sites. Core handles the notifications once its watcher attaches. `SIX_CORE_NO_HOOKS=1` leaves Core notifications disabled. |
+| Weather fix on without Core | VIcki installs its usual weather hooks after validation. |
+| Weather fix on with an older Core that wants hooks, or a refused reservation | VIcki skips the optional fix and logs the reason. |
+| Compatible Core accepts the installation | VIcki owns all three sites. Core handles the notifications once its watcher attaches. `VICKIMOD_CORE_NO_HOOKS=1` leaves Core notifications disabled. |
 
-Before [mapping the title](../../apps/larp/src/run.rs), VODKA calls the Core export `six_core_clock_v1(op: u32, base: usize) -> u32` using the system calling convention. A return of 1 means accepted. Only commit supplies a nonzero base.
+Before [mapping the title](../../apps/larp/src/run.rs), VIcki calls the Core export `vickimod_core_clock_v1(op: u32, base: usize) -> u32` using the system calling convention. A return of 1 means accepted. Only commit supplies a nonzero base.
 
-1. Reserve (1) excludes Core's installer while VODKA validates all eleven weather sites. The watcher retries outside the host lock.
+1. Reserve (1) excludes Core's installer while VIcki validates all eleven weather sites. The watcher retries outside the host lock.
 2. Commit (2) follows successful placement. Core checks the mapped module name, image size and base. Its ordinary discovery path still requires the original save bytes.
 3. Cancel (3) releases an unused reservation on startup failure or after a clean rollback. If restoration fails, startup stops with Core still excluded. No installer chains through a changed entry.
 4. After save (4) flushes the Core sidecar. Before load (5) pauses scripts. After load (6) refreshes Core's existing slot discovery. These callbacks preserve the original results and run outside the weather watchdog lock.
@@ -161,11 +161,11 @@ These notifications are private. They cannot establish which save the title acce
 
 ### One dispatcher per consumer
 
-- Keep 7C.2 additive. Existing Core users stay on ABI v7. Test new events with an independent observer. Six Vehicles continues using host v1 diagnostics.
-- For 7C.3, decide tick and slot ownership separately, once per session. Coordinate the Core watcher started from DLL attach with VODKA's later ready notification. Resolve ownership before forwarding events. A legacy loader never calls ready, so its existing startup must continue without waiting. If Core already owns a stream, keep that ownership for the session. No timeout-based takeover.
-- Compare the two tick sources in observation-only mode first. Core's update currently precedes its deferred work. A VODKA post-update event may see different samples. Require parity for clock validity, pause, sampling age, input and UI order before routing v7 ticks. Retain the native bridge and script ownership checks. Never deliver both sources to the same consumer.
+- Keep 7C.2 additive. Existing Core users stay on ABI v7. Test new events with an independent observer. VIckiMOD Vehicles continues using host v1 diagnostics.
+- For 7C.3, decide tick and slot ownership separately, once per session. Coordinate the Core watcher started from DLL attach with VIcki's later ready notification. Resolve ownership before forwarding events. A legacy loader never calls ready, so its existing startup must continue without waiting. If Core already owns a stream, keep that ownership for the session. No timeout-based takeover.
+- Compare the two tick sources in observation-only mode first. Core's update currently precedes its deferred work. A VIcki post-update event may see different samples. Require parity for clock validity, pause, sampling age, input and UI order before routing v7 ticks. Retain the native bridge and script ownership checks. Never deliver both sources to the same consumer.
 - Fix Core's eight-entry dispatch snapshot before extending it. Registration currently accepts additional distinct plugins. Test nine listeners so accepted registrations cannot silently disappear. Current tick consumers are Activities, Co-op, Interiors, Properties and Robberies.
-- Keep the legacy slot path until sidecar handoff is safe. [Interiors](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-interiors/src/lib.rs) can flush dirty state during a switch. [Properties](https://github.com/lugS0/six-mods/blob/889639981754bbf70be3c0d73b1da452b7423b77/plugins/six-properties/src/lib.rs) loads and publishes claims before registration. Both assume slot zero at startup. Prevent premature writes and isolate profiles before adopting scoped identities. Stage old-state flush and new-state load away from the update thread. Publish prepared claims only on a matching confirmed update. Resume dependent ticks only after the matching generation is ready. On failure preserve the prior files and keep dependent work paused.
+- Keep the legacy slot path until sidecar handoff is safe. [Interiors](https://github.com/lugS0/VIckiMOD/blob/main/plugins/vickimod-interiors/src/lib.rs) can flush dirty state during a switch. [Properties](https://github.com/lugS0/VIckiMOD/blob/main/plugins/vickimod-properties/src/lib.rs) loads and publishes claims before registration. Both assume slot zero at startup. Prevent premature writes and isolate profiles before adopting scoped identities. Stage old-state flush and new-state load away from the update thread. Publish prepared claims only on a matching confirmed update. Resume dependent ticks only after the matching generation is ready. On failure preserve the prior files and keep dependent work paused.
 
 ## Acceptance checks
 
@@ -180,13 +180,13 @@ These notifications are private. They cannot establish which save the title acce
 Run the existing baseline checks in their respective checkouts. The [scheduler tests](../../apps/larp/src/mods/host/game_events/tests.rs) use isolated processes. The [storage fixtures](../../crates/larp-hle/src/modules/xgamesave/slot_trace.rs) exercise tracing on and off. The in-game comparisons remain future work.
 
 ```powershell
-# Six VODKA
+# VIcki
 python -I -B scripts/test_mod_host.py
-cargo test --locked -p vodka-mod-api
+cargo test --locked -p vicki-mod-api
 cargo test --locked -p larp-game --lib hooks::tests
-cargo test --locked -p larp --bin vodka -- mods::host:: weather::
+cargo test --locked -p larp --bin vicki -- mods::host:: weather::
 cargo test --locked -p larp-hle --lib -- modules::xgamesave:: modules::xasync:: modules::lifecycle::
 
-# Six Mods
-cargo test --locked -p six-core -p six-sdk --lib
+# VIckiMOD
+cargo test --locked -p vickimod-core -p vickimod-sdk --lib
 ```

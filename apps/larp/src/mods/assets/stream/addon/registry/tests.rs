@@ -1,5 +1,5 @@
 use super::*;
-use vodka_mod_api::native_assets::Emit;
+use vicki_mod_api::native_assets::Emit;
 
 fn row() -> AssetV1 {
     AssetV1::new("example", "example_prop", [1; 32], [2; 32]).unwrap()
@@ -57,7 +57,7 @@ fn invalid_provider_or_relative_root_is_rejected() {
 fn local_native_batch() {
     // Fixture list beside the provider directory, one line for each model
     // with the stem, full name, drawable SHA-256 and archetype SHA-256.
-    let path = PathBuf::from(env::var_os("VODKA_TEST_NATIVE_MODELS").unwrap());
+    let path = PathBuf::from(env::var_os("VICKI_TEST_NATIVE_MODELS").unwrap());
     let root = path.parent().unwrap();
     let data = std::fs::read_to_string(&path).unwrap();
     let provider = data.split_whitespace().next().unwrap();
@@ -100,7 +100,7 @@ fn local_native_batch() {
         assert!(!super::super::pending());
         for asset in &assets {
             assert_eq!(
-                super::super::vodka_native_asset_status_v1(asset.model),
+                super::super::vicki_native_asset_status_v1(asset.model),
                 REJECTED
             );
         }

@@ -1,14 +1,14 @@
-# Six VODKA versioning
+# VIcki versioning
 
-[version.toml](../version.toml) records the Six release, the upstream VODKA base and the target game build separately. The launcher shows all three under **Settings → Launcher → Version**. A selected runtime from a different build gets its own mismatch warning.
+[version.toml](../version.toml) records the VIcki release, the upstream VODKA base and the target game build separately. The launcher shows all three under **Settings → Launcher → Version**. A selected runtime from a different build gets its own mismatch warning.
 
 | Field | Example | Meaning |
 | --- | --- | --- |
-| `project.version` | `1.0.0-rc.1` | Six release candidate 1. This is the version built into both programs. |
+| `project.version` | `1.0.0-rc.1` | VIcki release candidate 1. This is the version built into both programs. |
 | `upstream.version` | `0.9.2` | Last integrated upstream VODKA base. Change it when integrating a new base. |
 | `compatibility.game` | `1.0.2.1` | Target game build. Changing this field alone cannot add support for another build. |
 
-Use a major bump for incompatible public interface or configuration changes, a minor bump for compatible features and a patch bump for compatible fixes. Use `-beta.N` for testing and `-rc.N` for release candidates. The stable release drops the suffix. An upstream merge can land independently of the Six release number.
+Use a major bump for incompatible public interface or configuration changes, a minor bump for compatible features and a patch bump for compatible fixes. Use `-beta.N` for testing and `-rc.N` for release candidates. The stable release drops the suffix. An upstream merge can land independently of the VIcki release number.
 
 ## Check the current version
 
@@ -47,6 +47,6 @@ The version command only edits local files. To publish a reviewed build, follow 
 
 The release version describes the code users receive. A build ID identifies one compilation of the launcher and runtime. The Windows build uses the first 12 hexadecimal digits of the source commit followed by a hyphen and a 14-digit UTC timestamp. Both executables must share this ID. The display build number defaults to the Git commit count and can differ in shallow clones. Use the build ID when investigating a mismatch.
 
-The Linux launcher uses the same version, commit and build ID as the Windows pair. Both packages contain the same `vodka.exe` and shaders. The public Windows build uses the launcher to download recommended runtime components during setup. The [local share packer](packaging.md) retains its separate runtime profiles and excludes mods. After a version change, rebuild the launchers and runtime together. The version change alone leaves the shader cache format unchanged.
+The Linux launcher uses the same version, commit and build ID as the Windows pair. Both packages contain the same `vicki.exe` and shaders. The public Windows build uses the launcher to download recommended runtime components during setup. The [local share packer](packaging.md) retains its separate runtime profiles and excludes mods. After a version change, rebuild the launchers and runtime together. The version change alone leaves the shader cache format unchanged.
 
-[Back to Six VODKA](../README.md)
+[Back to VIcki](../README.md)

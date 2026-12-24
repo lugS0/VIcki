@@ -1,4 +1,4 @@
-//! Read-only validation of the Six SDK v1 interior catalog before installation.
+//! Read-only validation of the VIckiMOD SDK v1 interior catalog before installation.
 
 use std::{collections::HashSet, fmt};
 
@@ -31,7 +31,7 @@ pub(crate) fn validate(bytes: &[u8]) -> Result<usize> {
         "Unsupported interior catalog schema."
     );
     ensure!(
-        catalog.game_build == env!("SIX_GAME_VERSION"),
+        catalog.game_build == env!("VICKI_GAME_VERSION"),
         "Interior catalog is for a different game build."
     );
     ensure!(
@@ -110,7 +110,7 @@ struct Catalog {
     interiors: Vec<Object<Profile>>,
 }
 
-// Mirror six-sdk's catalog.rs and math.rs. Only placement_id is consumed
+// Mirror vickimod-sdk's catalog.rs and math.rs. Only placement_id is consumed
 // after parsing. Preserve optional fields and allow additional metadata.
 #[allow(dead_code)]
 #[derive(Deserialize)]

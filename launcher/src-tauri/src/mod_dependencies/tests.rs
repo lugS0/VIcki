@@ -2,14 +2,14 @@ use super::*;
 use std::fs;
 
 #[test]
-#[ignore = "Set VODKA_TEST_MOD_ZIP to the reviewed combined ZIP for a live v1.7 download"]
-fn six_vehicles_download_and_offline_reuse() -> Result<()> {
+#[ignore = "Set VICKI_TEST_MOD_ZIP to the reviewed combined ZIP for a live v1.7 download"]
+fn vickimod_vehicles_download_and_offline_reuse() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let manifest = include_str!("../../../../docs/examples/six-mods/vodka-mod.json");
-    let manifest_path = dir.path().join("vodka-mod.json");
+    let manifest = include_str!("../../../../docs/examples/vickimod/vicki-mod.json");
+    let manifest_path = dir.path().join("vicki-mod.json");
     fs::write(&manifest_path, manifest)?;
     let package_path =
-        PathBuf::from(std::env::var_os("VODKA_TEST_MOD_ZIP").context("Missing test package")?);
+        PathBuf::from(std::env::var_os("VICKI_TEST_MOD_ZIP").context("Missing test package")?);
     let selections = vec![
         "vehicles/real-car-logos/names".to_owned(),
         "interiors".into(),
@@ -72,7 +72,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("private cache");
         let paths = (
-            dir.path().join("vodka-mod.json"),
+            dir.path().join("vicki-mod.json"),
             dir.path().join("sample.zip"),
         );
         let source = dir.path().join("local input");
@@ -84,7 +84,7 @@ impl Fixture {
         zip.write_all(b"fixture").unwrap();
         drop(zip.finish().unwrap());
         let text = json!({
-            "schema":1, "id":"demo", "version":"1.0.0", "gameBuild":env!("SIX_GAME_VERSION"),
+            "schema":1, "id":"demo", "version":"1.0.0", "gameBuild":env!("VICKI_GAME_VERSION"),
             "package":{"file":"sample.zip","sha256":hash(&fs::read(&paths.1).unwrap())},
             "components":[{
                 "id":"demo","name":"Demo",

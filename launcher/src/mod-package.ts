@@ -18,13 +18,13 @@ type Catalog = {
 }
 type InstallTrust = 'pinned' | 'signed'
 export type ModReview = { manifest: string; catalog: Catalog; trust: InstallTrust | 'unverified'; indexSha256?: string }
-export type SixUpdate = {
+export type VickiModUpdate = {
   installedVersion: string
   receiptSha256: string
   state: 'current' | 'update' | 'rebuild'
   packages: Record<string, 'changed' | 'unchanged' | 'unknown'>
 }
-export type SixPackages = {
+export type VickiModPackages = {
   packages: { id: string; file: string; bytes: number; sha256: string; cached: boolean }[]
   downloadBytes: number
 }
@@ -65,11 +65,11 @@ type Confirmation = {
 }
 
 const existingCatalog = 'interiors/catalog/existing'
-export const indexFile = 'six-mods-index.json'
+export const indexFile = 'vickimod-index.json'
 const plugins = new Map([
-  ['core', 'Six Core'], ['vehicles', 'Six Vehicles'], ['interiors', 'Six Interiors'],
-  ['activities', 'Six Activities'], ['coop', 'Six Co-op'], ['districts', 'Six Districts'],
-  ['gps', 'Six GPS'], ['properties', 'Six Properties'], ['robberies', 'Six Robberies'], ['story', 'Six Story'],
+  ['core', 'VIckiMOD Core'], ['vehicles', 'VIckiMOD Vehicles'], ['interiors', 'VIckiMOD Interiors'],
+  ['activities', 'VIckiMOD Activities'], ['coop', 'VIckiMOD Co-op'], ['districts', 'VIckiMOD Districts'],
+  ['gps', 'VIckiMOD GPS'], ['properties', 'VIckiMOD Properties'], ['robberies', 'VIckiMOD Robberies'], ['story', 'VIckiMOD Story'],
 ])
 
 export class ModPackage {
@@ -87,11 +87,11 @@ export class ModPackage {
   previousIndex?: string
   discovering = false
   remoteIndex?: string
-  update: SixUpdate | null = null
+  update: VickiModUpdate | null = null
   notes = ''
   query = ''
   filter: 'all' | 'installed' | 'available' | 'changed' = 'all'
-  packages?: SixPackages
+  packages?: VickiModPackages
   selections = new Set<string>()
   plan?: ModPlan
   sources?: ModSources
@@ -124,7 +124,7 @@ export class ModPackage {
 
   get trusted() {
     const review = this.review
-    if (review?.catalog.id !== 'six-mods') return false
+    if (review?.catalog.id !== 'vickimod') return false
     if (review.indexSha256 !== undefined || baseName(this.packagePath) === indexFile) {
       return review.trust === 'signed' && /^[a-f0-9]{64}$/.test(review.indexSha256 ?? '')
     }
@@ -221,7 +221,7 @@ function files(session: ModPackage, busy: boolean) {
       ${path ? `<bdi class="mod-path" dir="ltr">${esc(path)}</bdi>` : ''}</div>
       ${button(key, path ? t('Change') : t('Choose file'), busy, '', icons.folder, label)}</div>`
   }
-  return pick('zip', `ZIP / ${indexFile}`, session.packagePath) + pick('manifest', 'vodka-mod.json', session.manifestPath)
+  return pick('zip', `ZIP / ${indexFile}`, session.packagePath) + pick('manifest', 'vicki-mod.json', session.manifestPath)
 }
 
 function catalogPicker(session: ModPackage, busy: boolean) {
@@ -395,7 +395,7 @@ function summary(session: ModPackage, busy: boolean) {
     action = `<div id="mod-pkg-progress" role="status">${progressContent(session)}</div>`
       + button('cancel', t('Cancel'), session.canceling)
   } else if (session.discovering || (session.remoteIndex && checking)) {
-    action = `<p role="status">${session.discovering ? tx('Checking for Six Mods releases…') : tx('Checking…')}</p>` +
+    action = `<p role="status">${session.discovering ? tx('Checking for VIckiMOD releases…') : tx('Checking…')}</p>` +
       button('cancel', t('Cancel'), false)
   } else if (checking) action = `<p role="status">${tx('Checking…')}</p>`
   else if (session.packages?.downloadBytes) {
@@ -419,7 +419,7 @@ function summary(session: ModPackage, busy: boolean) {
   return `<aside class="side-card mod-review">
     <h2>${tx('Review')}</h2>
     ${review ? `<p class="mod-verified">${icons.shieldCheck}${review.indexSha256 ? indexFile + ' · ' : ''}${tx('SHA-256 Verified')}</p>` : ''}
-    ${!review ? `<p>${tx('Only approved Six Mods packages can be installed.')}</p>`
+    ${!review ? `<p>${tx('Only approved VIckiMOD packages can be installed.')}</p>`
       : session.trusted ? trustLabel(review.trust) : `<p>${tx('Publisher unverified. Only use files you trust.')}</p>`}
     ${review ? `<div id="mod-selection" aria-live="polite">${selectionSummary(session)}</div>` : ''}
     ${plan && session.sources ? `<dl>
@@ -436,7 +436,7 @@ function summary(session: ModPackage, busy: boolean) {
 function trustLabel(trust: ModReview['trust']) {
   if (trust !== 'signed' && trust !== 'pinned') return ''
   return `<p class="mod-verified">${icons.shieldCheck}${trust === 'signed'
-    ? tx('Signed by lugS0') : tx('Matches the reviewed Six Mods package')}</p>`
+    ? tx('Signed by lugS0') : tx('Matches the reviewed VIckiMOD package')}</p>`
 }
 
 function fileList(label: string, paths: string[] = []) {
@@ -453,7 +453,7 @@ function managedFiles(status: ManagedStatus) {
     .map(([key, name]) => key === 'vehicles' && status.selections.includes('vehicles/real-car-logos')
       ? name + ' · Real Car Logos' : name)
   return `<section class="mod-managed">
-    <h2>Six Mods · ${installed ? tx('Installed v{0}', status.version) : tx('Generated files')}</h2>
+    <h2>VIckiMOD · ${installed ? tx('Installed v{0}', status.version) : tx('Generated files')}</h2>
     ${components.length ? `<p>${components.join(' · ')}</p>` : ''}
     <code dir="ltr">${text(status.runtime)}</code>
     <p>${tx('Managed files')} · ${status.owned} (${tx('Generated files')} · ${status.generated})</p>
@@ -502,8 +502,8 @@ function removal(session: ModPackage, busy: boolean) {
     <h2>${tx('Review')}</h2>
     ${selected?.length ? `<p role="status"><strong>${esc(names(selected))}</strong></p>` : ''}
     ${retained ? `<p><strong>${esc(dataLabel(session.retainedDataPlugins))}</strong></p>` : ''}
-    ${selected || retained ? `<p>${tx('Six Core stays installed.')}</p>`
-      : status.sharedCore ? `<p>${tx('Six Core stays installed because another mod uses it.')}</p>` : ''}
+    ${selected || retained ? `<p>${tx('VIckiMOD Core stays installed.')}</p>`
+      : status.sharedCore ? `<p>${tx('VIckiMOD Core stays installed because another mod uses it.')}</p>` : ''}
     <p>${tx('Settings, saves, modified files and files you added stay in place.')}</p>
     ${session.batch ? `<p role="status">${tx('Removing…')}</p>` :
       button('confirm-removal', t('Confirm removal'), busy || !ready)}
@@ -592,14 +592,18 @@ export function renderPackage(session: ModPackage, busy: boolean) {
   const { review, plan, sources, confirmation } = session
   const catalog = review?.catalog
   const initial = !session.packagePath && !session.manifestPath
-  const browse = session.managed?.selections.length ? t('Check for updates') : t('Browse Six Mods')
-  const localHint = tx('Choose a ZIP or six-mods-index.json, then choose vodka-mod.json from the same release.')
+  const browse = session.managed?.selections.length ? t('Check for updates') : t('Browse VIckiMOD')
+  const localHint = tx('Choose a ZIP or vickimod-index.json, then choose vicki-mod.json from the same release.')
+  // Only show the project emblem when the package identity has been verified.
+  const packageName = session.trusted
+    ? '<bdi class="package-mark">VIckiMOD</bdi>'
+    : text(catalog?.id ?? '')
   const title = session.removal?.retained ? tx('Remove generated files')
     : session.removal?.plugins ? tx('Remove selected plugins')
-    : session.removal ? (session.managed!.selections.length ? tx('Uninstall Six Mods?') : tx('Remove generated files'))
-    : catalog ? `${text(catalog.id)} · ${text(catalog.version)}` : session.remoteIndex ? esc(browse) : tx('Install mod')
+    : session.removal ? (session.managed!.selections.length ? tx('Uninstall VIckiMOD?') : tx('Remove generated files'))
+    : catalog ? `${packageName} · ${text(catalog.version)}` : session.remoteIndex ? esc(browse) : tx('Install mod')
   const hint = confirmation ? (confirmation.outcome ? tx('Installed') : tx('Review installation'))
-    : initial ? tx('Browse Six Mods on GitHub or choose local files.')
+    : initial ? tx('Browse VIckiMOD on GitHub or choose local files.')
     : !review ? (session.remoteIndex ? '' : localHint)
     : session.trusted ? tx('Select components to review dependencies.')
     : tx('Review and cache dependencies. No mod will be installed or run.')

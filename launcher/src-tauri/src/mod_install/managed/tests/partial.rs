@@ -1,8 +1,8 @@
 use super::*;
 
-const GPS: &str = "mods/six_gps.asi";
-const STORY: &str = "mods/six_story.asi";
-const INTERIOR_ASI: &str = "mods/six_interiors.asi";
+const GPS: &str = "mods/vickimod_gps.asi";
+const STORY: &str = "mods/vickimod_story.asi";
+const INTERIOR_ASI: &str = "mods/vickimod_interiors.asi";
 
 fn remove(root: &Path, ids: &[&str], remove_data: bool) -> Result<Removed> {
     let snapshot = state(root)?;
@@ -56,7 +56,7 @@ fn partial_removal_keeps_core_settings_other_plugins_and_reusable_data() -> Resu
     for id in ["gps", "story", "vehicles"] {
         apply(root, &split_package(id)?, None)?;
     }
-    let settings = root.join("mods/six_mods/gps.json");
+    let settings = root.join("mods/vickimod/gps.json");
     fs::write(&settings, b"personal")?;
     let disabled_gps = format!("{GPS}.disabled");
     let disabled_story = format!("{STORY}.off");
@@ -161,7 +161,7 @@ fn unmanaged_plugin_in_either_folder_protects_its_generated_files() -> Result<()
     apply(root, &split_package("interiors")?, Some(b"generated"))?;
     let snapshot = state(root)?;
     let before = snapshot.status(root, Some(extra.path()))?.unwrap();
-    fs::write(extra.path().join("Six_Interiors.asi.off"), b"other")?;
+    fs::write(extra.path().join("VickiMod_Interiors.asi.off"), b"other")?;
     let shared = snapshot.status(root, Some(extra.path()))?.unwrap();
     assert_ne!(before, shared);
     assert!(shared.generated_plugins.is_empty());

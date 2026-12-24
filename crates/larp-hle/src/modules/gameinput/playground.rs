@@ -80,9 +80,9 @@ pub(super) fn apply(mut pad: super::PadState, blocked: bool) -> super::PadState 
 /// alone cannot show whether the title moved its camera.
 pub fn pulse(direction: u32) -> u32 {
     if !READY.load(Ordering::Acquire)
-        || std::env::var("SIX_PLAYGROUND_AUTOMATION").as_deref() != Ok("1")
+        || std::env::var("VICKIMOD_PLAYGROUND_AUTOMATION").as_deref() != Ok("1")
         || std::env::var_os("LARP_INPUT_SCRIPT").is_none()
-        || !std::env::var("SIX_PLAYGROUND_SESSION")
+        || !std::env::var("VICKIMOD_PLAYGROUND_SESSION")
             .is_ok_and(|s| s.len() == 32 && s.bytes().all(|v| v.is_ascii_hexdigit()))
     {
         return u32::MAX;
@@ -149,7 +149,7 @@ pub fn gesture_active() -> bool {
         .unwrap_or(true)
 }
 pub fn gesture(command: u32) -> u32 {
-    if pulse(0) == u32::MAX || std::env::var("SIX_CORE_SAVE_PROFILE").as_deref() != Ok("7d") {
+    if pulse(0) == u32::MAX || std::env::var("VICKIMOD_CORE_SAVE_PROFILE").as_deref() != Ok("7d") {
         return u32::MAX;
     }
     GESTURE

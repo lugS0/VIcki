@@ -1,69 +1,69 @@
 {
   "schema": 1,
-  "id": "six-mods",
+  "id": "vickimod",
   "version": "0.1.0",
   "gameBuild": "1.0.2.1",
   "package": {
-    "file": "six-mods-win64.zip",
+    "file": "vickimod-win64.zip",
     "sha256": "c43336768c0a8f5f774318287f98288c70027295d85290d6e8904975e1c47d07"
   },
   "components": [
     {
       "id": "core",
-      "name": "Six Core",
+      "name": "VIckiMOD Core",
       "install": [
         {
-          "from": "mods/six_core.dll",
-          "to": "mods/six_core.dll"
+          "from": "mods/vickimod/catalog/coop/missions_coop.json",
+          "to": "mods/vickimod/catalog/coop/missions_coop.json"
         },
         {
-          "from": "mods/six_mods/catalog/coop/missions_coop.json",
-          "to": "mods/six_mods/catalog/coop/missions_coop.json"
+          "from": "mods/vickimod/catalog/overrides/flagship_venues.json",
+          "to": "mods/vickimod/catalog/overrides/flagship_venues.json"
         },
         {
-          "from": "mods/six_mods/catalog/overrides/flagship_venues.json",
-          "to": "mods/six_mods/catalog/overrides/flagship_venues.json"
+          "from": "mods/vickimod/catalog/properties/leonida_properties.json",
+          "to": "mods/vickimod/catalog/properties/leonida_properties.json"
         },
         {
-          "from": "mods/six_mods/catalog/properties/leonida_properties.json",
-          "to": "mods/six_mods/catalog/properties/leonida_properties.json"
+          "from": "mods/vickimod/catalog/robberies/leonida_scores.json",
+          "to": "mods/vickimod/catalog/robberies/leonida_scores.json"
         },
         {
-          "from": "mods/six_mods/catalog/robberies/leonida_scores.json",
-          "to": "mods/six_mods/catalog/robberies/leonida_scores.json"
+          "from": "mods/vickimod/districts.example.json",
+          "to": "mods/vickimod/districts.example.json"
         },
         {
-          "from": "mods/six_mods/districts.example.json",
-          "to": "mods/six_mods/districts.example.json"
+          "from": "mods/vickimod/feature-notices.txt",
+          "to": "mods/vickimod/feature-notices.txt"
         },
         {
-          "from": "mods/six_mods/feature-notices.txt",
-          "to": "mods/six_mods/feature-notices.txt"
+          "from": "mods/vickimod/gps.example.json",
+          "to": "mods/vickimod/gps.example.json"
         },
         {
-          "from": "mods/six_mods/gps.example.json",
-          "to": "mods/six_mods/gps.example.json"
+          "from": "mods/vickimod/story.example.json",
+          "to": "mods/vickimod/story.example.json"
         },
         {
-          "from": "mods/six_mods/story.example.json",
-          "to": "mods/six_mods/story.example.json"
+          "from": "mods/vickimod/vehicles.example.json",
+          "to": "mods/vickimod/vehicles.example.json"
         },
         {
-          "from": "mods/six_mods/vehicles.example.json",
-          "to": "mods/six_mods/vehicles.example.json"
+          "from": "mods/vickimod_core.dll",
+          "to": "mods/vickimod_core.dll"
         }
       ]
     },
     {
       "id": "vehicles",
-      "name": "Six Vehicles",
+      "name": "VIckiMOD Vehicles",
       "requires": [
         "core"
       ],
       "install": [
         {
-          "from": "optional/six_vehicles.asi",
-          "to": "mods/six_vehicles.asi"
+          "from": "optional/vickimod_vehicles.asi",
+          "to": "mods/vickimod_vehicles.asi"
         }
       ],
       "features": [
@@ -98,9 +98,9 @@
             {
               "type": "package-tool",
               "platform": "windows-x86_64",
-              "path": "tools/six-logos.exe",
+              "path": "tools/vickimod-logos.exe",
               "sha256": "62e33eadcc53b4418186453a1b66b8510af42168237be5a552e86992faeadfa8",
-              "linuxPath": "tools/six-logos",
+              "linuxPath": "tools/vickimod-logos",
               "linuxSha256": "7580fc555a1a1671c1633104ec1103b1eb2d09c9950606589dbbb15304fa79d4",
               "args": [
                 {
@@ -129,9 +129,9 @@
             }
           ],
           "install": {
-            "to": "mods/six_mods/",
+            "to": "mods/vickimod/",
             "files": [
-              "vehicle-textures.six",
+              "vehicle-textures.vickimod",
               "real-car-logos-credits.txt"
             ],
             "directories": [
@@ -152,14 +152,14 @@
     },
     {
       "id": "interiors",
-      "name": "Six Interiors",
+      "name": "VIckiMOD Interiors",
       "requires": [
         "core"
       ],
       "install": [
         {
-          "from": "optional/six_interiors.asi",
-          "to": "mods/six_interiors.asi"
+          "from": "optional/vickimod_interiors.asi",
+          "to": "mods/vickimod_interiors.asi"
         }
       ],
       "features": [
@@ -173,14 +173,14 @@
           "prepare": [
             {
               "type": "interior-catalog",
-              "path": "tools/six-catalog.exe",
+              "path": "tools/vickimod-catalog.exe",
               "sha256": "6bd8fe11d911978fb0e916bc5f2563ebabde5a5f1585866502f28c55b405e6e9",
-              "linuxPath": "tools/six-catalog",
+              "linuxPath": "tools/vickimod-catalog",
               "linuxSha256": "04e30b64e3847aa9db804ecc085f6239d143eae21b363bfcd37cfd65deef8720"
             }
           ],
           "install": {
-            "to": "mods/six_mods/catalog/generated/",
+            "to": "mods/vickimod/catalog/generated/",
             "files": [
               "interiors_catalog.json"
             ]

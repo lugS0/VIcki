@@ -3,7 +3,7 @@ use crate::mod_plan::{index::Package, inspect};
 
 fn recipe() -> Manifest {
     inspect(include_str!(
-        "../../../../../../docs/examples/six-mods/vodka-mod.json"
+        "../../../../../../docs/examples/vickimod/vicki-mod.json"
     ))
     .unwrap()
 }
@@ -29,11 +29,11 @@ fn plan(id: &str, data: &[u8]) -> DownloadPlan {
     DownloadPlan {
         version: "0.1.0".into(),
         source: "a".repeat(40),
-        game_build: env!("SIX_GAME_VERSION").into(),
+        game_build: env!("VICKI_GAME_VERSION").into(),
         downloads: vec![Package {
             id: id.into(),
             requires: vec!["core".into()],
-            file: format!("six-{id}-win64.zip"),
+            file: format!("vickimod-{id}-win64.zip"),
             bytes,
             sha256: format!("{:x}", Sha256::digest(data)),
         }],
@@ -46,23 +46,23 @@ fn only_install_members_reach_the_staging_archive() -> Result<()> {
     let data = zip(
         "coop",
         &[
-            "licenses/six-coop.txt",
-            "optional/six_coop.asi",
-            "tools/six_coop_server.exe",
+            "licenses/vickimod-coop.txt",
+            "optional/vickimod_coop.asi",
+            "tools/vickimod_coop_server.exe",
         ],
         false,
     )?;
     let plan = plan("coop", &data);
     let recipe = recipe();
     let payload = plan.assemble(&recipe, |name, limit| {
-        assert_eq!(name, "six-coop-win64.zip");
+        assert_eq!(name, "vickimod-coop-win64.zip");
         assert_eq!(limit, data.len());
         Ok(data.clone())
     })?;
     let output = ZipArchive::new(Cursor::new(payload))?;
     assert_eq!(
         output.file_names().collect::<Vec<_>>(),
-        ["optional/six_coop.asi"]
+        ["optional/vickimod_coop.asi"]
     );
     assert!(
         plan.assemble(&recipe, |_, _| Ok(data[1..].to_vec()))
@@ -80,17 +80,17 @@ fn rejects_wrong_ownership_bad_inventories_and_mismatched_tool_pins() -> Result<
     for data in [
         zip(
             "gps",
-            &["licenses/six-gps.txt", "optional/six_gps.asi"],
+            &["licenses/vickimod-gps.txt", "optional/vickimod_gps.asi"],
             true,
         )?,
         zip(
             "gps",
-            &["licenses/six-gps.txt", "optional/six_story.asi"],
+            &["licenses/vickimod-gps.txt", "optional/vickimod_story.asi"],
             false,
         )?,
         zip(
             "gps",
-            &["../outside", "licenses/six-gps.txt", "optional/six_gps.asi"],
+            &["../outside", "licenses/vickimod-gps.txt", "optional/vickimod_gps.asi"],
             false,
         )?,
     ] {
@@ -103,10 +103,10 @@ fn rejects_wrong_ownership_bad_inventories_and_mismatched_tool_pins() -> Result<
     let data = zip(
         "vehicles",
         &[
-            "licenses/six-vehicles.txt",
-            "optional/six_vehicles.asi",
-            "tools/six-logos",
-            "tools/six-logos.exe",
+            "licenses/vickimod-vehicles.txt",
+            "optional/vickimod_vehicles.asi",
+            "tools/vickimod-logos",
+            "tools/vickimod-logos.exe",
         ],
         false,
     )?;
@@ -116,8 +116,8 @@ fn rejects_wrong_ownership_bad_inventories_and_mismatched_tool_pins() -> Result<
         plan.assemble(&inspect(&doc.to_string()).unwrap(), |_, _| Ok(data.clone()))
     };
     for (key, path) in [
-        ("linuxSha256", "tools/six-logos"),
-        ("sha256", "tools/six-logos.exe"),
+        ("linuxSha256", "tools/vickimod-logos"),
+        ("sha256", "tools/vickimod-logos.exe"),
     ] {
         assert!(check(&raw).unwrap_err().to_string().contains(path));
         raw["components"][1]["features"][0]["prepare"][0][key] =

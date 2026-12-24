@@ -1,6 +1,6 @@
 # Historical upstream benchmarks
 
-These results come from the original VODKA README and describe older upstream binaries. They predate the changes on `custom-pack`. For current testing, see [frame-time diagnostics](performance.md) and the [measurement guide](development/performance.md).
+These results come from the original VODKA README and describe older upstream binaries. They predate the changes on `main`. For current testing, see [frame-time diagnostics](performance.md) and the [measurement guide](development/performance.md).
 
 Measured on an **RTX 3070 8 GB** + **Ryzen 5 7600 (6C/12T)**, Xbox Series S preset, **1920×1080**, **DLSS Quality (Preset K)**, **Hardware Ray Tracing ON**, **Native / Frame Generation OFF**, 8 subrender workers, warm caches.
 
@@ -43,4 +43,4 @@ Measured on an **RTX 3070 8 GB** + **Ryzen 5 7600 (6C/12T)**, Xbox Series S pres
 
 In addition to Sprints 1–8 (which cut D3D12 command-list submissions from **152.5 to 78 lists/frame** and stripped >28,000 static DXIL instructions while keeping bit-exact unfused `SV_Position` invariance), `v0.3.0` adds Fat LTO + Prologue/City PGO (`x86-64-v3`), `RaytraceVBuffer` release-counter removal & `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` across 81 compute RT shaders, VRAM `LiveSlab` + `PREFER_FAST_TRACE` DXR acceleration, lock-free descriptor & region hot paths, 8 GB VRAM size-segregated heaps + `ownedslab` + `placeline`, split `sendprep` submissions, the complete **Gimzzy v3.0.0** audio-crackling and RAM/VRAM leak fix pack, and `larp-shader` exact mesh output counts & native f16/interp fixes. See the [changelog](../CHANGELOG.md) for full details.
 
-[Back to Six VODKA](../README.md)
+[Back to VIcki](../README.md)

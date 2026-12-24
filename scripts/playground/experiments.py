@@ -3,6 +3,7 @@ import math
 import time
 
 VIEWS = {
+    "object": "Native model, pose, freeze state, streaming, saved plan and lifecycle evidence.",
     "player": "Character, position, velocity and world conditions.",
     "clock": "Title time, pause flag and host tick freshness.",
     "save": "Last observed load, commit and deletion. Load identity is inferred.",
@@ -48,7 +49,21 @@ TRAVEL = {
     "set_waypoint": "Set the managed player's map waypoint to world coordinates and check it.",
     "return_to_previous_position": "Return to the last departure point for this player in the managed world.",
 }
+OBJECTS = {
+    "spawnobject": "Request one temporary stock RAGE crate on level ground ahead.",
+    "spawncustom": "Request the pinned six_7u_crate archetype when loaded.",
+    "moveobject": "Translate the verified crate 0.8 m right and turn 45 degrees.",
+    "thawobject": "Enable native motion on the temporary object.",
+    "freezeobject": "Freeze and confirm the native object.",
+    "inspectobject": "Inspect the verified nearby crate.",
+    "openobject": "Open the inspected crate once and request one temporary physical bag.",
+    "removeobject": "Remove only the owned native object and verify disappearance.",
+    "keepobject": "Include this frozen object's placement in the next game save.",
+    "restoreobject": "Instantiate the retained placement while nearby without replaying drops.",
+    "forgetobject": "Forget only the inactive native crate placement in memory.",
+}
 AUTOMATION = {
+    **OBJECTS,
     "spawnvehicle": "Spawn one validation replica of the last observed car eight metres ahead on clear ground.",
     "removevehicle": "Request demo vehicle removal. Verify release of its ID only. Driven cars may persist.",
     "entervehicle": "Try entering a nearby demo car with one vehicle gesture. Verify the exact vehicle.",
@@ -93,7 +108,9 @@ AUTOMATION = {
     **{k: f"Request one checking trial of {v:+} dollars." for k, v in PAYMENTS.items()},
     **{k: f"Request {v:+} unit of an eligible carried item." for k, v in UNITS.items()},
 }
-SUITES = {"scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
+SUITES = {"native_object": ["spawnobject", "focus", "inspectobject", "moveobject", "removeobject"],
+          "custom_object": ["spawncustom", "focus", "inspectobject", "moveobject", "removeobject"],
+          "scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
           "crate_pair": ["spawncrates", "inspectcrate", "clearcrate"],
           "vehicle_demo": ["spawnvehicle", "focus", "removevehicle"],
           "entry_cancel": ["permitentry", "permitcancel"],
@@ -108,8 +125,13 @@ SUITES = {"scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
           "collection_pair": ["placeloose", "collectsite", "clearsite", "removeunit"],
           "inventory_pair": ["addunit", "removeunit"],
           "payment_pair": ["credit1", "debit1"]}
-STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop")))
-ACKS = {"spawnvehicle": ("Waiting for vehicle",), "removevehicle": ("Demo removal queued",),
+STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop", "openobject")))
+ACKS = {**{k: ("Object queued",) for k in ("spawnobject", "spawncustom", "restoreobject")},
+        **{k: ("Object update queued",) for k in ("moveobject", "thawobject", "freezeobject")},
+        "inspectobject": ("Crate inspected",), "openobject": ("Physical spawn queued",),
+        "removeobject": ("Object removal queued",), "keepobject": ("Placement retained",),
+        "forgetobject": ("Placement forgotten",),
+        "spawnvehicle": ("Waiting for vehicle",), "removevehicle": ("Demo removal queued",),
         "watchdrop": ("Watching equipped trial bag",), **{k: ("Gesture queued",) for k in GESTURES}, "focus": ("Focus queued",),
         "spawncrates": ("Crates submitted",), "permitentry": ("Permit offer placed",),
         "ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry scan queued",),
@@ -204,7 +226,7 @@ def inspect(state, name, idle, automation):
     frame = state.get("frame") or {}
     base = {key: state.get(key) for key in ("session", "seq", "utc_ms", "ready")}
     base["actor"] = frame.get("actor")
-    if name in ("permit", "props"):
+    if name in ("permit", "props", "object"):
         return base | {name: dig(state, "diagnostics", name)}
     if name == "clock":
         return base | {"time": frame.get("time"), "paused": frame.get("clock_paused"), "host": state.get("host")}
@@ -239,6 +261,11 @@ def inspect(state, name, idle, automation):
     actions = list(AUTOMATION) if automation else []
     if automation and "travel" in (state.get("diagnostics") or {}):
         actions.extend(TRAVEL)
+    obj = dig(state, "diagnostics", "object") or {}
+    if obj.get("stage") in (None, "disabled", "uncertain"):
+        actions = [s for s in actions if s not in OBJECTS]
+    elif obj.get("stream") != 3:
+        actions = [s for s in actions if s != "spawncustom"]
     if dig(state, "diagnostics", "props", "enabled") is not True:
         actions = [s for s in actions if s not in CRATES]
     if dig(state, "diagnostics", "permit", "ready") is not True:
@@ -250,7 +277,7 @@ def inspect(state, name, idle, automation):
     if dig(state, "world_loot", "collection_enabled") is not True:
         actions = [action for action in actions if action not in ("collectsite", "collectprop")]
     if dig(state, "diagnostics", "physical", "enabled") is not True:
-        actions = [action for action in actions if action not in (*PHYSICAL, *SELECTORS)]
+        actions = [action for action in actions if action not in (*PHYSICAL, *SELECTORS, "openobject")]
     if dig(state, "diagnostics", "physical", "handoff_enabled") is not True:
         actions = [action for action in actions if action not in ("takebag", "watchdrop")]
     if "site" not in (dig(state, "diagnostics", "physical") or {}):
@@ -602,10 +629,64 @@ def feature_proof(step, before, after):
     return None
 
 
+def object_proof(step, before, after):
+    old = dig(before, "diagnostics", "object") or {}
+    now = dig(after, "diagnostics", "object") or {}
+    evidence = {"object": now}
+    serial = now.get("serial")
+    if type(serial) is not int or type(old.get("serial")) is not int:
+        return None
+    creating = step in ("spawnobject", "spawncustom", "restoreobject")
+    if serial != old["serial"] + int(creating):
+        return None if creating and serial == old["serial"] else ("uncertain", evidence)
+    stage = now.get("stage")
+    if stage in ("refused", "uncertain") and step != "forgetobject":
+        return ("uncertain" if stage == "uncertain" else "fail"), evidence
+    if step == "forgetobject":
+        return ("pass", evidence) if old.get("saved") and "saved" in now and now["saved"] is None else None
+    if step == "removeobject":
+        if stage == "removed" and serial and old.get("verified") and now.get("reason") == 0:
+            return "pass", evidence
+        return None
+    if not serial or stage != "present" or now.get("verified") is not True or now.get("samples", 0) < 2:
+        return None
+    if creating:
+        plan = old.get("saved") or {}
+        custom = step == "spawncustom" or step == "restoreobject" and plan.get("custom")
+        ok = (now.get("model") == ("custom" if custom else "stock") and now.get("frozen") is True
+              and (not custom or now.get("stream") == 3))
+        if step == "restoreobject":
+            ok = ok and now.get("kept") and now.get("opened") == plan.get("opened") and now.get("saved") == plan
+        return ("pass" if ok else "fail"), evidence
+    if now.get("model") != old.get("model") or old.get("verified") is not True:
+        return "uncertain", evidence
+    if step == "openobject":
+        if now.get("opened") and old.get("opened") is False:
+            outcome = prop_proof("spawnbag", before, after)
+            if outcome:
+                status, pickup = outcome
+                if status == "pass" and dig(pickup, "physical", "bound") is not True:
+                    return None
+                return status, evidence | pickup
+        return None
+    if step == "inspectobject":
+        ok = now.get("inspections", 0) > old.get("inspections", 0)
+    elif step == "keepobject":
+        ok = not old.get("saved") and now.get("kept") and now.get("saved")
+    else:
+        ok = now.get("changes", 0) > old.get("changes", 0) and now.get("frozen") is (step != "thawobject")
+        if ok and step == "moveobject":
+            dist = math.hypot(*(now["position"][k] - old["position"][k] for k in ("x", "y")))
+            ok = 0.6 < dist < 1.0 and abs((now["heading"] - old["heading"]) % 360 - 45) < 4
+    return ("pass", evidence) if ok else None
+
+
 def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
         return None
+    if step in OBJECTS:
+        return object_proof(step, before, after)
     if step in (*VEHICLE, "focus", "watchdrop"):
         return control_proof(step, before, after)
     if step in CRATES or step in PERMITS:
@@ -801,6 +882,8 @@ def run(steps, first, read, send, idle, unavailable):
             before = current()
             if step in CRATES or step in PERMITS:
                 guard_feature(step, before, unavailable)
+            if step == "openobject":
+                guard_prop("spawnbag", before, unavailable)
             if step == "previewclear" or step in SELECTORS:
                 guard_prop(step, before, unavailable)
             if step in PHYSICAL:
@@ -841,7 +924,7 @@ def run(steps, first, read, send, idle, unavailable):
                 else:
                     if step in LOOK:
                         time.sleep(0.54)
-                    timeout = 10 if step in (*PREVIEWS, *PHYSICAL, *VEHICLE) else 5
+                    timeout = 16 if step in OBJECTS else 10 if step in (*PREVIEWS, *PHYSICAL, *VEHICLE) else 5
                     deadline = time.monotonic() + {"focus": 15, "watchdrop": 25}.get(step, timeout)
                     pending = None
                     while time.monotonic() < deadline:

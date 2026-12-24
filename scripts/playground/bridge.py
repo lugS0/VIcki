@@ -660,6 +660,14 @@ class Bridge:
         if (experiments.context(fresh) != experiments.context(state) or fresh["seq"] < state["seq"]
                 or (step not in experiments.CLEANUP and not experiments.eligible(step, fresh, idle))):
             raise Unavailable("World no longer eligible")
+        if step in experiments.OBJECTS:
+            old = experiments.dig(state, "diagnostics", "object") or {}
+            live = experiments.dig(fresh, "diagnostics", "object") or {}
+            if not live or any(old.get(k) != live.get(k) for k in
+                               ("serial", "stage", "verified", "changes", "saved", "opened", "inspections")):
+                raise Unavailable("Native object changed before submission")
+        if step == "openobject":
+            experiments.guard_prop("spawnbag", fresh, Unavailable)
         if step in experiments.AUTOMATION and not self.automated(fresh):
             raise Unavailable("Managed validation ended")
         if step in experiments.CRATES or step in experiments.PERMITS:

@@ -1,0 +1,108 @@
+# Native streaming in Playground
+
+The Windows Playground build can test a new drawable and its archetype under
+the single name `six_7u_crate`. The game owns the streaming slots, model,
+entity and rendering. The host registers the pair. A separate Playground
+plugin requests the model and manages the test entity. No stock model,
+placeholder or overlay stands in for a missing resource.
+
+This is an opt-in experiment for a copied save. Regular builds omit the
+adapter. [Existing asset providers](asset-mods.md) keep their current ABI.
+The probe does not accept arbitrary paths, model names or plugin-supplied
+registration commands.
+
+## Setup
+
+Build the Windows MSVC runtime with `playground-camera` and stage it as
+`vodka-playground.exe` through the managed Playground workflow. Use the
+matched, locally generated files from the trusted asset builder. Keep the
+files out of source control and release packages.
+
+~~~text
+validation-7d/
+  data/
+  mods/six_mods/native/
+    six_7u_crate.zdr
+    six_7u_crate.ztyp
+~~~
+
+Pass three environment variables to the managed process before startup.
+
+| Variable | Required value |
+| --- | --- |
+| `VODKA_PLAYGROUND_NATIVE_CRATE` | `1` |
+| `VODKA_PLAYGROUND_CRATE_ZDR_SHA256` | Builder's 64 hexadecimal digits for the complete drawable |
+| `VODKA_PLAYGROUND_CRATE_ZTYP_SHA256` | Builder's 64 hexadecimal digits for the complete archetype file |
+
+The launcher must also supply `SIX_PLAYGROUND_AUTOMATION=1`,
+`SIX_CORE_SAVE_PROFILE=7d` and a 32-hex-digit `SIX_PLAYGROUND_SESSION`.
+`LARP_MODS_DIR` and `VODKA_VALIDATION_MODS_DIR` must agree on the absolute
+profile mods directory. `LARP_DATA_DIR` and `VODKA_VALIDATION_DATA_DIR` must
+point to the sibling data directory. Use ASCII file paths of at most 250
+bytes. The host rejects reparse points from the profile root through the
+resource files.
+
+Digest pins detect changes in transit. They cannot establish whether the
+builder or a resource's internal structures are trustworthy. Never derive
+the expected pins from untrusted incoming files.
+
+## What the host checks
+
+1. The executable image and streaming entry point match the supported
+   adapter. Both files pass SHA-256, RSC8 header, segment size and graphics
+   segment checks. Neither name hash conflicts with a provider. The files
+   stay open with read sharing for the process lifetime.
+2. On the title update thread, the host binds both loose files, checks
+   their descriptors, verifies the final drawable and archetype module
+   tables, and checks each module's active name key.
+   The short key is `0x97973514` and the long key is `0xa10b030584397445`.
+3. Both lookups must miss before registration begins. Each lookup must
+   still miss immediately before registering that file. Even an existing
+   unloaded slot counts as a collision. Registration proceeds drawable
+   first, then archetype. Each returned global index must match a fresh
+   lookup in its own module.
+4. Only a verified new MapTypesStore slot receives the game's permanent
+   load request. The host requires a fresh insertion receipt and checks
+   the loaded state asynchronously on the
+   update thread. It never rewrites a stock resource handle.
+
+There is no transactional rollback for a partially registered pair. On
+failure the host stops, retains any registered resources until process exit
+and does not replay the operation. Close Playground normally before
+replacing files or retrying. Omit the opt-in on the next start to disable
+the experiment.
+
+## Reading the result
+
+Look for `mods: native crate` in the runtime log. The Windows host also
+exports the read-only C function `uint32_t vodka_playground_native_crate_v1(void)`.
+
+| Value | Meaning |
+| --- | --- |
+| 0 | Inactive, unsupported build or streaming adapter unavailable |
+| 1 | Pair pinned, awaiting a ready title update |
+| 2 | Both slots verified and MapTypesStore requested |
+| 3 | The game reports the MapTypesStore entry loaded |
+| 4 | Preflight failed, registration stopped or the update budget expired |
+
+Readiness and load polls run every ten observed updates from update 60
+through 2400. They require an active game event subscription. The first
+poll beyond that budget stops pending work.
+
+At state 3, verify model availability and request the exact model in the
+game. Confirm that a created entity reports the expected model, inspect its
+appearance and collision separately, then verify cleanup. A loaded store
+alone cannot establish any of those outcomes.
+
+## Offline checks
+
+~~~powershell
+cargo test --locked --offline -p larp --bin vodka --features playground-camera mods::assets
+~~~
+
+The tests cover digest mismatch, an occupied slot in either module, order
+of registration, invalid output and missing readback. They use simulated
+slot lookups. Native loading and object behavior require a managed session.
+
+The implementation cross-checks the game's streaming collection and
+MapTypesStore behavior with the VISE `vise-vfs` reference by leTiLav0 (MIT).

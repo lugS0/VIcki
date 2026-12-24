@@ -161,6 +161,10 @@ impl Scheduler {
         if observed {
             let sequence = self.sequence.fetch_add(1, Relaxed) + 1;
             self.state.record(sequence);
+            #[cfg(all(windows, feature = "playground-camera"))]
+            if self.admission.load(Acquire) & CLOSED == 0 {
+                crate::mods::assets::native_crate_tick(sequence);
+            }
             let snapshot = self.listeners.load();
             if !snapshot.is_empty() {
                 self.dispatch(&snapshot, sequence);

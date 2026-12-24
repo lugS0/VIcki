@@ -557,3 +557,31 @@ debit allowance for the actual purchase. For two-bag coverage leave the
 inventory trial unused, pick a slot with Weed or Marked Bills, and let the
 player use Loot twice. Check the requested and routed positions, receipt,
 both stack counts, saved cooldown and respawn before another pickup.
+
+## Phase 7U native objects
+
+Use the managed Windows validation build on level ground outdoors. The
+`native_object` suite requests a stock crate, focuses the camera, inspects
+the entity, moves and rotates it, then requests removal. The
+`custom_object` suite requires the [local streaming fixture](native-streaming.md).
+Both use game entities. The older DX12 preview is a separate renderer test.
+
+All names below have the `playground_` prefix. Actions require the current
+automation session. Read `object` for stage, serial, model, coordinates,
+heading, freeze state, verified sample count, saved placement and stream
+state. A pass requires fresh entity readback. A queue acknowledgement or
+loaded type store alone is insufficient.
+
+| Command | Effect |
+| --- | --- |
+| `spawnobject`, `spawncustom` | Request one temporary frozen object 3.75 m ahead. |
+| `focus`, `inspectobject` | Frame the target and inspect the nearby verified object. |
+| `moveobject` | Offset 0.8 m right and rotate 45 degrees. |
+| `thawobject`, `freezeobject` | Change the temporary entity's physics state and check readback. |
+| `openobject` | Standalone one-shot drop after inspection, 3.4–4.8 m from the crate. Wait for the physical bag receipt. |
+| `clearprop`, `removeobject` | Remove the temporary bag first, then the owned crate. |
+| `keepobject`, `restoreobject`, `forgetobject` | Retain a placement in memory, re-create it while nearby or clear an inactive plan. Only game saves persist changes. |
+
+The lease starts at submission. Finish the test within 55 seconds.
+Stop on an uncertain result. Check the game window and logs before
+restarting validation. A verified freeze flag does not prove collision.

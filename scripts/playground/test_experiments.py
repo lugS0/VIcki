@@ -16,6 +16,23 @@ e = b.experiments
 
 
 class Tests(unittest.TestCase):
+    def test_native_object_requires_serial_identity_and_readback(self):
+        def state(seq, serial, **fields):
+            return {"seq": seq, "diagnostics": {"object": {"serial": serial, **fields}}}
+        start = state(1, 0, stage="ready")
+        live = dict(stage="present", verified=True, model="custom", stream=3,
+                    samples=3, frozen=True, changes=1, position=dict(x=0, y=0), heading=350)
+        new = state(2, 1, **live)
+        self.assertIsNone(e.proof("spawncustom", start, state(2, 1, stage="requested")))
+        self.assertEqual(e.proof("spawncustom", start, new)[0], "pass")
+        self.assertEqual(e.proof("spawnobject", start, new)[0], "fail")
+        self.assertEqual(e.proof("spawncustom", start, state(2, 2, **live))[0], "uncertain")
+        moved = state(3, 1, **(live | dict(changes=2, position=dict(x=.8, y=0), heading=35)))
+        self.assertEqual(e.proof("moveobject", new, moved)[0], "pass")
+        self.assertIsNone(e.proof("moveobject", new, state(3, 1, **live)))
+        self.assertEqual(e.proof("removeobject", moved, state(4, 1, stage="removed", reason=0))[0], "pass")
+        self.assertNotIn("openobject", e.STEPS)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -362,6 +379,18 @@ class Tests(unittest.TestCase):
         self.assertIsNone(e.proof("clearprop", inspected, removed))
         live["diagnostics"]["physical"]["contents"]["six.loot_befb879f"] = 4
         self.assertIsNone(e.proof("spawnbag", old, live))
+
+    def test_crate_open_requires_a_new_bound_bag_and_the_same_crate(self):
+        before = self.prop_state("idle", 2, serial=0)
+        after = self.prop_state("present", 3, bag=True)
+        parent = dict(stage="present", verified=True, samples=4, serial=7, model="stock", opened=False)
+        before["diagnostics"]["object"] = parent
+        after["diagnostics"]["object"] = parent | dict(opened=True)
+        self.assertIsNone(e.proof("openobject", before, after))
+        after["diagnostics"]["physical"].update(bound=True, inventory_probe=8, source="native_inventory")
+        self.assertEqual(e.proof("openobject", before, after)[0], "pass")
+        after["diagnostics"]["object"]["serial"] = 8
+        self.assertEqual(e.proof("openobject", before, after)[0], "uncertain")
 
     def test_native_fill_needs_bound_inventory_and_matching_source(self):
         old = self.prop_state("idle", 2, serial=0)

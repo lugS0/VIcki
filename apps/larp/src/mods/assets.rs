@@ -7,6 +7,8 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 mod stream;
+#[cfg(all(windows, feature = "playground-camera"))]
+pub(crate) use stream::addon::tick as native_crate_tick;
 
 type Resolve = unsafe extern "system" fn(u32, u64, u32, u32, u32, *mut u8, usize) -> usize;
 type EmitStream = unsafe extern "system" fn(*mut c_void, u32, Option<Resolve>) -> bool;
@@ -163,7 +165,11 @@ fn collect(providers: Vec<Provider>) -> (Catalog, Streams) {
 /// Called with the title's verified image hash and mapped base before startup.
 pub(crate) unsafe fn install(hash: &str, base: usize) {
     let providers = std::mem::take(&mut *PROVIDERS.lock().unwrap_or_else(|e| e.into_inner()));
-    if providers.is_empty() {
+    #[cfg(all(windows, feature = "playground-camera"))]
+    let addon = stream::addon::enabled();
+    #[cfg(not(all(windows, feature = "playground-camera")))]
+    let addon = false;
+    if providers.is_empty() && !addon {
         return;
     }
     if !hash
@@ -173,13 +179,17 @@ pub(crate) unsafe fn install(hash: &str, base: usize) {
         return;
     }
     let (blocks, streams) = collect(providers);
-    if !streams.by_key.is_empty() {
+    if !streams.by_key.is_empty() || addon {
         if STREAMS.set(streams).is_err() {
             return;
         }
         // SAFETY: build checked above. No guest code is running.
         if !unsafe { stream::install(base) } {
             return;
+        }
+        #[cfg(all(windows, feature = "playground-camera"))]
+        if addon {
+            stream::addon::prepare();
         }
     }
     blocks.install();

@@ -1,6 +1,8 @@
 //! Mount-time stock resource substitution. Collection ABI cross-checked with
 //! VISE vise-vfs (leTiLav0, MIT) and this build's RegisterStreamingFile.
 use super::STREAMS;
+#[cfg(all(windows, feature = "playground-camera"))]
+pub(super) mod addon;
 use std::{
     fs::File,
     io::Read,

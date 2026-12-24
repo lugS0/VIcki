@@ -632,7 +632,8 @@ class Bridge:
                 raise Unavailable("Wrong session or monitor scope")
             steps = ([name] if name != "experiment" else
                      args.get("steps") or experiments.SUITES[args["suite"]])
-            if any(step in experiments.AUTOMATION or step in experiments.PREVIEWS for step in steps):
+            if any(step in experiments.AUTOMATION or step in experiments.PREVIEWS or step == "awaitleft"
+                   for step in steps):
                 if not self.automated(state):
                     raise Unavailable("Start a managed validation session first")
             report = experiments.run(steps, state, self.snapshot, self.send_step, idle, Unavailable)

@@ -189,7 +189,7 @@ This is offline evidence only. No save is restored and no action is replayed.
 
 Call `playground_experiment` with the active session from `playground_state`
 and exactly one of `suite` or `steps`. Choose `smoke`, `interaction`, `approach`,
-`preview`, `bag_inspect`, `prop_pair`, `entity_pair`, `collection_pair`, `inventory_pair` or
+`preview`, `bag_inspect`, `prop_pair`, `entity_pair`, `streaming`, `collection_pair`, `inventory_pair` or
 `payment_pair`. A custom sequence uses
 at most twelve fixed steps. Substitute the actual session ID.
 
@@ -642,3 +642,39 @@ and `keeppair`, then wait for a game save. After reloading near the site,
 use `restorepair` and compare the placements. To clean up, use `removepair`
 followed by `forgetpair`. Stop on an uncertain receipt and inspect both
 slots before further action.
+
+### Persistent world streaming
+
+On the same clear ground, start with no retained pair and run the
+`streaming` suite. Stay still for the whole check.
+
+```json
+{"session":"0123456789abcdef0123456789abcdef","suite":"streaming"}
+```
+
+The suite creates and retains the pair, enables streaming, inspects the
+tall case and consumes it. The `awaitleft` experiment step reads snapshots
+for up to 14 seconds. It sends no command to the game. After four seconds
+of active cooldown, the tall case should reappear at its previous pose
+with a fresh serial while the supply case keeps its original serial.
+The bridge checks the elapsed time from the observed remaining cooldown.
+It rejects even an early creation request, allowing 180 ms of sampling skew.
+The suite then stops streaming, verifies removal and forgets the pair.
+
+For a longer test use `spawnpair`, `keeppair` and `streampair` separately.
+Watch `playground_entities` for `streaming`, each prop's current serial and
+its `renewals` count. A lease extension keeps the same serial. Moving more
+than 12 m from a placement releases the prop. Returning to 2–8 m allows
+it to spawn again. A saved streaming plan resumes after a load when the
+player is eligible and nearby. Each placement is evaluated independently.
+
+While streaming, inspect either live prop. Moving or consuming the tall
+case requires both props to be present. Manual spawn, restore, respawn,
+removal and forgetting are blocked. Use `playground_stopstream` to release
+any remaining props and retain the plans. Finish with
+`playground_forgetpair` to clear them. Only game saves persist these changes.
+
+If a fixture is missing or a receipt is uncertain, you can still request
+a stop for the identified saved pair. The bridge reports an uncertain
+result when it cannot verify cleanup. Forgetting the pair requires both
+slots to be confirmed inactive.

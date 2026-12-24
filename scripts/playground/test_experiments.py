@@ -18,20 +18,138 @@ e = b.experiments
 class Tests(unittest.TestCase):
     def pair(self, serial=1, **fields):
         assets = {n: {"model": m, "status": 3} for n, m in e.REGISTERED.values()}
-        rows = dict(saved=False, placements=None)
+        rows = dict(saved=False, placements=None, streaming=fields.get("streaming", False))
         for i, (side, (_, model)) in enumerate(zip(e.SIDES, e.REGISTERED.values())):
             rows[side] = dict(serial=serial + i if serial else 0, model_key=model,
                               verified=bool(serial), stage="present" if serial else "idle",
                               position=dict(x=3 * i, y=4, z=1), heading=350,
-                              changes=1, inspections=0, consumed=False, cooldown_ms=0)
+                              changes=1, inspections=0, consumed=False, cooldown_ms=0, renewals=0)
             rows[side].update(fields.get(side, {}))
         if fields.get("saved"):
             rows["saved"] = True
-            rows["placements"] = [dict(model=int(r["model_key"], 16), point=r["position"],
+            rows["placements"] = [dict(key=i, model=int(r["model_key"], 16), point=r["position"],
                                        heading=r["heading"], consumed=r["consumed"],
-                                       cooldown_ms=r["cooldown_ms"]) for r in (rows["left"], rows["right"])]
+                                       cooldown_ms=r["cooldown_ms"]) for i, r in enumerate((rows["left"], rows["right"]), 1)]
         return self.state | dict(seq=fields.get("seq", 3), diagnostics=dict(
             automation=True, object=dict(assets=assets), entities=rows))
+
+    def test_streaming_suite_observes_auto_return_without_sending_respawn(self):
+        active = dict(saved=True, streaming=True)
+        start = self.pair(0)
+        live = self.pair(**active)
+        left = dict(inspections=1)
+        removed = dict(stage="removed", verified=False)
+        consumed = left | removed | dict(consumed=True, cooldown_ms=3970)
+        waiting = self.pair(**active, left=consumed)
+        renewed = dict(renewals=1)
+        returned = self.pair(**active, left=dict(serial=3), right=renewed)
+        stopped = self.pair(saved=True, left=removed | dict(serial=3), right=removed | renewed)
+        stream = iter(enumerate([
+            start, self.pair(), self.pair(), self.pair(saved=True),
+            self.pair(saved=True), live, live, self.pair(**active, left=left),
+            self.pair(**active, left=left), waiting, waiting,
+            self.pair(**active, left=consumed | dict(cooldown_ms=100), right=renewed),
+            self.pair(**active, left=consumed | dict(cooldown_ms=0, stage="creating", serial=3), right=renewed),
+            returned, returned, stopped, stopped, self.pair(0),
+        ], start["seq"]))
+        calls = []
+
+        def read():
+            seq, state = next(stream)
+            elapsed = 4000 if seq >= start["seq"] + 12 else 0
+            return state | dict(seq=seq, utc_ms=start["utc_ms"] + elapsed)
+
+        def send(step, state):
+            calls.append(step)
+            return dict(id=step, result=e.ACKS[step][0])
+
+        with patch.object(time, "sleep"):
+            report = e.run(e.SUITES["streaming"], start, read, send, lambda _: True, b.Unavailable)
+        self.assertEqual(report["status"], "pass", report)
+        self.assertEqual(calls, ["spawnpair", "keeppair", "streampair", "inspectleft",
+                                 "consumeleft", "stopstream", "forgetpair"])
+        self.assertNotIn("id", report["steps"][5])
+        self.assertNotIn("awaitleft", b.ACTIONS)
+        self.assertIn("streaming", e.inspect(start, "capabilities", True, True)["suites"])
+        del start["diagnostics"]["entities"]["streaming"]
+        self.assertNotIn("streaming", e.inspect(start, "capabilities", True, True)["suites"])
+
+    def test_streaming_rejects_manual_conflicts_and_changed_receipts(self):
+        active = dict(saved=True, streaming=True)
+        stream = self.pair(**active)
+        for action in ("spawnpair", "keeppair", "restorepair", "removepair", "forgetpair",
+                       "respawnleft", "streampair"):
+            with self.assertRaises(b.Unavailable):
+                e.guard_pair(action, stream, b.Unavailable)
+        with self.assertRaises(b.Unavailable):
+            e.guard_pair("streampair", self.pair(), b.Unavailable)
+        with self.assertRaises(b.Unavailable):
+            e.guard_pair("stopstream", self.pair(saved=True), b.Unavailable)
+        self.assertIsNone(e.proof("streampair", self.pair(saved=True), self.pair(seq=4, saved=True)))
+        consumed = self.pair(**active, left=dict(stage="removed", verified=False, consumed=True, cooldown_ms=700))
+        e.guard_pair("inspectright", consumed, b.Unavailable)
+        with self.assertRaises(b.Unavailable):
+            e.guard_pair("inspectleft", consumed, b.Unavailable)
+        inspected = self.pair(**active, seq=4, left=dict(stage="removed", verified=False, consumed=True, cooldown_ms=200),
+                              right=dict(inspections=1))
+        self.assertEqual(e.proof("inspectright", consumed, inspected)[0], "pass")
+        for after in (self.pair(**active, seq=4), self.pair(**active, seq=4, left=dict(serial=3), right=dict(serial=5)),
+                      self.pair(saved=True, seq=4, left=dict(serial=3))):
+            self.assertEqual(e.proof("awaitleft", consumed, after | dict(utc_ms=consumed["utc_ms"] + 900))[0], "uncertain")
+        with patch.object(time, "monotonic", side_effect=[0, 0, 0, 15]):
+            report = e.run(["awaitleft", "stopstream"], consumed, lambda: consumed,
+                           lambda *_: self.fail("Unexpected send"), lambda _: True, b.Unavailable)
+        self.assertEqual(report["status"], "uncertain")
+        self.assertEqual(report["remaining"], ["stopstream"])
+
+    def test_awaitleft_rejects_early_creation_and_missing_timestamp(self):
+        active = dict(saved=True, streaming=True)
+        old = self.pair(**active, left=dict(stage="removed", verified=False, consumed=True, cooldown_ms=3900))
+        for stage in ("requested", "streaming", "creating", "present"):
+            new = self.pair(**active, seq=4, left=dict(stage=stage, verified=stage == "present", serial=3))
+            new["utc_ms"] = old["utc_ms"] + 3719
+            self.assertEqual(e.proof("awaitleft", old, new)[0], "fail")
+        new["utc_ms"] += 1
+        self.assertEqual(e.proof("awaitleft", old, new)[0], "pass")
+        del new["utc_ms"]
+        self.assertEqual(e.proof("awaitleft", old, new)[0], "uncertain")
+
+    def test_cleanup_survives_missing_assets_without_recycling_uncertain_slots(self):
+        removed = dict(stage="removed", verified=False)
+        active = self.pair(saved=True, streaming=True)
+        active["diagnostics"]["object"]["assets"].clear()
+        unsure = self.pair(saved=True, streaming=True, left=dict(stage="uncertain", verified=False))
+        gone = self.pair(seq=4, saved=True, left=removed, right=removed)
+        for state in (active, unsure):
+            e.guard_pair("stopstream", state, b.Unavailable)
+            self.assertEqual(e.proof("stopstream", state, gone)[0], "uncertain")
+            caps = e.inspect(state, "capabilities", True, True)
+            self.assertEqual(set(caps["actions"]) & set(e.ENTITIES), {"stopstream"})
+            self.assertNotIn("streaming", caps["suites"])
+            state["diagnostics"]["entities"]["streaming"] = False
+            with self.assertRaises(b.Unavailable):
+                e.guard_pair("forgetpair", state, b.Unavailable)
+            self.assertNotIn("forgetpair", e.inspect(state, "capabilities", True, True)["actions"])
+        gone["diagnostics"]["object"]["assets"].clear()
+        self.assertIn("forgetpair", e.inspect(gone, "capabilities", True, True)["actions"])
+        e.guard_pair("forgetpair", gone, b.Unavailable)
+        forgotten = self.pair(0, seq=5)
+        forgotten["diagnostics"]["object"]["assets"].clear()
+        self.assertEqual(e.proof("forgetpair", gone, forgotten)[0], "pass")
+        gone["diagnostics"]["entities"]["placements"][0]["model"] = 123
+        with self.assertRaises(b.Unavailable):
+            e.guard_pair("forgetpair", gone, b.Unavailable)
+
+    def test_stopstream_releases_partial_and_unmaterialized_pairs(self):
+        inactive = dict(serial=0, verified=False, stage="ready")
+        for right in ({}, inactive):
+            start = self.pair(saved=True, streaming=True, left=inactive, right=right)
+            e.guard_pair("stopstream", start, b.Unavailable)
+            stopped = self.pair(saved=True, seq=4, left=inactive,
+                                right=right or dict(stage="removed", verified=False))
+            self.assertEqual(e.proof("stopstream", start, stopped)[0], "pass")
+            stopped["diagnostics"]["entities"]["placements"] = None
+            self.assertEqual(e.proof("stopstream", start, stopped)[0], "fail")
 
     def test_entity_pair_suite_waits_for_confirmation_and_cooldown(self):
         left = dict(inspections=1)

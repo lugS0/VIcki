@@ -3,7 +3,7 @@ import math
 import time
 
 VIEWS = {
-    "entities": "Read both native test entities, independent receipts, cooldown and saved state.",
+    "entities": "Read both native test entities, receipts, streaming, renewals, cooldown and saved state.",
     "nativeassets": "Read Playground provider names, exact 64-bit keys and streaming states.",
     "object": "Native model, pose, freeze state, streaming, saved plan and lifecycle evidence.",
     "player": "Character, position, velocity and world conditions.",
@@ -54,6 +54,8 @@ TRAVEL = {
 REGISTERED = {"spawncase": ("six_playground_case", "340650a609eb6958"),
               "spawnsupply": ("six_playground_supply", "84d7e5e80f73e652")}
 ENTITIES = {
+    "streampair": "Enable distance streaming on the retained, verified pair.",
+    "stopstream": "Stop streaming and verify release of both props while retaining placements.",
     "spawnpair": "Request both registered test props side by side.",
     "inspectleft": "Inspect the tall case while the supply case stays put.",
     "inspectright": "Inspect the supply case while the tall case stays put.",
@@ -65,6 +67,8 @@ ENTITIES = {
     "removepair": "Remove the live pair without forgetting saved placements.",
     "forgetpair": "Forget the inactive pair in memory for the next game save.",
 }
+# This observation belongs only to experiment plans. It has no wire action.
+PAIR_STEPS = (*ENTITIES, "awaitleft")
 OBJECTS = {
     "spawncase": "Spawn the registered tall case and check the exact native model.",
     "spawnsupply": "Spawn the registered low supply case and check the exact native model.",
@@ -131,6 +135,8 @@ SUITES = {"registered_objects": ["spawncase", "inspectobject", "removeobject",
                                    "spawnsupply", "inspectobject", "moveobject", "removeobject"],
           "entity_pair": ["spawnpair", "inspectleft", "inspectright", "moveleft",
                           "consumeleft", "respawnleft", "removepair"],
+          "streaming": ["spawnpair", "keeppair", "streampair", "inspectleft", "consumeleft",
+                        "awaitleft", "stopstream", "forgetpair"],
           "native_object": ["spawnobject", "focus", "inspectobject", "moveobject", "removeobject"],
           "custom_object": ["spawncustom", "focus", "inspectobject", "moveobject", "removeobject"],
           "scene": ["spawncrates", "focus", "inspectcrate", "clearcrate"],
@@ -148,9 +154,10 @@ SUITES = {"registered_objects": ["spawncase", "inspectobject", "removeobject",
           "collection_pair": ["placeloose", "collectsite", "clearsite", "removeunit"],
           "inventory_pair": ["addunit", "removeunit"],
           "payment_pair": ["credit1", "debit1"]}
-STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop", "openobject")))
+STEPS = ("checks", "awaitleft", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k not in ("takebag", "watchdrop", "openobject")))
 ACKS = {**{k: ("Object queued",) for k in ("spawnobject", "spawncustom", "restoreobject", *REGISTERED)},
         "spawnpair": ("Pair queued",), "restorepair": ("Pair restore queued",),
+        "streampair": ("Streaming enabled",), "stopstream": ("Streaming stopped",),
         "inspectleft": ("Entity inspected",), "inspectright": ("Entity inspected",),
         "moveleft": ("Entity move queued",), "consumeleft": ("Entity consumption queued",),
         "respawnleft": ("Entity respawn queued",), "keeppair": ("Pair retained",),
@@ -299,8 +306,13 @@ def inspect(state, name, idle, automation):
     for command, (name, model) in REGISTERED.items():
         if not asset_ready(obj, name, model):
             actions = [s for s in actions if s != command]
+    data = dig(state, "diagnostics", "entities") or {}
     if not pair_available(state):
-        actions = [s for s in actions if s not in ENTITIES]
+        actions = [s for s in actions if s not in ENTITIES or pair_cleanup(s, data)]
+    elif data.get("streaming") is True:
+        actions = [s for s in actions if s not in ENTITIES or s in STREAM_ACTIONS]
+    elif type(data.get("streaming")) is not bool:
+        actions = [s for s in actions if s not in ("streampair", "stopstream")]
     if dig(state, "diagnostics", "props", "enabled") is not True:
         actions = [s for s in actions if s not in CRATES]
     if dig(state, "diagnostics", "permit", "ready") is not True:
@@ -670,6 +682,7 @@ def asset_ready(obj, name, model):
 
 
 SIDES = ("left", "right")
+STREAM_ACTIONS = ("moveleft", "consumeleft", "inspectleft", "inspectright", "stopstream")
 
 
 def pair_available(state):
@@ -680,6 +693,25 @@ def pair_available(state):
         for side, (name, model) in zip(SIDES, REGISTERED.values())))
 
 
+def pair_inactive(data):
+    return not data.get("clearing") and all(
+        dig(data, k, "stage") in ("idle", "ready", "removed", "refused")
+        and dig(data, k, "verified") is False for k in SIDES)
+
+
+def pair_cleanup(step, data):
+    """Missing assets must not trap a saved streaming plan in the active state."""
+    plans = data.get("placements")
+    if (data.get("saved") is not True or data.get("clearing")
+            or not isinstance(plans, list) or len(plans) != 2 or any(
+                dig(plan, "key") != i or dig(plan, "model") != int(model, 16)
+                for i, (plan, (_, model)) in enumerate(zip(plans, REGISTERED.values()), 1))):
+        return False
+    if step == "stopstream":
+        return data.get("streaming") is True
+    return step == "forgetpair" and data.get("streaming", False) is False and pair_inactive(data)
+
+
 def pair_identity(state):
     """Pin both slots. Exclude elapsed timers and sample counters."""
     data = dig(state, "diagnostics", "entities") or {}
@@ -687,7 +719,8 @@ def pair_identity(state):
               "changes", "inspections", "consumed")
     plans = [{k: v for k, v in plan.items() if k != "cooldown_ms"}
              for plan in data.get("placements") or []]
-    return (data.get("saved"), plans, *(dig(data, side, key) for side in SIDES for key in fields))
+    return (data.get("saved"), data.get("streaming"), plans,
+            *(dig(data, side, key) for side in SIDES for key in fields))
 
 
 def live_entity(row, side):
@@ -698,20 +731,39 @@ def live_entity(row, side):
 
 
 def guard_pair(step, state, unavailable):
+    data = dig(state, "diagnostics", "entities") or {}
+    if step in ("stopstream", "forgetpair"):
+        if not pair_cleanup(step, data):
+            raise unavailable("Need an identified streaming plan to stop or two inactive slots to forget")
+        return
     if not pair_available(state):
         raise unavailable("Need both registered entity fixtures and a healthy entity service")
-    data = state["diagnostics"]["entities"]
     left, right = data["left"], data["right"]
     if data.get("clearing"):
         raise unavailable("Entity cleanup pending")
-    if step in ("spawnpair", "restorepair", "forgetpair"):
-        if (any(r["stage"] not in ("ready", "idle", "removed", "refused") for r in (left, right))
-                or data["saved"] != (step != "spawnpair")):
+    if data.get("streaming") and step not in (*STREAM_ACTIONS, "awaitleft"):
+        raise unavailable("Stop streaming before manually changing the pair lifecycle")
+    if step == "streampair" and (data.get("streaming") is not False or not data["saved"] or not plans_match(data)):
+        raise unavailable("Retain both live entities before enabling streaming")
+    if step in ("spawnpair", "restorepair"):
+        if not pair_inactive(data) or data["saved"] != (step == "restorepair"):
             raise unavailable("Check inactive pair and retained placements")
+        return
+    if data.get("streaming") and step in ("inspectleft", "inspectright"):
+        side = step.removeprefix("inspect")
+        if not live_entity(data[side], side) or left["serial"] == right["serial"]:
+            raise unavailable("Selected entity unavailable")
         return
     if not live_entity(right, "right"):
         raise unavailable("Missing verified right entity")
-    if step == "respawnleft":
+    if step == "awaitleft":
+        if (data.get("streaming") is not True or not data["saved"] or not plans_match(data)
+                or left.get("consumed") is not True or left["stage"] != "removed"
+                or type(left.get("cooldown_ms")) is not int or not 0 <= left["cooldown_ms"] <= 4000
+                or type(state.get("utc_ms")) is not int
+                or not left["serial"] or left["serial"] == right["serial"]):
+            raise unavailable("Need confirmed removal of the streaming tall case")
+    elif step == "respawnleft":
         if (left.get("consumed") is not True or left["stage"] != "removed"
                 or type(left.get("cooldown_ms")) is not int or left["cooldown_ms"] != 0):
             raise unavailable("Need a consumed left entity with expired cooldown")
@@ -747,22 +799,58 @@ def pair_proof(step, before, after):
     old = dig(before, "diagnostics", "entities")
     now = dig(after, "diagnostics", "entities")
     evidence = {"entities": now}
-    if not pair_available(after):
-        return "uncertain", evidence
     if step == "forgetpair":
-        if (old["saved"] and not now["saved"] and now.get("placements") is None
-                and all(now[k]["stage"] in ("idle", "ready", "removed", "refused") for k in SIDES)):
+        if (pair_cleanup(step, old) and now and now.get("streaming", False) is False
+                and now.get("saved") is False and "placements" in now and now["placements"] is None
+                and pair_inactive(now)):
             return "pass", evidence
         return None
+    if not pair_available(after) or step == "stopstream" and not pair_available(before):
+        return "uncertain", evidence
+    if step in ("streampair", "stopstream"):
+        if now.get("streaming") is not (step == "streampair") or now.get("clearing"):
+            return None
+    elif old.get("streaming") != now.get("streaming"):
+        return "uncertain", evidence
+    if step == "stopstream":
+        if not now.get("saved") or not plans_match(now) or not plans_match(now | {"placements": old["placements"]}):
+            return "fail", evidence
+        for side in SIDES:
+            a, b = old[side], now[side]
+            if a["serial"] != b["serial"] or a["model_key"] != b["model_key"]:
+                return "uncertain", evidence
+            if b["stage"] != "removed" and not (a["stage"] == b["stage"] and b["stage"] in ("ready", "refused")):
+                return None
+            if b["verified"] is not False:
+                return "uncertain", evidence
+        return "pass", evidence
+    if step == "awaitleft":
+        # Reject an early request even if its final confirmation would be
+        # late enough. Allow one sample of skew between the two clocks.
+        start, end = before.get("utc_ms"), after.get("utc_ms")
+        remaining = old["left"].get("cooldown_ms")
+        if (any(type(v) is not int for v in (start, end, remaining)) or end < start
+                or not 0 <= remaining <= 4000):
+            return "uncertain", evidence
+        evidence.update(elapsed_ms=end - start, required_ms=remaining)
+        if end + 180 < start + remaining and (now["left"]["stage"] != "removed"
+                or now["left"]["serial"] != old["left"]["serial"] or not now["left"]["consumed"]):
+            return "fail", evidence
     creating = step in ("spawnpair", "restorepair")
     previous_ids = {old[k]["serial"] for k in SIDES}
     left, right = now["left"], now["right"]
     consumed = step == "restorepair" and dig(old, "placements", 0, "consumed") is True
-    for side in SIDES:
+    # Check the sibling even while the left prop is still streaming in.
+    for side in reversed(SIDES):
         a, b = old[side], now[side]
+        if (old.get("streaming") and step in ("inspectleft", "inspectright")
+                and step != "inspect" + side and a["stage"] in ("ready", "removed", "refused")):
+            if any(a[k] != b[k] for k in ("serial", "stage", "model_key", "inspections", "consumed")):
+                return "uncertain", evidence
+            continue
         if b["stage"] == "refused":
             return "fail", evidence
-        fresh = creating or (step == "respawnleft" and side == "left")
+        fresh = creating or (step in ("respawnleft", "awaitleft") and side == "left")
         if not fresh and a["serial"] != b["serial"]:
             return "uncertain", evidence
         if step == "removepair" or side == "left" and (consumed or step == "consumeleft"):
@@ -802,8 +890,9 @@ def pair_proof(step, before, after):
     elif step == "consumeleft":
         ok = (left["consumed"] is True and 0 < left["cooldown_ms"] <= 4000
               and same_pose(left, old["left"]["position"], old["left"]["heading"]))
-    elif step == "respawnleft":
-        ok = (old["left"]["cooldown_ms"] == 0 and left["consumed"] is False
+    elif step in ("respawnleft", "awaitleft"):
+        ok = ((step == "awaitleft" or old["left"]["cooldown_ms"] == 0)
+              and left["consumed"] is False and left["cooldown_ms"] == 0
               and same_pose(left, old["left"]["position"], old["left"]["heading"]))
     else:
         ok = True
@@ -879,7 +968,7 @@ def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
         return None
-    if step in ENTITIES:
+    if step in PAIR_STEPS:
         return pair_proof(step, before, after)
     if step in OBJECTS:
         return object_proof(step, before, after)
@@ -1077,10 +1166,10 @@ def run(steps, first, read, send, idle, unavailable):
                         raise unavailable("Waiting for same-slot save after payment. Next request not sent")
                     time.sleep(0.15)
             before = current()
-            if step in ENTITIES:
+            if step in PAIR_STEPS:
                 if pair is not None and pair != pair_identity(before):
                     raise unavailable("Entity pair changed between steps")
-                if step == "respawnleft":
+                if step == "respawnleft" and not dig(before, "diagnostics", "entities", "streaming"):
                     pinned = pair_identity(before)
                     deadline = time.monotonic() + 6
                     while dig(before, "diagnostics", "entities", "left", "cooldown_ms"):
@@ -1128,15 +1217,17 @@ def run(steps, first, read, send, idle, unavailable):
                 if step in PREVIEWS and dig(before, "diagnostics", "visual", "active"):
                     raise unavailable("Existing preview still active")
                 row["status"] = "uncertain"
-                ack = send(step, before)
-                row.update(id=ack["id"], result=ack["result"])
-                if ack["result"] not in ACKS[step]:
+                # awaitleft only reads snapshots. Never publish a respawn request.
+                if step != "awaitleft":
+                    ack = send(step, before)
+                    row.update(id=ack["id"], result=ack["result"])
+                if step != "awaitleft" and row["result"] not in ACKS[step]:
                     row["status"] = "blocked"
                 else:
                     if step in LOOK:
                         time.sleep(0.54)
                     timeout = 16 if step in OBJECTS or step in ENTITIES else 10 if step in (*PREVIEWS, *PHYSICAL, *VEHICLE) else 5
-                    deadline = time.monotonic() + {"focus": 15, "watchdrop": 25}.get(step, timeout)
+                    deadline = time.monotonic() + {"focus": 15, "watchdrop": 25, "awaitleft": 14}.get(step, timeout)
                     pending = None
                     while time.monotonic() < deadline:
                         after = current()
@@ -1145,7 +1236,7 @@ def run(steps, first, read, send, idle, unavailable):
                             pending = outcome[1]
                         elif outcome:
                             row.update(status=outcome[0], evidence=outcome[1])
-                            if step in ENTITIES and outcome[0] == "pass":
+                            if step in PAIR_STEPS and outcome[0] == "pass":
                                 pair = pair_identity(after)
                             if step in PHYSICAL and outcome[0] == "pass":
                                 prop_serial = outcome[1]["physical"].get("serial")

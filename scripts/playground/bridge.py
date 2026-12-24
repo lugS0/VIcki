@@ -41,6 +41,7 @@ ACTIONS = {"survey": "Queue a read-only pickup definition survey in outdoor free
            "notify": "Show the fixed playground test notification.",
            "sample": "Request one playground diagnostic sample."}
 ACTIONS.update(experiments.AUTOMATION)
+ACTIONS.update(experiments.TRAVEL)
 ACTIONS["experiment"] = "Run an ordered test plan or suite in one world, stopping on first inconclusive step."
 TOOLS = READS | ACTIONS
 CONTROL = {"session": "Inspect or manage only the dedicated validation instance. Stop and restart require its current session ID."}
@@ -80,7 +81,17 @@ PLAN = {"suite": {"type": "string", "enum": list(experiments.SUITES)},
         "session": QUERY["session"]}
 OPTIONS.update({k: {"session": QUERY["session"]} for k in experiments.AUTOMATION})
 OPTIONS.update(capture=CAPTURE, experiment=PLAN, session=MANAGE, results={"session": QUERY["session"]})
-CLI_OPTIONS = WATCH | REGISTRY | CAPTURE | MANAGE | PLAN
+SITE = {"site": {"type": "string", "enum": ["physical_site", "loot_plan", "interaction",
+                                            "curb_permit", "garage_permit"]}}
+XYZ = {"x": {"type": "number", "minimum": -15000, "maximum": 15000},
+       "y": {"type": "number", "minimum": -15000, "maximum": 15000},
+       "z": {"type": "number", "minimum": -200, "maximum": 2000}}
+for operation in experiments.TRAVEL:
+    OPTIONS[operation] = {"session": QUERY["session"]}
+OPTIONS["teleport_to_site"].update(SITE)
+OPTIONS["teleport_to_coordinates"].update(XYZ)
+OPTIONS["set_waypoint"].update(XYZ)
+CLI_OPTIONS = WATCH | REGISTRY | CAPTURE | MANAGE | PLAN | SITE | XYZ
 
 
 def idle(state):
@@ -110,8 +121,9 @@ def valid_args(name, args):
             if (not isinstance(value, list) or not 1 <= len(value) <= 12
                     or not all(isinstance(x, str) and x in spec["items"]["enum"] for x in value)):
                 return False
-        elif spec["type"] == "integer":
-            if type(value) is not int or not spec["minimum"] <= value <= spec["maximum"]:
+        elif spec["type"] in ("integer", "number"):
+            types = (int,) if spec["type"] == "integer" else (int, float)
+            if type(value) not in types or not spec["minimum"] <= value <= spec["maximum"]:
                 return False
         elif not isinstance(value, str):
             return False
@@ -120,6 +132,8 @@ def valid_args(name, args):
                 return False
         elif not re.fullmatch(spec["pattern"], value):
             return False
+    if name in experiments.TRAVEL:
+        return args.keys() == fields.keys()
     if name in experiments.AUTOMATION or name == "experiment":
         if "session" not in args:
             return False
@@ -631,21 +645,26 @@ class Bridge:
     def send_step(self, step, state):
         fresh = self.snapshot()
         if (experiments.context(fresh) != experiments.context(state) or fresh["seq"] < state["seq"]
-                or (step != "previewclear" and not idle(fresh))):
+                or (step not in experiments.CLEANUP and not idle(fresh))):
             raise Unavailable("World no longer eligible")
         if step in experiments.AUTOMATION and not self.automated(fresh):
             raise Unavailable("Managed validation ended")
+        if step in experiments.CRATES or step in experiments.PERMITS:
+            experiments.guard_feature(step, fresh, Unavailable)
+            if experiments.identity(step, state) != experiments.identity(step, fresh):
+                raise Unavailable("Crate or permit changed before submission")
         if step in experiments.PHYSICAL or step == "previewclear":
             experiments.guard_prop(step, fresh, Unavailable)
             prior = experiments.dig(state, "diagnostics", "physical") or {}
             live = experiments.dig(fresh, "diagnostics", "physical") or {}
             if (any(prior.get(k) != live.get(k) for k in ("serial", "persistent", "kind", "item"))
                     or experiments.site_identity(prior.get("site")) != experiments.site_identity(live.get("site"))
-                    or step == "takebag" and experiments.equipment(state) != experiments.equipment(fresh)):
+                    or step in ("takebag", *experiments.TARGETS) and experiments.equipment(state) != experiments.equipment(fresh)):
                 raise Unavailable("Physical placement or equipment changed before submission")
         return self.exchange(step, fresh, {})
 
     def exchange(self, name, state, args):
+        travel = name in experiments.TRAVEL
         try:
             if name == "state":
                 return state
@@ -661,14 +680,24 @@ class Bridge:
                 raise Unavailable("Playground is not ready for commands")
             if self.monitor_session is not None and name not in MONITOR_ACTIONS:
                 raise Unavailable("Outside monitor scope")
-            if (self.monitor_session is not None or name in ("bagpreview", "survey")) and not idle(state):
+            if (self.monitor_session is not None or travel or name in ("bagpreview", "survey")) and not idle(state):
                 raise Unavailable("Wait for idle outdoor free roam on foot")
             request = {"session": state["session"], "seq": state["seq"], "utc_ms": now_ms(),
                        "id": secrets.token_hex(16), "action": name}
+            if travel:
+                if args["session"] != state["session"] or not self.automated(state):
+                    raise Unavailable("Travel requires the current managed validation session")
+                if "travel" not in state["diagnostics"]:
+                    raise Unavailable("This Playground build does not expose travel")
+                request.update(actor=state["frame"]["actor"])
+                for field in ("site", "x", "y", "z"):
+                    if field in args:
+                        request[field] = args[field]
             self.publish(request)
         except (OSError, ValueError, RecursionError):
             raise Unavailable("Cannot read the playground or publish the request") from None
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + (6 if travel else 2)
+        queued = False
         while time.monotonic() < deadline:
             time.sleep(0.05)
             try:
@@ -678,6 +707,26 @@ class Bridge:
             if current["session"] != request["session"] or current["seq"] < request["seq"]:
                 break
             ack = current.get("ack")
+            if travel:
+                if (not current["ready"] or experiments.context(current) != experiments.context(state)
+                        or type(experiments.dig(current, "frame", "actor")) is not int
+                        or not self.automated(current)):
+                    break
+                if current["seq"] == request["seq"]:
+                    continue
+                if isinstance(ack, dict) and ack.get("id") == request["id"]:
+                    if ack.get("result") != "Travel queued":
+                        raise Unavailable(f"Travel rejected: {ack.get('result')}")
+                    queued = True
+                receipt = experiments.dig(current, "diagnostics", "travel")
+                if queued and isinstance(receipt, dict) and receipt.get("id") == request["id"]:
+                    if receipt.get("status") == "failed":
+                        raise Unavailable("Travel failed: " + encode(receipt).decode("ascii"))
+                    if receipt.get("status") == "confirmed":
+                        return {"session": current["session"], "seq": current["seq"], "actor": request["actor"],
+                                "id": request["id"], "status": "confirmed", "travel": receipt,
+                                "frame": current["frame"]}
+                continue
             if isinstance(ack, dict) and ack.get("id") == request["id"] and "result" in ack:
                 return {"id": request["id"], "result": ack["result"]}
         raise Unavailable(f"Outcome unknown for {request['id']}. Check state before any retry")
@@ -688,6 +737,7 @@ def tools(manage=False):
              "inputSchema": {"type": "object", "properties": OPTIONS.get(name, {}),
                              "additionalProperties": False,
                              **({"required": ["session"]} if name in experiments.AUTOMATION or name == "experiment" else {}),
+                             **({"required": list(OPTIONS[name])} if name in experiments.TRAVEL else {}),
                              **({"oneOf": [{"required": ["steps"]}, {"required": ["suite"]}]} if name == "experiment" else {})},
              "annotations": {"readOnlyHint": name in READS, "openWorldHint": False}}
             for name, desc in (TOOLS | CONTROL if manage else TOOLS).items()]
@@ -777,7 +827,7 @@ def main():
     parser.add_argument("operation", nargs="?", default="stdio", choices=["stdio", *TOOLS, *CONTROL])
     for field, spec in CLI_OPTIONS.items():
         parser.add_argument("--" + field.replace("_", "-"),
-                            type={"integer": int, "array": json.loads}.get(spec["type"], str),
+                            type={"integer": int, "number": float, "array": json.loads}.get(spec["type"], str),
                             choices=spec.get("enum"))
     args = parser.parse_args()
     options = {k: v for k, v in vars(args).items() if k in CLI_OPTIONS and v is not None}

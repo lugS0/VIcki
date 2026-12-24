@@ -111,6 +111,44 @@ Capture supports the picker before the first plugin tick. Stale snapshots,
 a minimized window, a solid frame or ambiguous process identity prevent
 capture. Separate overlays such as F11 are excluded.
 
+### Travel in the managed copy
+
+Read `playground_player` for the current `session`, actor, position, idle
+state and last travel result. Each movement or waypoint request needs that
+session ID. Stand still outdoors on foot in free roam, with menus closed.
+These five commands require an explicit call. The monitor and experiment
+suites never run them.
+
+| MCP tool | Additional arguments | Effect |
+| --- | --- | --- |
+| `playground_teleport_to_site` | `site` | Approach a saved pickup (`physical_site`), a loot plan (`loot_plan`) or an owned permit (`curb_permit`, `garage_permit`). Use `interaction` for the active character's nearest owned permit. |
+| `playground_set_waypoint` | `x`, `y`, `z` | Set a map waypoint and check the result without moving the player. |
+| `playground_teleport_to_waypoint` | None | Move to the active map waypoint. |
+| `playground_teleport_to_coordinates` | `x`, `y`, `z` | Move to a known position in world space. |
+| `playground_return_to_previous_position` | None | Return to the previous departure position in the same world. |
+
+Supply all three coordinates as numbers. X and Y range from −15,000 to
+15,000. Z ranges from −200 to 2,000. Use a known safe ground height.
+The game can report a different height for a map pin, and these tools
+do not probe terrain or check for obstacles. Prefer a saved site when
+rechecking a pickup. Site travel lands 2.25 metres from the target on
+the approach side, within both the spawn and inspection ranges. A confirmed
+move requires a dispatch receipt and a settled position for 350 ms. Wait at
+least one second between requests. Return uses the last confirmed departure
+once and resets when the world or character changes.
+
+```powershell
+$id = (python -I -B scripts/playground/bridge.py --root $root player | ConvertFrom-Json).session
+python -I -B scripts/playground/bridge.py --root $root teleport_to_site --session $id --site physical_site
+python -I -B scripts/playground/bridge.py --root $root world
+```
+
+The bridge waits up to six seconds for a matching confirmation from
+the plugin. If the outcome is unknown, check `player` and the latest
+`travel` receipt before issuing another command. The bridge sends each
+request once. Confirming arrival alone does not prove that a pickup
+respawned. Check the physical site and its native preview in `world`.
+
 ### Optional validation camera
 
 Build the separate Windows test executable with Cargo feature
@@ -206,6 +244,9 @@ Managed reports are archived in the validation logs when possible.
 Check `archived` in the result. Use `playground_results` with an optional
 session ID to review up to 32 archived runs, including after shutdown.
 The monitor report retains its last completed check across transitions.
+On cold starts, the monitor allows up to ten additional seconds for the
+first inventory and balance snapshots. It only reads state during that
+grace period. A failed check or blocked command ends the check immediately.
 
 ## Monitor a validation launch
 
@@ -443,3 +484,37 @@ A passing result requires `equipped`, handoff 3, the original serial
 and native contents, one newly occupied slot with exactly three Weed and
 two Marked Bills, and unchanged counts and container in the other slot.
 This check does not establish a resale price.
+
+### Combined validation run
+
+The following actions require the managed copy and a fresh session ID.
+The automatic monitor records state transitions but never places props,
+approves a payment or picks up an item.
+
+| Tool | What to check |
+| --- | --- |
+| `playground_props` | Read the asset, world position, heading, frame count, depth mode and renderer status. |
+| `playground_spawncrate` | Show the validation mesh 3.5 metres ahead on level ground for up to 60 seconds. A pass requires a new serial and a depth-tested draw. |
+| `playground_inspectcrate` | Verify the inspection count advanced for the same mesh and position. Use `playground_capture` to check actual pixels. |
+| `playground_clearcrate` | Withdraw the mesh and check that the renderer returned to idle. |
+| `playground_permit` | Read the current offer, last receipt and per-character curb and garage ownership. |
+| `playground_permitcash` and `playground_permitbank` | Present a $1 curb or garage offer. The player uses Loot and reviews the request in F11. These commands cannot authorize a debit. |
+| `playground_reviewcash` and `playground_reviewbank` | Prepare a $1 review without the game's Loot action. The player opens F11 within 60 seconds and Core selects Economy or BuckMe. Only a fresh Enter on the matching debit can approve it. |
+| `playground_permitcancel` | Withdraw an offer before it reaches Core. Check both the balance and the holder list. |
+| `playground_keeppropa` and `playground_keeppropb` | Bind a new persistent loose pickup to a supported stack in bag A or B. The destination follows the site through the next game save. A different native route is refused. |
+
+Set `VODKA_WORLD_PROPS=1` and `SIX_PLAYGROUND_PERMIT=1` only in the managed
+wrapper. The optional world_props v1 service accepts one bounded indexed
+mesh and RGBA texture from the Playground plugin. It runs after DLSS or
+FSR upscaling and reads scene depth. A depth mode of 1 is conventional,
+2 is reversed. Renderer statuses 3 and 4 indicate no usable projection
+and an unsupported target respectively. The visual mesh has no collision,
+inventory, shadow pass or motion vectors. Its compute shader is compiled
+on demand and does not replace the title's shader cache.
+
+Run the `crate` suite for a quick draw and cleanup check. Run `permit_review`
+to preview and cancel both offers with unchanged balances. Reserve the
+debit allowance for the actual purchase. For two-bag coverage leave the
+inventory trial unused, pick a slot with Weed or Marked Bills, and let the
+player use Loot twice. Check the requested and routed positions, receipt,
+both stack counts, saved cooldown and respawn before another pickup.

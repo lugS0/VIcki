@@ -11,6 +11,8 @@ VIEWS = {
     "nearby": "Tracked objects and recent spawn requests, with independent presence evidence.",
     "camera": "Camera position and last sampled validation pad ticket.",
     "world": "Physical test props, placed loot, preview and tracked interactions with relative bearings.",
+    "props": "Validation crate mesh, texture, transform, DX12 draw and depth evidence.",
+    "permit": "Offer, payment proof and permit ownership in the current save.",
     "transactions": "Checking receipt, observed posting and merchant evidence.",
     "capabilities": "Session gates, available observations and supported actions.",
     "checks": "Run read-only assertions over one current snapshot.",
@@ -20,14 +22,37 @@ PAYMENTS = {f"{kind}{amount}": sign * amount
             for kind, sign in (("credit", 1), ("debit", -1)) for amount in (1, 5, 25)}
 UNITS = {"addunit": 1, "removeunit": -1}
 LOOK = ("lookleft", "lookright", "lookup", "lookdown")
-KEEP = {"keepprop": "loose", "keepbag": "bag"}
+CRATES = ("spawncrate", "inspectcrate", "clearcrate")
+REVIEWS = {"reviewcash": "cash", "reviewbank": "checking"}
+PERMITS = {**REVIEWS, "permitcash": "cash", "permitbank": "checking", "permitcancel": None}
+CLEANUP = ("previewclear", "clearcrate", "permitcancel")
+TARGETS = {"keeppropa": 0, "keeppropb": 1}
+KEEP = {"keepprop": "loose", "keepbag": "bag", **dict.fromkeys(TARGETS, "loose")}
 SPAWN = {"spawnprop": "loose", "spawnbag": "bag", **KEEP, "showprop": None}
 PHYSICAL = (*SPAWN, "inspectprop", "collectprop", "clearprop", "forgetprop", "takebag")
 INACTIVE = ("idle", "cleared", "confirmed", "equipped", "failed")
 LOOSE_ITEMS = {0xBEFB879F: "Weed", 0x0E75D177: "Marked Bills"}
 FILLABLE_BAG = 0x0F8B3AA4
 BAG_CONTENTS = {"six.loot_befb879f": 3, "six.loot_0e75d177": 2}
+# These tools accept destinations directly and must never run as suite steps.
+TRAVEL = {
+    "teleport_to_site": "Move near a tracked site in the managed validation world.",
+    "teleport_to_waypoint": "Move to the active map waypoint in the managed validation world.",
+    "teleport_to_coordinates": "Move to a known safe world position, including height, on the validation copy.",
+    "set_waypoint": "Set the managed player's map waypoint to world coordinates and check it.",
+    "return_to_previous_position": "Return to the last departure point for this player in the managed world.",
+}
 AUTOMATION = {
+    "spawncrate": "Submit a temporary Six crate to the world renderer and wait for a depth-tested draw.",
+    "inspectcrate": "Inspect the active visual crate and verify its draw.",
+    "clearcrate": "Withdraw the current visual crate and verify renderer cleanup.",
+    "reviewcash": "Route the next F11 to a $1 curb permit review. Only the player can approve.",
+    "reviewbank": "Route the next F11 to a $1 garage permit review. Only the player can approve.",
+    "permitcash": "Offer a $1 curb permit paid in cash. Requires in-game review and approval.",
+    "permitbank": "Offer a $1 garage permit paid from checking. Requires in-game review and approval.",
+    "permitcancel": "Withdraw a permit before payment submission.",
+    "keeppropa": "Place a persistent loose pickup restricted to a compatible stack in bag A.",
+    "keeppropb": "Place a persistent loose pickup restricted to a compatible stack in bag B.",
     **{k: f"Pulse the validation camera {k[4:]} for 220 ms." for k in LOOK},
     "collectsite": "Collect one temporary loose unit into a verified existing stack.",
     "spawnprop": "Spawn a temporary physical loose item without collecting it.",
@@ -53,6 +78,8 @@ AUTOMATION = {
     **{k: f"Request {v:+} unit of an eligible carried item." for k, v in UNITS.items()},
 }
 SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
+          "crate": ["spawncrate", "inspectcrate", "clearcrate"],
+          "permit_review": ["permitcash", "permitcancel", "permitbank", "permitcancel"],
           "approach": ["placeapproach", "approachsite", "inspectsite", "clearsite"],
           "interaction": ["placecase", "inspectsite", "clearsite"],
           "preview": ["bagpreview", "previewclear"],
@@ -63,6 +90,10 @@ SUITES = {"smoke": ["ping", "sample", "survey", "checks"],
           "payment_pair": ["credit1", "debit1"]}
 STEPS = ("checks", "ping", "sample", "survey", "bagpreview", *(k for k in AUTOMATION if k != "takebag"))
 ACKS = {"ping": ("pong",), "sample": ("Sample captured",), "survey": ("Registry scan queued",),
+        "spawncrate": ("Crate submitted",), "inspectcrate": ("Crate inspected",),
+        "clearcrate": ("Crate removed",), "permitcancel": ("Permit offer cancelled",),
+        **{k: ("Open F11 to review permit",) for k in REVIEWS},
+        "permitcash": ("Permit offer placed",), "permitbank": ("Permit offer placed",),
         "previewclear": ("Removal requested",), "clearsite": ("Test site cleared",),
         "inspectsite": ("Loot plan inspected", "Inspected. HUD unavailable"),
         "approachsite": ("Approach queued",),
@@ -149,12 +180,15 @@ def inspect(state, name, idle, automation):
     frame = state.get("frame") or {}
     base = {key: state.get(key) for key in ("session", "seq", "utc_ms", "ready")}
     base["actor"] = frame.get("actor")
+    if name in ("permit", "props"):
+        return base | {name: dig(state, "diagnostics", name)}
     if name == "clock":
         return base | {"time": frame.get("time"), "paused": frame.get("clock_paused"), "host": state.get("host")}
     if name == "save":
         return base | {"save": state.get("save"), "load_is_inferred": True}
     if name == "player":
-        return base | {"frame": frame, "idle": idle, "busy": dig(state, "diagnostics", "busy")}
+        return base | {"frame": frame, "idle": idle, "busy": dig(state, "diagnostics", "busy"),
+                       "travel": dig(state, "diagnostics", "travel")}
     if name == "containers":
         return base | containers(state)
     if name == "transactions":
@@ -177,6 +211,14 @@ def inspect(state, name, idle, automation):
     if name == "checks":
         return base | {"checks": checks(state)}
     actions = list(AUTOMATION) if automation else []
+    if automation and "travel" in (state.get("diagnostics") or {}):
+        actions.extend(TRAVEL)
+    if dig(state, "diagnostics", "props", "enabled") is not True:
+        actions = [s for s in actions if s not in CRATES]
+    if dig(state, "diagnostics", "permit", "ready") is not True:
+        actions = [s for s in actions if s not in PERMITS]
+    if dig(state, "diagnostics", "physical", "targeting") is not True:
+        actions = [s for s in actions if s not in TARGETS]
     if dig(state, "world_loot", "collection_enabled") is not True:
         actions = [action for action in actions if action not in ("collectsite", "collectprop")]
     if dig(state, "diagnostics", "physical", "enabled") is not True:
@@ -246,13 +288,13 @@ def site_identity(site):
         return None
     if kind == "bag" and contents == BAG_CONTENTS or (
             kind == "loose" and any(contents == {f"six.loot_{item:08x}": 1} for item in LOOSE_ITEMS)):
-        return kind, pos, contents
+        return kind, pos, contents, site.get("destination")
 
 
 def matches_site(data, state):
     site = data.get("site")
     return (data.get("persistent") is True and dig(site, "state") == state
-            and site_identity(site) == (data.get("kind"), data.get("position"), data.get("contents")))
+            and site_identity(site) == (data.get("kind"), data.get("position"), data.get("contents"), data.get("destination")))
 
 
 def equipment(state):
@@ -301,6 +343,9 @@ def guard_prop(step, state, unavailable):
         raise unavailable("Physical tests disabled or unavailable")
     if data.get("handoff") in (1, 2, 5, 6) or dig(site, "state") == "locked":
         raise unavailable("Physical pickup unresolved. Inspect world and containers without retrying")
+    if step in TARGETS and (data.get("targeting") is not True or not equipment(state)
+                            or not any(TARGETS[step] in eligible_prop_slots(state, item) for item in LOOSE_ITEMS)):
+        raise unavailable("Need an eligible stack in the requested slot and an unused addition")
     if step in SPAWN or step == "forgetprop":
         if (dig(state, "diagnostics", "visual", "active") is not False
                 or data.get("stage") not in INACTIVE):
@@ -364,6 +409,11 @@ def prop_proof(step, before, after):
     if step in SPAWN:
         if current["kind"] == "bag" and current.get("settling"):
             return None
+        if step in TARGETS:
+            index = TARGETS[step]
+            if (current.get("destination") != dig(before, "pickup", "positions", index)
+                    or current["item"] not in LOOSE_ITEMS or index not in eligible_prop_slots(before, current["item"])):
+                return "fail", evidence
         previous = dig(before, "diagnostics", "visual", "resolution", "serial") or 0
         if current["serial"] <= max(previous, old.get("serial", 0)):
             return None
@@ -397,15 +447,84 @@ def prop_proof(step, before, after):
         if (old["kind"] != "loose" or dig(receipt, "trial", "item") != old["item"]
                 or positions != dig(after, "pickup", "positions")
                 or receipt.get("containers") != dig(before, "pickup", "equipment", "containers")
+                or old.get("destination") is not None and not (
+                    old["destination"] == receipt["routed"] == receipt.get("requested"))
                 or positions.index(receipt["routed"]) not in eligible_prop_slots(before, old["item"])):
             return "fail", evidence
     return "pass", evidence
+
+
+def identity(step, state):
+    if step in CRATES:
+        return dig(state, "diagnostics", "props", "serial")
+    permit = dig(state, "diagnostics", "permit") or {}
+    return tuple(permit.get(k) for k in ("actor", "method", "position", "stage", "holders"))
+
+
+def guard_feature(step, state, unavailable):
+    if step in CRATES:
+        c = dig(state, "diagnostics", "props") or {}
+        allowed = {"spawncrate": ("idle", "removed"), "clearcrate": ("drawn", "submitted", "failed"),
+                   "inspectcrate": ("drawn",)}
+        if (c.get("enabled") is not True or c.get("stage") not in allowed[step]
+                or c.get("asset") != "six_playground.crate" or type(c.get("serial")) is not int):
+            raise unavailable("World renderer or crate is not ready for this action")
+        return
+    p = dig(state, "diagnostics", "permit") or {}
+    actor = context(state)[1]
+    if p.get("ready") is not True or p.get("price") != 1 or actor not in (0, 1):
+        raise unavailable("Waiting for permit checkout and a synchronized save")
+    if step == "permitcancel":
+        if p.get("actor") != actor or p.get("stage") not in ("offered", "review", "waiting"):
+            raise unavailable("No unsubmitted offer for this character")
+    elif (p.get("stage") not in ("idle", "cancelled", "rejected", "delivered")
+          or dig(p, "holders", actor, PERMITS[step]) != "available"):
+        raise unavailable("Permit already owned, locked or busy")
+
+
+def feature_proof(step, before, after):
+    if step in CRATES:
+        c = dig(after, "diagnostics", "props") or {}
+        old = dig(before, "diagnostics", "props") or {}
+        serial = c.get("serial")
+        if c.get("stage") == "failed":
+            return "fail", c
+        if (type(serial) is not int or serial <= 0 or c.get("enabled") is not True
+                or c.get("asset") != "six_playground.crate"):
+            return None
+        if step != "spawncrate" and serial != old.get("serial"):
+            return "uncertain", c
+        if step == "clearcrate":
+            if c.get("stage") == "removed" and c.get("renderer_status") == 0 and c.get("position") is None:
+                return "pass", c
+        elif (c.get("stage") == "drawn" and c.get("renderer_status") == 2 and c.get("depth") is True
+              and c.get("depth_mode") in (1, 2) and c.get("draws", 0) > 0 and c.get("position")
+              and (serial > old["serial"] if step == "spawncrate"
+                   else c["inspections"] > old["inspections"] and c["position"] == old["position"])):
+            return "pass", c
+        return None
+    p = dig(after, "diagnostics", "permit") or {}
+    old = dig(before, "diagnostics", "permit") or {}
+    if p.get("stage") in ("locked", "pending", "delivered") and p != old:
+        return "uncertain", p
+    cancel = step == "permitcancel"
+    method = old.get("method") if cancel else PERMITS[step]
+    expected = "cancelled" if cancel else "review" if step in REVIEWS else "offered"
+    if (p.get("ready") is True and p.get("stage") == expected
+            and p.get("actor") == context(before)[1] and p.get("method") == method
+            and p.get("price") == 1 and p.get("receipt") is None and p.get("position")
+            and p.get("holders") == old.get("holders") and before.get("balances") is not None
+            and after.get("balances") == before.get("balances")):
+        return "pass", p
+    return None
 
 
 def proof(step, before, after):
     """Return status plus compact evidence. None means keep waiting."""
     if after["seq"] <= before["seq"]:
         return None
+    if step in CRATES or step in PERMITS:
+        return feature_proof(step, before, after)
     if step in PHYSICAL:
         return prop_proof(step, before, after)
     if step in LOOK:
@@ -595,6 +714,8 @@ def run(steps, first, read, send, idle, unavailable):
                         raise unavailable("Waiting for same-slot save after payment. Next request not sent")
                     time.sleep(0.15)
             before = current()
+            if step in CRATES or step in PERMITS:
+                guard_feature(step, before, unavailable)
             if step == "previewclear":
                 guard_prop(step, before, unavailable)
             if step in PHYSICAL:
@@ -602,7 +723,7 @@ def run(steps, first, read, send, idle, unavailable):
                 physical = dig(before, "diagnostics", "physical")
                 if step not in SPAWN and step != "forgetprop" and prop_serial and prop_serial != physical["serial"]:
                     raise unavailable("Physical pickup changed")
-                if step == "collectprop" or (step in ("spawnprop", "keepprop") and "collectprop" in steps[index:]):
+                if step == "collectprop" or (step in ("spawnprop", "keepprop", *TARGETS) and "collectprop" in steps[index:]):
                     if dig(before, "world_loot", "collection_enabled") is not True:
                         raise unavailable("Physical collection disabled")
                     if sum(s in ("addunit", "collectsite", "collectprop") for s in steps) > 1:
@@ -623,7 +744,7 @@ def run(steps, first, read, send, idle, unavailable):
                 row.update(status="fail" if "fail" in outcome.values() else
                            "incomplete" if "unavailable" in outcome.values() else "pass", evidence=outcome)
             else:
-                if not idle(before) and step != "previewclear":
+                if not idle(before) and step not in CLEANUP:
                     raise unavailable("Wait for idle outdoor free roam")
                 if step in PREVIEWS and dig(before, "diagnostics", "visual", "active"):
                     raise unavailable("Existing preview still active")

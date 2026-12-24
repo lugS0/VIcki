@@ -297,6 +297,99 @@ class Protocol(unittest.TestCase):
         return dict(actor=0, mission=False, interior=False, clock_paused=False,
                     vehicle=None, wanted=0, velocity={"x": 0, "y": 0, "z": 0})
 
+    def travel_ready(self):
+        self.state.update(frame=self.idle_frame(), diagnostics={"automation": True, "busy": False,
+                                                               "travel": {"status": "idle"}})
+        self.save()
+        (self.root / "runtime.json").write_bytes(bridge.encode(dict(automation=True, session=self.state["session"])))
+        return self.state["session"]
+
+    def test_travel_schemas_and_limits(self):
+        session = self.travel_ready()
+        xyz = dict(session=session, x=-15000, y=15000, z=-200)
+        schemas = {t["name"]: t["inputSchema"] for t in self.stdio(rpc("tools/list"))[1]["result"]["tools"]}
+        for name in bridge.experiments.TRAVEL:
+            schema = schemas["playground_" + name]
+            self.assertEqual(set(schema["required"]), set(schema["properties"]))
+            self.assertFalse(schema["additionalProperties"])
+            self.assertIn(name, self.server.call("capabilities")["actions"])
+            self.assertFalse(bridge.valid_args(name, {}))
+            self.assertFalse(bridge.valid_args("experiment", dict(session=session, steps=[name])))
+        for site in ("physical_site", "loot_plan", "interaction", "curb_permit", "garage_permit"):
+            self.assertTrue(bridge.valid_args("teleport_to_site", dict(session=session, site=site)))
+        for name in ("teleport_to_coordinates", "set_waypoint"):
+            self.assertTrue(bridge.valid_args(name, xyz))
+            self.assertTrue(bridge.valid_args(name, xyz | dict(z=2000.0)))
+            for bad in (dict(x=True), dict(y="0"), dict(x=float("nan")), dict(z=float("inf")),
+                        dict(x=15001), dict(y=-15001), dict(z=-201), dict(z=2000.1), dict(actor=1)):
+                with self.assertRaises(bridge.Unavailable):
+                    self.server.call(name, **(xyz | bad))
+            for key in xyz:
+                self.assertFalse(bridge.valid_args(name, {k: v for k, v in xyz.items() if k != key}))
+        self.assertFalse(bridge.valid_args("teleport_to_site", dict(session=session, site="other")))
+        self.assertFalse(bridge.valid_args("teleport_to_waypoint", xyz))
+        self.assertFalse(self.command.exists())
+
+    def test_travel_requires_idle_managed_world(self):
+        session = self.travel_ready()
+        for change in (dict(frame=dict(self.idle_frame(), vehicle=1)),
+                       dict(frame=dict(self.idle_frame(), actor=False)),
+                       dict(diagnostics=dict(self.state["diagnostics"], busy=True)),
+                       dict(diagnostics=dict(self.state["diagnostics"], automation=False)),
+                       dict(diagnostics=dict(busy=False, automation=True))):
+            self.save(**change)
+            with self.assertRaises(bridge.Unavailable):
+                self.server.call("return_to_previous_position", session=session)
+        self.save()
+        with self.assertRaises(bridge.Unavailable):
+            self.server.call("return_to_previous_position", session="ff" * 16)
+        with patch.object(self.server, "monitor_session", session), self.assertRaises(bridge.Unavailable):
+            self.server.call("return_to_previous_position", session=session)
+        (self.root / "runtime.json").unlink()
+        with self.assertRaises(bridge.Unavailable):
+            self.server.call("return_to_previous_position", session=session)
+        self.assertFalse(self.command.exists())
+
+    def test_travel_round_trip(self):
+        session = self.travel_ready()
+        for name, params in (("teleport_to_coordinates", dict(x=2, y=-4.5, z=3.1)),
+                             ("set_waypoint", dict(x=2, y=-4.5, z=3.1)),
+                             ("teleport_to_site", dict(site="physical_site")),
+                             ("teleport_to_waypoint", {}), ("return_to_previous_position", {})):
+            self.save()
+            def tick(_):
+                cmd = json.loads(self.command.read_bytes())
+                self.assertEqual(cmd, dict(session=session, seq=24, utc_ms=cmd["utc_ms"], action=name,
+                                           id=cmd["id"], actor=0, **params))
+                seq = self.server.snapshot()["seq"] + 1
+                ack = dict(id=cmd["id"], result="Travel queued") if seq == 25 else None
+                receipt = dict(id="old" if seq == 25 else cmd["id"], status="pending" if seq == 26 else "confirmed")
+                self.save(seq=seq, ack=ack, diagnostics=dict(self.state["diagnostics"], travel=receipt))
+            with patch.object(bridge.time, "sleep", side_effect=tick):
+                result = self.server.call(name, session=session, **params)
+            self.assertEqual(result["seq"], 27)
+            self.assertEqual(result["travel"], self.server.call("player")["travel"])
+            self.command.unlink()
+
+    def test_travel_never_resubmits_on_failure_or_changed_context(self):
+        session = self.travel_ready()
+        key = "ab" * 16
+        ack = dict(id=key, result="Travel queued")
+        current = dict(self.state, seq=25, ack=ack)
+        for change, error in ((dict(session="ff" * 16), "Outcome unknown"),
+                              (dict(frame=dict(self.idle_frame(), actor=1)), "Outcome unknown"),
+                              (dict(save=dict(revision=3)), "Outcome unknown"),
+                              (dict(ack=dict(id=key, result="No site")), "Travel rejected"),
+                              (dict(diagnostics=dict(automation=True, travel=dict(id=key, status="failed"))),
+                               "Travel failed"),
+                              ({}, "Outcome unknown")):
+            with patch.object(self.server, "snapshot", side_effect=[self.state, current | change]), \
+                    patch.object(bridge.secrets, "token_hex", return_value=key), \
+                    patch.object(bridge.time, "monotonic", side_effect=[0, 1, 7]), \
+                    patch.object(self.server, "publish") as submit, self.assertRaisesRegex(bridge.Unavailable, error):
+                self.server.call("teleport_to_waypoint", session=session)
+            submit.assert_called_once()
+
     def test_diagnostics_guard_and_registry_paging(self):
         diag = {"busy": False}
         frame = self.idle_frame()
@@ -391,7 +484,8 @@ class Protocol(unittest.TestCase):
                     except PermissionError:
                         # Atomic replacement can conflict with an open Windows reader.
                         pass
-                    if report.exists() and b'"comparison"' in report.read_bytes():
+                    # Comparison may precede the final verdict on cold loads.
+                    if report.exists() and b'"regression"' in report.read_bytes():
                         break
                     time.sleep(0.025)
                 _, err = proc.communicate(timeout=8)

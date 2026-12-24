@@ -446,6 +446,12 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                     if result.0 == ffx::OK && let Some((src, strength, mode)) = external {
                         crate::sharpen::record_from(list, state, &src, output, hdr, strength, mode);
                     }
+                    if result.0 == ffx::OK && crate::world_props::active() {
+                        crate::world_props::record(list, state, d.resources[1].resource, output, crate::world_props::Frame {
+                            render: title.render, upscale: title.upscale, planes: title.planes, fov: title.fov,
+                            inverted: ctx_flags & DEPTH_INVERTED != 0, hdr,
+                        });
+                    }
                     Some(result)
                 } else {
                     runtime.missed();

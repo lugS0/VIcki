@@ -2200,6 +2200,11 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             if let Some((src, strength, mode)) = sharpen_src {
                 crate::sharpen::record_from(list, state, &src, out, hdr, strength, mode);
             }
+            if crate::world_props::active() {
+                crate::world_props::record(list, state, depth, out, crate::world_props::Frame {
+                    render, upscale, planes, fov, inverted: depth_inverted, hdr,
+                });
+            }
             // The frame's depth, motion vectors and camera, for the frame
             // generated at its present.
             crate::dlssfg::dispatched(

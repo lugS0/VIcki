@@ -3,6 +3,7 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import io
 import tempfile
 import time
 import unittest
@@ -34,6 +35,109 @@ class Tests(unittest.TestCase):
 
     def write(self):
         (self.root / "state.json").write_bytes(b.encode(self.state))
+
+    def test_startup_waits_for_late_inventory_without_resubmitting_actions(self):
+        spec = importlib.util.spec_from_file_location("monitor", Path(__file__).with_name("monitor.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        calls = []
+
+        class Client:
+            def call(inner, name):
+                calls.append(name)
+                self.state["seq"] += 1
+                return self.state
+
+        monitor = module.Monitor(Client(), io.BytesIO(), self.root)
+        monitor.context = (True, 0, None)
+        monitor.started = monitor.completed = True
+        monitor.baseline = module.summary(self.state)
+        monitor.deadline = time.monotonic() - 1
+        with patch.dict(os.environ, SIX_PLAYGROUND_SESSION=self.sid):
+            self.state.pop("inventory_tree")
+            monitor.tick(None)
+            self.assertIsNone(monitor.verdict)
+            self.state["inventory_tree"] = {"actor": 0}
+            monitor.tick(None)
+            self.assertEqual(monitor.verdict["status"], "pass")
+            self.assertEqual(monitor.report.getvalue().count(b'"comparison"'), 1)
+            monitor.baseline = module.summary(self.state)
+            monitor.verdict = None
+            monitor.deadline -= 11
+            self.state.pop("balances")
+            monitor.tick(None)
+            self.assertEqual(monitor.verdict["status"], "incomplete")
+            self.assertEqual(calls, ["state"] * 3)
+
+    def test_crate_requires_a_new_serial_depth_and_renderer_reset(self):
+        def sample(seq, stage, serial, **updates):
+            crate = dict(asset="six_playground.crate", enabled=True, stage=stage,
+                         serial=serial, depth=True, depth_mode=2, renderer_status=2,
+                         draws=1, inspections=0, position=dict(x=1, y=2, z=3))
+            crate.update(updates)
+            return self.state | dict(seq=seq, diagnostics=dict(props=crate))
+        initial = sample(3, "idle", 0)
+        live = sample(4, "drawn", 1)
+        inspect = sample(5, "drawn", 1, inspections=1)
+        removed = sample(6, "removed", 1, renderer_status=0, position=None)
+        self.assertEqual(e.proof("spawncrate", initial, live)[0], "pass")
+        self.assertEqual(e.proof("inspectcrate", live, inspect)[0], "pass")
+        self.assertEqual(e.proof("clearcrate", inspect, removed)[0], "pass")
+        self.assertIsNone(e.proof("spawncrate", live, inspect))
+        for update in [dict(depth_mode=0), dict(depth=False), dict(draws=0), dict(renderer_status=3)]:
+            self.assertIsNone(e.proof("spawncrate", initial, sample(4, "drawn", 1, **update)))
+        self.assertIsNone(e.proof("clearcrate", live, sample(5, "removed", 1, position=None)))
+        self.assertEqual(e.proof("clearcrate", live, sample(5, "removed", 2))[0], "uncertain")
+        with self.assertRaises(b.Unavailable):
+            e.guard_feature("spawncrate", live, b.Unavailable)
+
+    def test_permit_preview_and_cancellation_require_unchanged_balances(self):
+        def permit(seq, stage, **changes):
+            p = dict(ready=True, stage=stage, actor=0, method="cash", price=1,
+                     holders=[dict(cash="available", checking="available")],
+                     position=dict(x=1, y=2, z=3), receipt=None)
+            p.update(changes)
+            return self.state | dict(seq=seq, diagnostics=dict(permit=p))
+        initial, offer, end = permit(3, "idle"), permit(4, "offered"), permit(5, "cancelled")
+        e.guard_feature("permitcash", initial, b.Unavailable)
+        self.assertEqual(e.proof("permitcash", initial, offer)[0], "pass")
+        self.assertEqual(e.proof("permitcancel", offer, end)[0], "pass")
+        self.assertIsNone(e.proof("permitbank", initial, offer))
+        self.assertIsNone(e.proof("permitcancel", offer, end | dict(balances=[10, 20, 30])))
+        for stage in ("locked", "pending", "delivered"):
+            with self.assertRaises(b.Unavailable):
+                e.guard_feature("permitcancel", permit(3, stage), b.Unavailable)
+            self.assertEqual(e.proof("permitcancel", offer, permit(5, stage))[0], "uncertain")
+        with self.assertRaises(b.Unavailable):
+            e.guard_feature("permitcash", permit(3, "idle", holders=[dict(cash="owned")]), b.Unavailable)
+        for step, method in (("reviewcash", "cash"), ("reviewbank", "checking")):
+            self.assertIn(step, b.ACTIONS)
+            e.guard_feature(step, initial, b.Unavailable)
+            review = permit(4, "review", method=method)
+            self.assertEqual(e.proof(step, initial, review)[0], "pass")
+            self.assertIsNone(e.proof(step, initial, offer))
+            self.assertIsNone(e.proof(step, initial, review | dict(balances=[0, 99, 99])))
+            self.assertEqual(e.proof(step, initial, permit(5, "pending", method=method))[0], "uncertain")
+            with self.assertRaises(b.Unavailable):
+                e.guard_feature(step, review, b.Unavailable)
+            e.guard_feature("permitcancel", review, b.Unavailable)
+            self.assertEqual(e.proof("permitcancel", review, permit(5, "cancelled", method=method))[0], "pass")
+        self.assertNotIn("permitconfirm", b.ACTIONS)
+
+    def test_placement_binds_bag_slot(self):
+        old = self.prop_state("idle", 2, serial=0)
+        old["diagnostics"]["physical"]["targeting"] = True
+        e.guard_prop("keeppropb", old, b.Unavailable)
+        live = self.site_state("present", 3, bag=False)
+        obj = live["diagnostics"]["physical"]
+        obj["destination"] = obj["site"]["destination"] = 456
+        self.assertEqual(e.proof("keeppropb", old, live)[0], "pass")
+        self.assertEqual(e.proof("keeppropa", old, live)[0], "fail")
+        obj["site"]["destination"] = 123
+        self.assertIsNone(e.proof("keeppropb", old, live))
+        old["pickup"]["equipment"]["counts"][1] = [0, 0]
+        with self.assertRaises(b.Unavailable):
+            e.guard_prop("keeppropb", old, b.Unavailable)
 
     def test_closed_grammar(self):
         for steps in [[], ["ping"] * 13, ["exec"], ["credit1", "credit25"],

@@ -5,6 +5,7 @@ pub(crate) mod game_events;
 mod lifecycle;
 mod mod_saves;
 mod storage;
+mod world_props;
 #[cfg(test)]
 mod tests;
 
@@ -305,6 +306,9 @@ unsafe extern "system" fn query(
         let (address, size) = match name {
             "mod_saves" if mod_saves::enabled() => (
                 ptr::addr_of!(mod_saves::TABLE).cast::<c_void>(), mod_saves::TABLE.size,
+            ),
+            "world_props" if world_props::enabled(plugin) => (
+                ptr::addr_of!(world_props::TABLE).cast(), world_props::TABLE.size,
             ),
             "world_indicators" if indicators_enabled(plugin) => (
                 ptr::addr_of!(INDICATORS).cast(), INDICATORS.size,

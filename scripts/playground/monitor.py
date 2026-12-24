@@ -50,6 +50,8 @@ def summary(state):
     diag = state.get("diagnostics") or {}
     pickup = state.get("pickup") or {}
     trial = pickup.get("trial") or {}
+    props = diag.get("props") or {}
+    physical = diag.get("physical") or {}
     return {"ready": state["ready"], "actor": frame.get("actor"),
             "mission": frame.get("mission"), "balances": state.get("balances"),
             "bag": state.get("bag"), "trial": trial.get("status"),
@@ -57,6 +59,10 @@ def summary(state):
             "equipment": pickup.get("equipment"), "receipts": pickup.get("receipts"),
             "positions": pickup.get("positions"), "item_order": pickup.get("item_order"),
             "target": pickup.get("target"), "reason": pickup.get("reason"),
+            "permit": diag.get("permit"), "settlement": state.get("settlement"),
+            # Keep state transitions, without a log entry for every frame.
+            "props": {k: props.get(k) for k in ("serial", "stage", "renderer_status", "depth_mode", "inspections")},
+            "physical": {k: physical.get(k) for k in ("serial", "stage", "destination", "review", "reason", "site")},
             "registry": diag.get("registry"),
             "merchants": diag.get("merchants")}
 
@@ -151,11 +157,19 @@ class Monitor:
                                  if self.previous is None or self.previous[k] != v})
             self.previous = view
         if self.started:
-            if self.baseline is not None and now >= self.deadline:
-                self.log("comparison", changed=[k for k in view if view[k] != self.baseline[k]],
-                         after=view)
-                self.baseline = None
+            if self.verdict is None and now >= self.deadline:
+                if self.baseline is not None:
+                    self.log("comparison", changed=[k for k in view if view[k] != self.baseline[k]],
+                             after=view)
+                    self.baseline = None
                 checks = bridge.experiments.checks(state)
+                # On cold loads the world can be interactive before the first
+                # wallet and inventory snapshots. Observe only, never repeat
+                # the requests or defer a failure.
+                if (self.completed and "fail" not in checks.values()
+                        and now < self.deadline + 10
+                        and any(checks[k] == "unavailable" for k in ("inventory_owner", "balances"))):
+                    return
                 self.verdict = {"checks": checks,
                                 "status": ("blocked" if not self.completed else
                                            "fail" if "fail" in checks.values() else

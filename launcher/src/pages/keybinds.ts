@@ -1,5 +1,6 @@
 import { renderSubviewLink } from './settings/links'
-import { bindingConflicts } from './settings/bindings'
+import { settingCopy } from './settings/copy'
+import { bindingConflicts, bindingKeyId, shortcutConflict } from './settings/bindings'
 import { backendText } from '../backend-text'
 import {
   autoCenterOptions,
@@ -84,12 +85,18 @@ function formatKeyLabel(token: string): string {
 }
 
 function domKeyToToken(event: KeyboardEvent): string | null {
-  const { code, key } = event
+  const { code, key, keyCode } = event
   // Numpad and top-row digits have distinct Windows virtual keys. For
   // letters prefer the keyboard layout, with a fallback for non-Latin input.
   if (/^Numpad[0-9]$/.test(code)) return 'Num' + code.slice(6)
   if (/^Digit[0-9]$/.test(code)) return code.slice(5)
   if (/^[a-z0-9]$/i.test(key)) return key.toUpperCase()
+  // Punctuation (VK_OEM_*) moves with the layout: the key right of L is 0xBA
+  // on a US keyboard and 0xC0 on a German one. The game polls virtual keys,
+  // so record the one Windows reports; `code` only names the US position.
+  if ((keyCode >= 0xba && keyCode <= 0xc2) || (keyCode >= 0xdb && keyCode <= 0xdf) || keyCode === 0xe2) {
+    return '0x' + keyCode.toString(16).toUpperCase()
+  }
   if (/^Key[A-Z]$/.test(code)) return code.slice(3)
   const named: Record<string, string> = {
     Backspace: 'Backspace',
@@ -277,13 +284,20 @@ function commitCapturedKey(token: string): void {
   const { action, index } = state.capturingBind
   state.capturingBind = null
   const current = [...(state.bindingsState.keys[action] ?? [])]
-  const existingIdx = current.findIndex(k => k.toLowerCase() === token.toLowerCase())
-  // Replacing a slot with a key that already belongs to the same action
-  // removes only the old slot. Never overwrite an unrelated third key.
   if (index === null && current.length && state.boot.singleKeyActions.includes(action)) {
     views.drawSettingsTabContent()
     return
   }
+  if (shortcutConflict(state.values, token)) {
+    setNotice(t('That key is already in use.'), true)
+    views.drawSettingsTabContent()
+    return
+  }
+  const key = bindingKeyId(token)
+  const matches = (existing: string) => bindingKeyId(existing) === key
+  const existingIdx = current.findIndex(matches)
+  // Replacing a slot with a key that already belongs to the same action
+  // removes only the old slot. Never overwrite an unrelated third key.
   if (index === null) {
     if (existingIdx === -1) current.push(token)
   } else if (existingIdx !== -1 && existingIdx !== index) {
@@ -293,7 +307,7 @@ function commitCapturedKey(token: string): void {
   }
   state.bindingsState.keys[action] = current
   views.drawSettingsTabContent()
-  const selected = current.findIndex(k => k.toLowerCase() === token.toLowerCase())
+  const selected = current.findIndex(matches)
   el(`bind-${action}-${selected}`)?.focus({ preventScroll: true })
   void persistBindings(t('Keybind saved'))
 }
@@ -310,10 +324,23 @@ function renderBindingSwitch(key: keyof Bindings, label: string, description = '
 }
 
 function renderKeybindsTab(bindingsOnly = true): string {
+  const disabledNotice = state.bindingsState?.enabled === false
+    ? `<div class="experimental-warning" role="note">
+        <strong>${tx('Keyboard and mouse')}</strong>
+        ${tx('Native input')} · ${tx('Off')} (<bdi dir="ltr">bindings.ini · Enabled = 0</bdi>)
+      </div>`
+    : ''
+  const general = !bindingsOnly && state.bindingsState ? `<div class="adv-section">
+      <h3 class="adv-section-title">${tx('General')}</h3>
+      <div class="flat-rows">
+        ${renderBindingSwitch('enabled', settingCopy.enabled.label, settingCopy.enabled.description)}
+      </div>
+      ${disabledNotice}
+    </div>` : ''
   // Native PC keymap (keymappings.xml) replaces the bindings.ini editor while it is on:
   // Mouse & keyboard shows the mode switches, Key bindings shows the full configurator.
   if (!state.search && !state.changedOnly && typeof isNativeKeymapActive === 'function' && isNativeKeymapActive()) {
-    return bindingsOnly ? renderNativeKeymapTab() : `${renderNativeModeHeader(false)}
+    return bindingsOnly ? renderNativeKeymapTab() : `${general}${renderNativeModeHeader(false)}
       <div class="adv-section">
         <h3 class="adv-section-title">${tx('Keyboard')}</h3>
         <div class="flat-rows">${renderSubviewLink('keybinds')}</div>
@@ -412,20 +439,23 @@ function renderKeybindsTab(bindingsOnly = true): string {
           </details>`
       }
 
+      const hasAircraft = group.actions.some(action => action.key === 'AircraftYawLeft')
       return `
         <div class="adv-section">
           <h3 class="adv-section-title">${tx(group.title)}</h3>
-          <div class="flat-rows">${rowsHtml}</div>
+          <div class="flat-rows">
+            ${hasAircraft ? renderBindingSwitch('aircraftBumperYaw',
+              'Aircraft Bumper Yaw',
+              'Classic PC flight layout for keyboard, Xbox and DualSense. Controller remapping requires Extra PC keys.') : ''}
+            ${hasAircraft ? renderBindingSwitch('aircraftTenkeyless',
+              'Aircraft Tenkeyless',
+              'While piloting, use keyboard look keys for pitch and roll (I/K and J/L by default).') : ''}
+            ${rowsHtml}
+          </div>
         </div>`
     })
     .join('')
 
-  const disabledNotice = b.enabled === false
-    ? `<div class="experimental-warning" role="note">
-        <strong>${tx('Keyboard and mouse')}</strong>
-        ${tx('Native input')} · ${tx('Off')} (<bdi dir="ltr">bindings.ini · Enabled = 0</bdi>)
-      </div>`
-    : ''
   if (bindingsOnly) return `${disabledNotice}
     <div class="kb-toolbar">
       <div class="kb-toolbar-meta">
@@ -439,7 +469,7 @@ function renderKeybindsTab(bindingsOnly = true): string {
 
     ${groupsHtml}`
 
-  return `${nativeBanner}${disabledNotice}<div class="adv-section">
+  return `${general}${nativeBanner}<div class="adv-section">
       <h3 class="adv-section-title">${tx('Mouse')}</h3>
       <div class="flat-rows">
         ${renderBindingSwitch('nativeAim', 'Raw mouse aim',
@@ -572,11 +602,14 @@ function handleBindingClick(button: HTMLButtonElement): boolean {
 function handleBindingChange(target: HTMLInputElement | HTMLSelectElement): boolean {
   if (target.dataset.kbBool && state.bindingsState) {
     const key = target.dataset.kbBool as
+      | 'enabled'
       | 'nativeAim'
       | 'invertY'
       | 'menuMouse'
       | 'keyboardDriving'
       | 'nativeActions'
+      | 'aircraftBumperYaw'
+      | 'aircraftTenkeyless'
       | 'autoPadLayout'
       | 'wheelWeaponSwitch'
     state.bindingsState[key] = (target as HTMLInputElement).checked

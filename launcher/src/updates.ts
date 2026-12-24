@@ -1,5 +1,6 @@
 import { backendText } from './backend-text'
 import { icons } from './controls'
+import { closeDropdown, dropdownTarget, syncDropdowns } from './dropdown'
 import { setNotice } from './feedback'
 import { t } from './i18n'
 import { flushPendingWrites } from './pages/settings'
@@ -196,7 +197,7 @@ function showUpdate(): void {
   dialog.innerHTML = `
     <h2 id="version-title">${tx('VODKA {0} is available', info.latestVersion)}${esc(size)}</h2>
     <p>${tx('Installed v{0}', info.currentVersion)}</p>
-    <p>${tx('VODKA will verify the download against the SHA-256 checksum from {0}.', info.source ?? 'GitHub')}</p>
+    <p>${tx('VODKA will verify the download against the SHA-256 checksum from {0}.', info.source ?? 'git.gtahub.st')}</p>
     <div class="release-notes" tabindex="0" dir="auto">${esc(info.notes.trim() || info.releaseName)}</div>
     <p>${tx('Your settings, saves and shader cache are kept.')}</p>
     <div class="version-actions">
@@ -262,7 +263,10 @@ async function showPreviousVersions(): Promise<void> {
   const [cancel, next] = dialog.querySelectorAll('button')
   dialog.onkeydown = guardRepeat
   cancel.onclick = () => dialog.close()
-  dialog.onclose = () => dialog.remove()
+  dialog.onclose = () => {
+    closeDropdown(dialog)
+    dialog.remove()
+  }
   document.querySelector('#app')!.append(dialog)
   dialog.showModal()
   try {
@@ -282,12 +286,14 @@ async function showPreviousVersions(): Promise<void> {
     }
     picker.parentElement!.hidden = next.hidden = false
     picker.onchange = () => { next.disabled = !picker.value }
-    picker.focus()
+    syncDropdowns(picker)
+    dropdownTarget(picker)?.focus()
     next.onclick = () => {
       const version = picker.value
       if (!versions.some(v => v.latestVersion === version)) return
       title.textContent = t('Install VODKA v{0}?', version)
       status.textContent = t('This replaces VODKA and its launcher. Your game and saves stay in place. Older versions may ignore newer settings.')
+      closeDropdown(dialog)
       picker.parentElement!.hidden = true
       next.textContent = t('Install and restart')
       cancel.focus()

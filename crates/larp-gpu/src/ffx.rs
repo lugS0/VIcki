@@ -26,6 +26,14 @@ pub const PARAMETER: u32 = 6;
 /// Description types (`ffx_api.h`, `ffx_api_dx12.h`, `ffx_upscale.h`,
 /// `ffx_framegeneration.h`).
 pub const QUERY_GET_VERSIONS: u64 = 4;
+pub const OVERRIDE_VERSION: u64 = 5;
+
+/// `ffxOverrideVersion`: forces a FidelityFX provider version ID.
+#[repr(C)]
+pub struct OverrideVersion {
+    pub header: Header,
+    pub version_id: u64,
+}
 pub const QUERY_GET_PROVIDER_VERSION: u64 = 6;
 pub const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
 pub const CREATE_UPSCALE: u64 = 0x0001_0000;
@@ -42,6 +50,11 @@ pub const DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO: u64 = 0x0002_000A;
 pub const QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE: u64 = 0x0002_0007;
 pub const DISPATCH_FRAMEGENERATION_PREPARE_V2: u64 = 0x0002_000C;
 pub const CREATE_FRAMEGENERATION_VERSION: u64 = 0x0002_000E;
+/// AMD's frame generation swap chain (`ffx_framegeneration.h`, DX12).
+pub const CREATE_FGSWAPCHAIN_WRAP_DX12: u64 = 0x0003_0001;
+pub const DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12: u64 = 0x0003_0007;
+pub const CONFIGURE_FGSWAPCHAIN_KEYVALUE_DX12: u64 = 0x0003_0008;
+pub const CREATE_FGSWAPCHAIN_VERSION_DX12: u64 = 0x0003_000B;
 
 /// `FfxApiResourceState`: the state a resource named in a description is
 /// in, and is left in, around the call that records with it.

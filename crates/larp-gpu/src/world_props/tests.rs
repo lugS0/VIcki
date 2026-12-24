@@ -15,8 +15,8 @@ fn view(inverted: bool) -> View {
         fov_degrees: 90.,
         aspect: 1.,
     };
-    assert!(View::checked(&camera, [1., 1000.], FRAC_PI_2, inverted).is_none());
-    View::checked(&camera, [0.1, 1000.], FRAC_PI_2, inverted).unwrap()
+    assert!(View::validated(&camera, [1., 1000.], FRAC_PI_2, inverted).is_none());
+    View::validated(&camera, [0.1, 1000.], FRAC_PI_2, inverted).unwrap()
 }
 
 fn mesh() -> Mesh<'static> {

@@ -3,9 +3,10 @@ import { parents, settingsSections } from './settings/sections'
 import { profileLabel, renderProfileControls } from '../profiles'
 import { settingCopy } from './settings/copy'
 import { pinKeys } from '../runner-settings'
-import { presetAdvice } from '../budget'
-import { fitBadges, icons, launchFields, settingsTabs } from '../controls'
+import { int8Advice, presetAdvice, suggestInt8 } from '../budget'
+import { fitBadges, icons, launchFields, resolutionChoices, resolutionForAspect, settingsTabs } from '../controls'
 import { currentFit, renderFitBar } from '../vram-fit'
+import { chosenDisplay, gameDisplayOptions, refreshDisplays } from '../displays'
 import { setNotice, updateSyncPill } from '../feedback'
 import { t } from '../i18n'
 import { saveConfig, saveTitleSetting } from '../persistence'
@@ -18,6 +19,7 @@ import type { LaunchOptions, SettingsTab } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { drawGraphicsTop, showPreset } from './settings/graphics-top'
+import { watchPadLook } from './remap'
 import { renderDlssRuntimeCallouts } from './settings/presets'
 import { renderSection } from './settings/rows'
 import { filterRow, highlighted, searchTerms } from './settings/search'
@@ -81,18 +83,28 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
     const after = selectedFrameGenProvider()
     if (before !== after && after !== 'none') state.config.launch.useMfgUnlocker = after === 'unlocker'
   }
+  if (key === 'gameDisplay') {
+    state.config.launch.gameDisplayName = chosenDisplay()?.name ?? ''
+    void refreshDisplays()
+  }
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? t('Resolution') : t(field?.label ?? key)
   const choice = field?.choices?.find(([id]) => id === String(value))
-  const valStr = choice ? launchChoiceLabel(choice[1])
+  const valStr = key === 'gameDisplay' ? gameDisplayOptions().find(([id]) => id === value)?.[1] ?? ''
+    : choice ? launchChoiceLabel(choice[1])
     : typeof value === 'boolean' ? (value ? t('On') : t('Off'))
     : value == null ? t('Default') : formatChoiceLabel(String(value))
   void saveConfig(`${label}: ${valStr}`).catch(() => undefined)
   refreshSettingsViewPreservingFocus()
 }
 
-function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: keyof LaunchOptions): void {
+function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: keyof LaunchOptions | 'aspectRatio'): void {
   if (!target.reportValidity()) return
+  if (key === 'aspectRatio') {
+    const size = resolutionForAspect(target.value, state.config.launch, resolutionChoices(state.definitions), state.hardware)
+    setLaunchOptionValue('resolution', size)
+    return
+  }
   const field = launchFields.find(f => f.key === key)
   let value: string | boolean | number | null = target.value
   if (target instanceof HTMLInputElement) {
@@ -233,9 +245,11 @@ export function revealSetting(key: string): void {
 function decorateRow(row: HTMLElement, key: string): void {
   const label = row.querySelector<HTMLElement>('.setting-label')!
   const cell = row.querySelector<HTMLElement>('.setting-control-cell')
-  if (!cell || ['palette', 'version', 'desktopShortcut', 'keybinds', 'experimental', 'driverProfile', 'preset'].includes(key)) return
+  if (!cell || ['aspectRatio', 'palette', 'version', 'desktopShortcut', 'playtime', 'keybinds', 'buttons', 'experimental', 'driverProfile', 'preset'].includes(key)) return
   const existing = cell.querySelector<HTMLButtonElement>('.revert-btn')
   if (existing) {
+    // A locked model is still the saved fallback, including for the R shortcut.
+    if (key === 'dlssPreset' || key === 'rrPreset') return
     // A disabled dependency can still have an explicit preference to clear.
     if (key !== 'frame_generator' || !state.hardwarePending) existing.disabled = false
     return
@@ -347,6 +361,11 @@ function drawSettingsTabContent(): void {
         if (advice) row.querySelector('.setting-info')?.insertAdjacentHTML('beforeend',
           `<p class="setting-desc">${tx(advice.key, ...advice.params)}</p>`)
       }
+      if ((key === 'ray_reconstruction' || key === 'dlssInt8') && !row.classList.contains('is-dimmed')
+          && suggestInt8(state.config.launch, state.hardware, settingValue('ray_reconstruction'), !!state.config.linux)) {
+        row.querySelector('.setting-info')?.insertAdjacentHTML('beforeend',
+          `<p class="setting-desc">${tx(int8Advice, t('Auto · Precision (INT8)'))}</p>`)
+      }
       decorateRow(row, key)
     }
     if (filtering) {
@@ -376,12 +395,11 @@ function drawSettingsTabContent(): void {
   }
   const fallback = terms.length ? 'setting-search' : filtering ? 'changed-filter' : 'category-' + state.settingsTab
   const top = !filtering && state.settingsTab === 'graphics'
-  // Graphics opens on the current preset. Keep it, or the selected row, through redraws.
-  const preset = top && !prevRow ? (sameView && el('row-info')?.dataset.preset) || 'current' : undefined
   drawGraphicsTop(fit, top)
   const selected = replaceSettingsRows(host, fragment, fallback)
   syncSettingsCounts()
-  if (preset) showPreset(preset === 'custom' ? undefined : preset)
+  // Start on the current mix and follow keyboard focus through preset changes.
+  if (top && !prevRow) showPreset(document.activeElement?.closest<HTMLElement>('.look')?.dataset.profile)
   else showRow(selected)
   drawVramCard()
   const notes = el('inspector-notes')
@@ -401,6 +419,7 @@ function drawSettingsTabContent(): void {
   scroller.addEventListener('focusin', focusRow)
   updateSyncPill()
   views.updateChrome()
+  void watchPadLook()
 }
 
 export function selectSettingsSection(section: SettingsTab, selectTab: (tab: 'Settings') => void, path?: string): void {
@@ -409,8 +428,10 @@ export function selectSettingsSection(section: SettingsTab, selectTab: (tab: 'Se
   state.changedOnly = false
   state.settingsTab = path ? 'launcher' : section
   el('settings-content')?.querySelector('.focused')?.classList.remove('focused')
-  if (state.tab === 'Settings') drawSettingsTabContent()
-  else selectTab('Settings')
+  if (state.tab === 'Settings') {
+    drawSettingsTabContent()
+    if (state.settingsTab === 'display') void refreshDisplays()
+  } else selectTab('Settings')
   const canvas = el('canvas')
   if (canvas) canvas.scrollTop = 0
   el('settings-scroll')?.scrollTo(0, 0)

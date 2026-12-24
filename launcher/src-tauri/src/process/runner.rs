@@ -1,5 +1,31 @@
 use super::*;
 
+// umu probes our Wine Z: argument as a Unix path. Keep passing that argument
+// for GE's stdout and exit status. Only clarify the exact probe for the
+// verified core, without claiming that the guest has actually started.
+#[cfg(target_os = "linux")]
+fn proton_core(command: &Command) -> Option<PathBuf> {
+    let value = |name: &str| command.get_envs().find(|(key, _)| *key == name)?.1;
+    if value("VODKA_RUNNER")? != "proton" {
+        return None;
+    }
+    Some(PathBuf::from(value("VODKA_EXPECTED_CORE")?))
+}
+
+#[cfg(target_os = "linux")]
+fn clarify_umu_probe(line: &mut Line, core: &Path) {
+    if line.source == "stderr"
+        && let Some(path) = line.text.strip_prefix("WARNING: Executable not found: Z:")
+        && core.is_absolute()
+        && core.file_name().is_some_and(|name| name == "vodka.exe")
+        && core.to_str().is_some_and(|native| native.replace('/', "\\") == path)
+        && core.symlink_metadata().is_ok_and(|m| m.is_file())
+        && File::open(core).is_ok()
+    {
+        line.text = "umu could not check the Wine path. The launcher verified vodka.exe on Linux.".into();
+    }
+}
+
 const MAX_LAUNCHER_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 fn open_launcher_log(logs: &Path) -> std::io::Result<File> {
@@ -36,6 +62,12 @@ pub(super) fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Ou
         "Warning: found {} foreign file(s) in shader-replace{marker}. Foreign shader packs can cause missing pipelines or a black 3D world. Open System → Health → Remove foreign shaders to clean it.",
         audit.foreign_files.len(),
     ));
+}
+
+fn warn_shader_pack_mismatch(config: &Config, root: &Path, output: &mut Output) {
+    if let Some(detail) = crate::pcsetup::shader_pack_warning(config, root, env!("VODKA_BUILD_ID")) {
+        output.note(format!("Warning: {detail}"));
+    }
 }
 
 pub(super) struct RunReport {
@@ -93,6 +125,28 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+/// Ends the attempt as failed if its worker thread panics before ending it,
+/// so the report does not show it still running.
+struct EndOnPanic {
+    history: Arc<Mutex<crate::diagnostics::History>>,
+    attempt: u32,
+}
+
+impl Drop for EndOnPanic {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let why = "The launcher stopped this operation after an internal error.";
+            self.history
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .end(
+                    self.attempt,
+                    crate::diagnostics::Outcome::Failed(why.into()),
+                );
+        }
+    }
+}
+
 impl Runner {
     fn reserve(&self, kind: Kind) -> Result<Operation> {
         let mut active = self.active.lock().unwrap();
@@ -131,6 +185,43 @@ impl Runner {
         quick_play: bool,
     ) -> Result<()> {
         let operation = self.reserve(kind)?;
+        // Counted before any check, so an attempt that never started shows too.
+        let attempt = self.history.lock().unwrap().begin(kind);
+        let mut slot = Some(operation);
+        let result = self.launch(
+            &mut slot, attempt, app, base, config, kind, changes, quick_play,
+        );
+        if let Err(error) = &result {
+            // Still reserved: no other attempt can begin before this one ends.
+            self.end_before_launch(attempt, error);
+        }
+        drop(slot);
+        result
+    }
+
+    /// Ends an attempt that stopped before its process ran. A Stop during the
+    /// checks is not a failure, so the last failed attempt stays in the report.
+    fn end_before_launch(&self, attempt: u32, error: &anyhow::Error) {
+        let outcome = if error.is::<Cancelled>() {
+            crate::diagnostics::Outcome::Stopped
+        } else {
+            crate::diagnostics::Outcome::Failed(format!("{error:#}"))
+        };
+        self.history.lock().unwrap().end(attempt, outcome);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn launch(
+        &self,
+        slot: &mut Option<Operation>,
+        attempt: u32,
+        app: AppHandle,
+        base: &Path,
+        config: Config,
+        kind: Kind,
+        changes: Values,
+        quick_play: bool,
+    ) -> Result<()> {
         config.validate()?;
         crate::platform::ready(base)?;
         let mut config = config;
@@ -142,12 +233,18 @@ impl Runner {
         let vendor = hardware.vendor_id;
         let nvidia = configure_for_vendor(&mut config, kind, vendor)?;
         self.check_cancelled()?;
-        let first = planned(&ctx, &config, &root, kind, false)?;
+        let mut first = planned(&ctx, &config, &root, kind, false)?;
         self.check_cancelled()?;
-        if kind == Kind::Play {
+        let overrides = if kind == Kind::Play {
             let changes = ctx.settings_changes(&config, changes);
-            settings::save(&config.paths.data_dir, &changes)?;
-        }
+            Some(settings::save(&config.paths.data_dir, &changes)?)
+        } else {
+            None
+        };
+        self.history
+            .lock()
+            .unwrap()
+            .snapshot(attempt, &config.launch, overrides.as_ref());
         let log = open_launcher_log(&base.join("logs"))?;
         let mut output = Output {
             installation,
@@ -155,10 +252,28 @@ impl Runner {
             log,
             history: self.history.clone(),
             status: Status::starting(kind),
+            attempt,
         };
+        let base = base.to_owned();
+        let user_details = std::env::var_os(gpu_details::SWITCH);
+        if gpu_details::apply(&mut first, kind, &config.launch, &base, user_details.as_deref()) {
+            output.note("Light GPU crash details are on for this run (LARP_D3D12_DRED=hw) because an earlier one ended in a graphics failure. You can turn this off in Settings → Advanced.");
+            output
+                .history
+                .lock()
+                .unwrap()
+                .adjusted(attempt, "LARP_D3D12_DRED=hw (after a graphics failure)");
+        }
         let runner = self.clone();
+        let operation = slot.take().expect("start reserved the operation");
         output.message(format!("Starting {}", kind.label()));
+        let ends = EndOnPanic {
+            history: self.history.clone(),
+            attempt,
+        };
         thread::spawn(move || {
+            // Dropped before the operation is released, even on a panic.
+            let _ends = ends;
             output.note(format!(
                 "{} • {}",
                 kind.label(),
@@ -170,6 +285,9 @@ impl Runner {
                 output.note(warning);
             }
             for line in crate::diagnostics::startup_gpu_lines(&hardware) {
+                output.note(line);
+            }
+            for line in crate::diagnostics::startup_memory_lines(&hardware) {
                 output.note(line);
             }
             let result = runner.run(&ctx, first, &config, &root, nvidia, &mut output);
@@ -184,6 +302,12 @@ impl Runner {
             // A signal delivery or wait error is a failure even after Stop.
             output.status.cancelled =
                 cancelled && result.as_ref().err().is_none_or(|e| e.is::<Cancelled>());
+            if kind == Kind::Play
+                && !output.status.cancelled
+                && result.as_ref().is_ok_and(|report| report.exit.success())
+            {
+                gpu_details::after_run(&base, &config.launch, user_details.as_deref(), None);
+            }
             let message = if output.status.cancelled {
                 if kind == Kind::Play {
                     "Game stopped".into()
@@ -241,8 +365,18 @@ impl Runner {
                         if kind == Kind::Profile && report.exit.code() == Some(2) {
                             "NVIDIA shader profile requires administrator rights".into()
                         } else {
-                            let (message, startup_error, crash) =
+                            let (message, startup_error, mut crash) =
                                 diagnose_exit(kind, &report, &root, &config.paths.data_dir, vendor);
+                            if let Some(crash) = &mut crash
+                                && gpu_details::after_run(
+                                    &base,
+                                    &config.launch,
+                                    user_details.as_deref(),
+                                    Some(crash.id),
+                                )
+                            {
+                                crash.details_follow();
+                            }
                             output.status.startup_error = startup_error;
                             output.status.crash = crash;
                             if let Some(hint) =
@@ -262,6 +396,14 @@ impl Runner {
                 }
             };
             output.note(&message);
+            let outcome = if output.status.cancelled {
+                crate::diagnostics::Outcome::Stopped
+            } else if output.status.failed {
+                crate::diagnostics::Outcome::Failed(message.clone())
+            } else {
+                crate::diagnostics::Outcome::Finished
+            };
+            output.history.lock().unwrap().end(attempt, outcome);
             operation.finish(output.status, message, |status| {
                 let _ = output.app.emit("process-status", status);
             });
@@ -288,28 +430,29 @@ impl Runner {
             output.note(
                 "TrueKeys files detected. Selected game-window mouse input for this launch (LARP_MOUSE_RAW_THREAD=0).",
             );
+            output
+                .history
+                .lock()
+                .unwrap()
+                .adjusted(output.attempt, "LARP_MOUSE_RAW_THREAD=0 (TrueKeys)");
         }
-        match kind {
-            Kind::Play => {
-                let bindings = &config.paths.bindings;
-                if !bindings.as_os_str().is_empty() && !bindings.exists() {
-                    output.note(format!(
-                        "Saved key bindings file {} is missing. Using default bindings location.",
-                        bindings.display()
-                    ));
-                }
-                crate::pcsetup::repair_bundled_promoted_sidecars(config, root);
-                warn_foreign_shaders(config, root, output);
-                if nvidia {
-                    ensure_nvprofile(&config.paths.larp_exe, root, output);
-                }
+        if matches!(kind, Kind::Play | Kind::Shaders) {
+            crate::pcsetup::repair_bundled_promoted_sidecars(config, root);
+            warn_foreign_shaders(config, root, output);
+            warn_shader_pack_mismatch(config, root, output);
+        }
+        if kind == Kind::Play {
+            let bindings = &config.paths.bindings;
+            if !bindings.as_os_str().is_empty() && !bindings.exists() {
+                output.note(format!(
+                    "Saved key bindings file {} is missing. Using default bindings location.",
+                    bindings.display()
+                ));
             }
-            Kind::Shaders => {
-                crate::pcsetup::repair_bundled_promoted_sidecars(config, root);
-                warn_foreign_shaders(config, root, output);
+            if nvidia {
+                ensure_nvprofile(&config.paths.larp_exe, root, output);
             }
-            Kind::Profile => {}
-        };
+        }
         let report = self.execute(
             first,
             output,
@@ -373,7 +516,15 @@ impl Runner {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        #[cfg(target_os = "linux")]
+        let core = proton_core(&command);
         let mut running = crate::platform::RunningChild::spawn(command, &mut output.installation)?;
+        let mut playtime = crate::playtime::Session::start(
+            &output.app.state::<crate::Launcher>().base,
+            output.status.kind,
+            crate::platform::WRAPPED,
+            Instant::now(),
+        );
         // The Unix wrapper's PID cannot identify a guest crash record.
         let pid = if !crate::platform::WRAPPED {
             running.child.id()
@@ -407,6 +558,7 @@ impl Runner {
         let mut unknown_prepare = false;
         let mut diagnostics = Diagnostics::default();
         let mut guest_started = false;
+        let mut log_file: Option<PathBuf> = None;
         let mut exit = None;
         let mut disconnected = false;
         let mut exited_at = None;
@@ -428,7 +580,11 @@ impl Runner {
                 }
             }
             let mut update = None;
-            for line in &lines {
+            for line in &mut lines {
+                #[cfg(target_os = "linux")]
+                if let Some(core) = &core {
+                    clarify_umu_probe(line, core);
+                }
                 let lower = line.text.to_ascii_lowercase();
                 if crate::platform::WRAPPED
                     && !guest_started
@@ -436,6 +592,9 @@ impl Runner {
                     && (lower.contains("larp_gpu::") || lower.contains("larp_loader::"))
                 {
                     guest_started = true;
+                    if let Some(session) = &mut playtime {
+                        session.guest_started(Instant::now());
+                    }
                     output.message("Game running");
                     if minimize_window && let Some(window) = output.app.get_webview_window("main") {
                         let _ = window.minimize();
@@ -443,6 +602,14 @@ impl Runner {
                 }
                 diagnostics.observe(output.status.kind, line, &lower);
                 if crate::platform::WRAPPED && output.status.kind == Kind::Shaders {
+                    if log_file.is_none()
+                        && let Some(path) = line.text.strip_prefix("VODKA log: ")
+                    {
+                        let trimmed = path.trim();
+                        if !trimmed.is_empty() {
+                            log_file = Some(PathBuf::from(trimmed));
+                        }
+                    }
                     diagnostics.preparation.combined(line);
                 }
                 unknown_prepare |= unsupported_preparation(&lower);
@@ -464,7 +631,14 @@ impl Runner {
             }
             if exit.is_none() {
                 let cancelled = self.active.lock().unwrap().cancelled;
-                exit = match running.poll(cancelled) {
+                let polled = running.poll(cancelled);
+                // Finish at the last poll, before draining inherited pipes or returning an error.
+                if let Some(session) = &mut playtime
+                    && session.observe(Instant::now(), &polled)
+                {
+                    let _ = output.app.emit("playtime-changed", ());
+                }
+                exit = match polled {
                     Ok(status) => status,
                     Err(error) => {
                         // A failed signal must surface promptly. Keep a reaper
@@ -489,6 +663,12 @@ impl Runner {
                 thread::sleep(Duration::from_millis(60));
             }
         }
+        if crate::platform::WRAPPED
+            && output.status.kind == Kind::Shaders
+            && let Some(path) = log_file.as_deref()
+        {
+            diagnostics.preparation.observe_log_file(path, started);
+        }
         Ok(RunReport {
             exit: exit.unwrap(),
             pid,
@@ -498,6 +678,43 @@ impl Runner {
             diagnostics,
         })
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn umu_probe_requires_the_exact_readable_proton_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Games & Tools");
+    fs::create_dir(&root).unwrap();
+    let core = root.join("vodka.exe");
+    let mut command = Command::new("bash");
+    command.env("VODKA_EXPECTED_CORE", &core).env("VODKA_RUNNER", "wine");
+    assert!(proton_core(&command).is_none());
+    command.env("VODKA_RUNNER", "proton");
+    assert_eq!(proton_core(&command).as_ref(), Some(&core));
+    let warning = format!(
+        "WARNING: Executable not found: Z:{}",
+        core.to_str().unwrap().replace('/', "\\")
+    );
+    let check = |source, text: &str| {
+        let mut line = Line { source, text: text.into() };
+        clarify_umu_probe(&mut line, &core);
+        line.text
+    };
+    assert_eq!(check("stderr", &warning), warning);
+    fs::write(&core, b"fixture").unwrap();
+    assert!(check("stderr", &warning).contains("verified vodka.exe"));
+    assert_eq!(check("stdout", &warning), warning);
+    for other in [
+        warning.replace("Games", "Other"),
+        format!("{warning}.bak"),
+        format!("title said: {warning}"),
+    ] {
+        assert_eq!(check("stderr", &other), other);
+    }
+    fs::remove_file(&core).unwrap();
+    std::os::unix::fs::symlink("/dev/null", &core).unwrap();
+    assert_eq!(check("stderr", &warning), warning);
 }
 
 #[test]
@@ -568,6 +785,76 @@ fn a_cancelled_reservation_does_not_cancel_the_next_operation() {
     runner.stop().unwrap();
     let _next = runner.reserve(Kind::Play).unwrap();
     assert!(runner.check_cancelled().is_ok());
+}
+
+#[test]
+fn a_stop_during_the_checks_keeps_the_last_failed_attempt() {
+    let temp = tempfile::tempdir().unwrap();
+    let runner = Runner::default();
+    let report = |runner: &Runner| {
+        let history = runner.history.lock().unwrap();
+        crate::diagnostics::report_for_tests(&Config::default(), temp.path(), &history)
+    };
+    let mut launch = Config::default().launch;
+    launch.console = "series-x".into();
+    {
+        let mut history = runner.history.lock().unwrap();
+        let first = history.begin(Kind::Play);
+        history.snapshot(first, &launch, None);
+        let crashed = "The graphics driver stopped responding.".into();
+        history.end(first, crate::diagnostics::Outcome::Failed(crashed));
+    }
+
+    // Stop lands while the next Play is still being checked.
+    let operation = runner.reserve(Kind::Play).unwrap();
+    let second = runner.history.lock().unwrap().begin(Kind::Play);
+    runner.stop().unwrap();
+    runner.end_before_launch(second, &runner.check_cancelled().unwrap_err());
+    drop(operation);
+    let text = report(&runner);
+    assert!(text.contains("Latest attempt: #2 Play, started "));
+    assert!(text.contains(", stopped from the launcher\n"));
+    assert!(text.contains("Last failed attempt: #1 Play, "));
+    assert!(text.contains("failed: The graphics driver stopped responding.\n"));
+    assert!(text.contains("  Launch settings: as current except console=\"series-x\"\n"));
+
+    // A real error before the process starts is still a failure.
+    let operation = runner.reserve(Kind::Play).unwrap();
+    let third = runner.history.lock().unwrap().begin(Kind::Play);
+    runner.end_before_launch(third, &anyhow::anyhow!("Saving settings: denied"));
+    drop(operation);
+    let text = report(&runner);
+    assert!(text.contains(", failed: Saving settings: denied\n"));
+    assert!(text.contains("Latest attempt: #3 Play, ") && !text.contains("#1 Play"));
+}
+
+#[test]
+fn a_worker_panic_ends_its_attempt_as_failed() {
+    let temp = tempfile::tempdir().unwrap();
+    let runner = Runner::default();
+    let attempt = runner.history.lock().unwrap().begin(Kind::Play);
+    // A worker that ends normally leaves the outcome to its own end.
+    drop(EndOnPanic {
+        history: runner.history.clone(),
+        attempt,
+    });
+    let ends = EndOnPanic {
+        history: runner.history.clone(),
+        attempt,
+    };
+    let worker = thread::spawn(move || {
+        let _ends = ends;
+        panic!("worker bug");
+    });
+    assert!(worker.join().is_err());
+    // The panic ended it; a later end does not change that.
+    let later = crate::diagnostics::Outcome::Finished;
+    runner.history.lock().unwrap().end(attempt, later);
+    let history = runner.history.lock().unwrap();
+    let text = crate::diagnostics::report_for_tests(&Config::default(), temp.path(), &history);
+    let failed = ", failed: The launcher stopped this operation after an internal error.\n";
+    assert!(text.contains("Latest attempt: #1 Play, ") && text.contains(failed));
+    assert!(!text.contains("still running") && !text.contains(", finished"));
 }
 
 #[test]

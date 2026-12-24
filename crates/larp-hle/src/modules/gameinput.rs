@@ -460,16 +460,30 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
     }
 }
 
-/// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
+const DEFAULT_PERF_KEY: u8 = 0x78; // F9
+static PERF_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_PERF_KEY);
+
+pub(crate) fn is_perf_key(vk: u8) -> bool {
+    let key = PERF_KEY.load(Ordering::Relaxed);
+    key != 0 && key == vk
+}
+
+pub(crate) fn set_perf_key(vk: u8) {
+    PERF_KEY.store(vk, Ordering::Relaxed);
+}
+
+/// The performance panel's key (`larp_gpu::overlay::perf`, default F9): each
 /// press shows or hides the panel. The title is not given the key.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
-    const F9: u8 = 0x78;
+    let key = PERF_KEY.load(Ordering::Relaxed);
     static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let held = keys.iter().any(|k| k.virtual_key == F9);
+    let held = key != 0 && keys.iter().any(|k| k.virtual_key == key);
     if HELD.swap(held, Ordering::Relaxed) != held && held {
-        larp_gpu::overlay::perf::toggle();
+        crate::settings::cycle_overlay();
     }
-    keys.retain(|k| k.virtual_key != F9);
+    if key != 0 {
+        keys.retain(|k| k.virtual_key != key);
+    }
     keys
 }
 

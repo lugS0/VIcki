@@ -10,9 +10,12 @@
 //!   Intel's XeSS / AMD FSR formula): -0.585, -1.0, -1.585.
 //! - a number (`-1.5`, `0.5`): that offset.
 //!
-//! The offset is added to the title's incoming `desc.MipLODBias` (so it stacks
-//! on top of any in-game `manual_mip_bias` or title upscaler bias already
-//! written into the descriptor) and the sum is clamped to the D3D12 range.
+//! The offset is added to the title's incoming `desc.MipLODBias` and the sum is
+//! clamped to the D3D12 range. A number shifts whatever the title set,
+//! `manual_mip_bias` and its upscaler bias included. `auto` and `auto-soft` are
+//! the curve the title itself puts in its material samplers, so a sampler that
+//! already has it (`sampler::takes_upscaler_bias`, `LARP_SECONDARY_MIP_BIAS`
+//! `sharp` or `soft`) gets nothing more from them.
 //! Kept as the title made them: comparison samplers, minimum and maximum
 //! reduction samplers, samplers whose LOD range is flat (no mip filter, or
 //! `min_lod >= max_lod`), and point samplers (point minification and
@@ -77,6 +80,12 @@ fn mode() -> Mode {
     *MODE.get_or_init(|| std::env::var(SWITCH).map_or(Mode::Off, |v| parse(&v)))
 }
 
+/// Whether `LARP_MIP_BIAS` is a number that moves every sampler. `auto` and
+/// `auto-soft` add nothing to one that has the title's upscaler bias.
+pub(crate) fn by_hand() -> bool {
+    matches!(mode(), Mode::Offset(v) if v != 0.0)
+}
+
 /// Updates the render-to-display width ratio used by `LARP_MIP_BIAS=auto`
 /// and `auto-soft`. Pass `Some(render_width / display_width)` while an
 /// upscaler is active, or `None` when off.
@@ -93,8 +102,8 @@ fn render_ratio() -> Option<f32> {
 fn describe(mode: Mode) -> String {
     match mode {
         Mode::Off => "off, the title's own bias".into(),
-        Mode::Auto => "auto, log2(render/display) - 1 with upscaler on, else 0".into(),
-        Mode::AutoSoft => "auto-soft, log2(render/display) with upscaler on, else 0".into(),
+        Mode::Auto => "auto, log2(render/display) - 1 with upscaler on, else 0; nothing where the title's own upscaler bias is used".into(),
+        Mode::AutoSoft => "auto-soft, log2(render/display) with upscaler on, else 0; nothing where the title's own upscaler bias is used".into(),
         Mode::Offset(v) => format!("offset {v:+.3}"),
     }
 }
@@ -113,6 +122,15 @@ pub(crate) fn offset(mode: Mode, ratio: Option<f32>) -> f32 {
         v.clamp(-MAX_OFFSET, MAX_OFFSET)
     } else {
         0.0
+    }
+}
+
+/// [`offset`] for one sampler. `biased`: it already has the title's upscaler
+/// bias, which `auto` and `auto-soft` would add a second time.
+fn offset_beside(mode: Mode, ratio: Option<f32>, biased: bool) -> f32 {
+    match mode {
+        Mode::Auto | Mode::AutoSoft if biased => 0.0,
+        _ => offset(mode, ratio),
     }
 }
 
@@ -209,18 +227,60 @@ fn stats() -> &'static Mutex<Stats> {
 }
 
 pub(crate) fn adjust_console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
-    adjust(crate::sampler::console(words))
+    adjust_beside(crate::sampler::console(words), || crate::sampler::takes_upscaler_bias(words))
 }
 
-/// The sampler the title made, with the switch's offset on its bias. Off (the
-/// default): `desc` as it came, at the cost of one `OnceLock` read.
+const SANITIZE_SWITCH: &str = "LARP_MIP_BIAS_SANITIZE";
+
+fn sanitize_asked(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+fn sanitizing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| sanitize_asked(std::env::var(SANITIZE_SWITCH).ok().as_deref()))
+}
+
+/// Replaces NaN/±Inf with `0.0` and clamps finite values to D3D12's legal
+/// `[-16.0, 15.99]` range, preserving in-range floats (including `-0.0`) bit-for-bit.
+fn sanitize_bias(bias: f32) -> f32 {
+    if !bias.is_finite() {
+        0.0
+    } else if bias < D3D12_MIP_LOD_BIAS_MIN {
+        D3D12_MIP_LOD_BIAS_MIN
+    } else if bias > D3D12_MIP_LOD_BIAS_MAX {
+        D3D12_MIP_LOD_BIAS_MAX
+    } else {
+        bias
+    }
+}
+
+pub(crate) fn static_bias(bias: f32) -> f32 {
+    if sanitizing() { sanitize_bias(bias) } else { bias }
+}
+
+/// The sampler the title made, with the anisotropic filtering asked for
+/// (`crate::sampler::filtered`), mip-bias sanitization, and the switch's
+/// offset on its bias, if it is on (it is not by default).
 pub(crate) fn adjust(desc: D3D12_SAMPLER_DESC) -> D3D12_SAMPLER_DESC {
+    adjust_beside(desc, || false)
+}
+
+/// [`adjust`], with whether `desc` already has the title's upscaler bias.
+fn adjust_beside(desc: D3D12_SAMPLER_DESC, biased: impl FnOnce() -> bool) -> D3D12_SAMPLER_DESC {
+    let mut desc = crate::sampler::filtered(desc);
+    if sanitizing() {
+        desc.MipLODBias = sanitize_bias(desc.MipLODBias);
+    }
     let mode = mode();
     if mode == Mode::Off {
         return desc;
     }
     let ratio = render_ratio();
-    let (out, verdict) = apply(desc, offset(mode, ratio));
+    let (out, verdict) = apply(desc, offset_beside(mode, ratio, biased()));
     if SUMMARISED.load(Relaxed) {
         return out;
     }
@@ -289,6 +349,27 @@ mod tests {
         assert_eq!(offset(Mode::Offset(0.5), None), 0.5);
         assert_eq!(offset(Mode::Offset(f32::NAN), None), 0.0);
         assert_eq!(offset(Mode::Off, r(720.0, 1080.0)), 0.0);
+    }
+
+    #[test]
+    fn the_curve_is_not_added_to_the_titles_own_and_a_number_is() {
+        let ratio = Some(0.5);
+        for mode in [Mode::Auto, Mode::AutoSoft] {
+            assert_eq!(offset_beside(mode, ratio, true), 0.0, "{mode:?}");
+            assert_eq!(offset_beside(mode, ratio, false), offset(mode, ratio), "{mode:?}");
+        }
+        for biased in [false, true] {
+            assert_eq!(offset_beside(Mode::Offset(0.5), ratio, biased), 0.5);
+            assert_eq!(offset_beside(Mode::Off, ratio, biased), 0.0);
+        }
+        // Performance with the title's bias in full: the curve leaves it, a
+        // number shifts it as in 0.8.1.
+        let own = D3D12_SAMPLER_DESC { MipLODBias: -2.0, ..desc(|_| ()) };
+        let with = |mode| apply(own, offset_beside(mode, ratio, true)).0.MipLODBias;
+        assert_eq!(with(Mode::Auto), -2.0);
+        assert_eq!(with(Mode::AutoSoft), -2.0);
+        assert_eq!(with(Mode::Offset(0.5)), -1.5);
+        assert_eq!(with(Mode::Offset(-0.5)), -2.5);
     }
 
     #[test]
@@ -421,5 +502,21 @@ mod tests {
         assert_eq!(render_ratio(), Some(0.5));
         set_scale(None);
         assert_eq!(render_ratio(), None);
+    }
+
+    #[test]
+    fn sanitize_bias_clamps_and_preserves_in_range_bits() {
+        assert!(sanitize_asked(None));
+        assert!(sanitize_asked(Some("1")));
+        assert!(!sanitize_asked(Some("0")));
+        assert!(!sanitize_asked(Some("off")));
+        assert_eq!(sanitize_bias(f32::NAN).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_bias(f32::INFINITY).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_bias(f32::NEG_INFINITY).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sanitize_bias(-32.0), D3D12_MIP_LOD_BIAS_MIN);
+        assert_eq!(sanitize_bias(31.996), D3D12_MIP_LOD_BIAS_MAX);
+        assert_eq!(sanitize_bias(-0.0).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(sanitize_bias(-1.5).to_bits(), (-1.5f32).to_bits());
+        assert_eq!(sanitize_bias(1.25).to_bits(), 1.25f32.to_bits());
     }
 }

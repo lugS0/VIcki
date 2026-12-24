@@ -3,7 +3,7 @@ pub(crate) mod instance;
 pub(crate) mod shortcut;
 mod desktop;
 #[cfg(not(test))]
-pub(crate) use desktop::check_desktop;
+pub(crate) use desktop::{check_desktop, prefer_software_webview};
 pub(crate) use desktop::{open, startup_error};
 pub(crate) mod checks;
 mod bus;
@@ -17,6 +17,9 @@ pub(crate) use hardware::detect;
 
 pub(crate) fn primary_display() -> Option<(u32, u32)> {
     None
+}
+pub(crate) fn displays() -> Vec<crate::displays::Screen> {
+    Vec::new()
 }
 pub(crate) use legacy_config::{accept, candidate, prior, ready};
 pub(crate) use paths::*;
@@ -57,7 +60,7 @@ pub(crate) fn host_facts(
         "installCompiler",
         "releases",
     ];
-    f.required_checks = vec!["gamefiles", "shaders", "setup"];
+    f.required_checks = vec!["gamefiles", "shaders", "shader-folder", "setup"];
     f.runner_choices = vec!["proton", "wine"];
     f.default_pins = Options::default().pins;
     f.pickers = vec![

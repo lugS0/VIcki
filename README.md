@@ -27,7 +27,7 @@ Six VODKA runs the Xbox Series version of the game on Windows x64. This independ
 | --- | --- |
 | Game | Xbox Series build `1.0.2.1` |
 | Six VODKA | See [version.toml](version.toml) for the current development version and [the changelog](CHANGELOG.md) for release notes. |
-| VODKA base | `v0.8.1` with the changes on `custom-pack` |
+| VODKA base | `v0.9.2` with the changes on `custom-pack` |
 | Windows | Windows 10 or 11 x64, the primary platform |
 | CPU | x86-64-v3 with AVX2 |
 | GPU | NVIDIA RTX or AMD Radeon RX 6000 series or newer, with at least 8 GB of VRAM and a [compatible Direct3D 12 driver](docs/installation.md#hardware-and-drivers) |

@@ -645,6 +645,36 @@ fn retire_all(ended: impl IntoIterator<Item = Ended>) {
 /// Ended views and sets waiting past which [`retire`] says so once.
 const WAITING_MOST: usize = 1 << 16;
 
+/// One late-heap inspection. Report age in list serials, without adding
+/// timestamps to every bind. Limit the sample under ORDER and query the
+/// driver's private data only after releasing the lock.
+pub(crate) fn alias_waiters(heap: usize, candidates: &std::collections::HashSet<usize>) -> Option<[u64; 5]> {
+    use windows::core::Interface;
+    let order = ORDER.try_lock().ok()?;
+    let oldest = order.live.first().copied().unwrap_or(order.serial);
+    let waiting = order.ended.len() as u64;
+    let age = order.serial.saturating_sub(oldest);
+    let mut matched = Vec::new();
+    let mut scanned = 0;
+    for (_, ended) in order.ended.iter().take(4096) {
+        let resources = match ended {
+            Ended::Kept(k) => k.staged.resource.as_slice(),
+            Ended::Set(s) => s.resources.as_slice(),
+        };
+        for resource in resources {
+            if scanned >= 4096 { break; }
+            scanned += 1;
+            if candidates.contains(&(resource.as_raw() as usize)) {
+                matched.push(resource.clone());
+            }
+        }
+        if scanned >= 4096 { break; }
+    }
+    drop(order);
+    let hits = matched.iter().filter(|r| crate::poolheap::held_heap(r) == Some(heap)).count();
+    Some([waiting, oldest, age, scanned, hits as u64])
+}
+
 /// A draw state's place in the order of lists (the module notes, "The
 /// order of lists"): its serial while it is live, 0 otherwise. Made live
 /// at its first bind of tables through lists ([`Live::begin`], before any
@@ -1027,32 +1057,91 @@ fn long_history_bounds_single_view_checks_without_missing_overlaps() {
 }
 
 /// Hashes a record's two words; and the keys of the per-list maps
-/// (`crate::host::FastMap`): pointers, addresses and small numbers, each
-/// word mixed once (no SipHash).
+/// (`crate::host::FastMap`): pointers, addresses, small numbers and byte
+/// slices hashed in 8-byte chunks (no SipHash).
 #[derive(Default)]
 pub(crate) struct KeyHasher(u64);
 
 impl Hasher for KeyHasher {
+    #[inline]
     fn finish(&self) -> u64 {
         self.0
     }
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in chunks.by_ref() {
+            let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+            self.write_u64(word);
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut tail = [0u8; 8];
+            tail[..rem.len()].copy_from_slice(rem);
+            self.write_u64(u64::from_ne_bytes(tail));
+            // Mix tail length so `[0]` and `[0, 0]` do not collide.
+            self.write_u64(rem.len() as u64);
         }
     }
+    #[inline]
     fn write_u64(&mut self, x: u64) {
         let h = (self.0 ^ x ^ (x >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         self.0 = h ^ (h >> 29);
     }
+    #[inline]
     fn write_usize(&mut self, x: usize) {
         self.write_u64(x as u64);
     }
+    #[inline]
     fn write_u32(&mut self, x: u32) {
         self.write_u64(u64::from(x));
     }
+    #[inline]
+    fn write_u16(&mut self, x: u16) {
+        self.write_u64(u64::from(x));
+    }
+    #[inline]
     fn write_u8(&mut self, x: u8) {
         self.write_u64(u64::from(x));
+    }
+    #[inline]
+    fn write_i32(&mut self, x: i32) {
+        self.write_u64(x as u32 as u64);
+    }
+    #[inline]
+    fn write_i64(&mut self, x: i64) {
+        self.write_u64(x as u64);
+    }
+    #[inline]
+    fn write_u128(&mut self, x: u128) {
+        self.write_u64(x as u64);
+        self.write_u64((x >> 64) as u64);
+    }
+}
+
+#[cfg(test)]
+mod key_hasher_tests {
+    use super::KeyHasher;
+    use std::hash::Hasher;
+
+    fn hash_bytes(bytes: &[u8]) -> u64 {
+        let mut h = KeyHasher::default();
+        h.write(bytes);
+        h.finish()
+    }
+
+    #[test]
+    fn key_hasher_chunks_bytes_and_separates_tail_lengths() {
+        let a = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(hash_bytes(&a), hash_bytes(&a));
+        assert_ne!(hash_bytes(&[0]), hash_bytes(&[0, 0]));
+        assert_ne!(hash_bytes(&[1, 2, 3, 4, 5, 6, 7, 8]), hash_bytes(&[1, 2, 3, 4, 5, 6, 7, 9]));
+        assert_ne!(hash_bytes(&a), hash_bytes(&[1, 2, 3, 4, 5, 6, 7, 8, 10]));
+        let mut h1 = KeyHasher::default();
+        h1.write_u128(0x0123_4567_89ab_cdef_fedc_ba98_7654_3210);
+        let mut h2 = KeyHasher::default();
+        h2.write_u128(0x0123_4567_89ab_cdef_fedc_ba98_7654_3211);
+        assert_ne!(h1.finish(), h2.finish());
     }
 }
 
@@ -1301,6 +1390,24 @@ const TEXTURE: u32 = 1 << 31;
 /// The table's entry `i`, if its page is made.
 fn entry_made(i: u32) -> Option<&'static Entry> {
     TABLE.made(i)
+}
+
+/// The same indexed entries as the quick path, without making a page or
+/// following an entry's revocable view pointer. Frame sets have no entry.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn prefetch_entry(r: &Record) {
+    use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+    let entry = match r.generation >> KIND_SHIFT {
+        0 => entry_made(r.i),
+        PLACED | MIP => carried_entry(r).and_then(|(i, _)| PLACED_TABLE.made(i)),
+        _ => None,
+    };
+    if let Some(entry) = entry {
+        // SAFETY: made() bounds-checks both indices and acquires a published,
+        // permanently owned page. The hint addresses the 64-byte Entry itself.
+        unsafe { _mm_prefetch::<_MM_HINT_T0>(std::ptr::from_ref(entry).cast()) };
+    }
 }
 
 /// Whether the entry key `key` answers for records of `generation`.
@@ -3566,11 +3673,41 @@ pub(crate) fn line(frames: f64) {
 }
 
 #[cfg(test)]
-pub(crate) use tests::run_isolated;
+pub(crate) use tests::{framed_test_record, indexed_test_record, run_isolated, run_isolated_with};
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn prefetch_skips_missing_pages_and_out_of_range_indices() {
+        if run_isolated("descriptor::stage::tests::prefetch_skips_missing_pages_and_out_of_range_indices") {
+            return;
+        }
+        let last = (PAGE * PAGES - 1) as u32;
+        let mut record = Record { i: last, generation: 5, carried: [0; 5] };
+        assert!(TABLE.made(last).is_none());
+        prefetch_entry(&record);
+        prefetch_entry(&Record { i: last + 1, ..record });
+        prefetch_entry(&Record { i: u32::MAX, ..record });
+        assert!(TABLE.made(last).is_none());
+        let entry = TABLE.entry(last).unwrap();
+        prefetch_entry(&record);
+        assert_eq!(entry.key.load(Relaxed), 0);
+        for kind in [PLACED, MIP] {
+            record.generation = kind << KIND_SHIFT;
+            record.carried = entry_words(&record, last, 1);
+            prefetch_entry(&record);
+            assert!(PLACED_TABLE.made(last).is_none());
+            record.carried = entry_words(&record, u32::MAX, 1);
+            prefetch_entry(&record);
+        }
+        record.carried = entry_words(&record, last, 1);
+        let placed = PLACED_TABLE.entry(last).unwrap();
+        prefetch_entry(&record);
+        assert_eq!(placed.version.load(Relaxed), 0);
+    }
 
     #[test]
     fn history_drops_whole_batches_and_bounds_range_checks() {
@@ -3607,6 +3744,23 @@ pub(super) mod tests {
         changed(addr, addr + 1);
         assert_eq!((seq(), buffer_seq()), (start + 3, buffers + 1));
         assert!(met_since(start + 2, (addr, addr + 1)));
+    }
+
+    #[test]
+    fn streaming_moves_only_overlapping_staged_answers() {
+        if run_isolated("descriptor::stage::tests::streaming_moves_only_overlapping_staged_answers") {
+            return;
+        }
+        let record = Record { i: 11, generation: 5, carried: [0; 5] };
+        put_entry(&TABLE, &RANGED, record.i, 0, 5 << 32 | 42, Some((0x20000, 0x20040)));
+        let before = (seq(), moved(), published());
+        placed_texture_changed(0x20040);
+        assert_eq!((seq(), moved(), published()), (before.0 + 1, before.1, before.2));
+        assert_eq!(quick(&record).unwrap().index, 42);
+        placed_texture_changed(0x20020);
+        assert!(quick(&record).is_none());
+        assert!(moved() > before.1);
+        assert!(met_while_made((0x20000, 0x20040), before.0, 0));
     }
 
     #[test]
@@ -4462,12 +4616,38 @@ pub(super) mod tests {
         e.key.store(key_val, Release);
     }
 
+    pub(crate) fn indexed_test_record(index: u32) -> [u64; 4] {
+        let mut words = [0u64; 4];
+        put_entry(&TABLE, &RANGED, 11, 0, 5 << 32 | u64::from(index), Some((0x30000, 0x30040)));
+        super::super::write_words_in_table(words.as_mut_ptr() as u64, 11, 5, Some([0; 5]));
+        words
+    }
+
+    /// Model the slot transfer without a D3D device. Dropping the returned
+    /// set retires the slot behind the test's Live list through the real
+    /// FrameSet::drop path. No owner can answer for it after that.
+    pub(crate) fn framed_test_record(range: (u64, u64)) -> (Arc<FrameSet>, [u64; 4]) {
+        assert!(heap().is_none());
+        let set = FrameSet::new();
+        let [i, generation] = super::super::placed_words(1, range.0);
+        let record = Record { i, generation, carried: [0; 5] };
+        let carried = Carried { index: 11, slot: 1, serial: set.serial, position: 0 };
+        {
+            let mut inner = set.inner.lock().unwrap();
+            inner.slots.push(carried.slot);
+            inner.ranges.push((range.0, range.1, carried.slot));
+        }
+        let mut words = [0u64; 4];
+        super::super::write_words_in_table(words.as_mut_ptr() as u64, i, generation, Some(carried_words(&record, &carried)));
+        (set, words)
+    }
+
     // Production table, range index, staging heap and list order are process globals.
     pub(crate) fn run_isolated(test: &str) -> bool {
         run_isolated_with(test, |_| {})
     }
 
-    fn run_isolated_with(test: &str, configure: impl FnOnce(&mut std::process::Command)) -> bool {
+    pub(crate) fn run_isolated_with(test: &str, configure: impl FnOnce(&mut std::process::Command)) -> bool {
         const CHILD: &str = "TEST_LARP_STAGE_ISOLATED";
         if std::env::var_os(CHILD).is_none() {
             use std::io::Read;

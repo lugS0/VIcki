@@ -27,7 +27,9 @@
 //! of its presenting side.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+
+pub(crate) use crate::fsrfg_proxy::{PresentUi, finish_interface, proxy, set_interface};
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12GraphicsCommandList, ID3D12Resource};
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -266,6 +268,8 @@ pub(crate) struct Context {
     pub(crate) provider: String,
     /// The card memory it took, in bytes (0: not said).
     pub(crate) memory: u64,
+    /// Swap chain this context is configured onto under AMD's proxy (0: none).
+    configured_onto: AtomicUsize,
 }
 
 // SAFETY: the runtime's handle, used under [`crate::dlssfg`]'s lock.
@@ -275,6 +279,7 @@ unsafe impl Sync for Context {}
 
 impl Drop for Context {
     fn drop(&mut self) {
+        self.pause_proxy();
         let Some(api) = ffx::api() else { return };
         // Every list of ours that named the context has run (as for NGX's
         // feature, `crate::dlssfg`). The SDK's shutdown configures the
@@ -299,8 +304,9 @@ pub(crate) struct Frame<'a> {
     /// The title's picture, in the same state; and the generated one's
     /// texture, in the state of unordered access. Each is left as it was.
     pub picture: &'a ID3D12Resource,
-    pub output: &'a ID3D12Resource,
+    pub output: Option<&'a ID3D12Resource>,
     pub size: [u32; 2],
+    pub rect: [i32; 4],
     pub format: DXGI_FORMAT,
     pub render: [u32; 2],
     /// As the title gives them to its upscaler: jitter in render pixels,
@@ -317,6 +323,8 @@ pub(crate) struct Frame<'a> {
     pub up: [f32; 3],
     pub right: [f32; 3],
     pub forward: [f32; 3],
+    /// The colour without the interface (`crate::hudless`, `LARP_FSR_HUDLESS`).
+    pub hudless: Option<&'a ID3D12Resource>,
 }
 
 impl Context {
@@ -352,7 +360,37 @@ impl Context {
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory })
+        Ok(Context { handle, size, max_render: render, next: AtomicU64::new(0), provider, memory, configured_onto: AtomicUsize::new(0) })
+    }
+
+    /// Under AMD's swap chain: turn generation off and wait for its presents
+    /// before destroying or replacing the context.
+    pub(crate) fn pause_proxy(&self) {
+        let onto = self.configured_onto.load(Relaxed);
+        if onto == 0 {
+            return;
+        }
+        let Some(api) = ffx::api() else { return };
+        crate::fsrfg_proxy::pause(self.handle, onto, self.next.load(Relaxed), |handle, onto, frame| {
+            let off = Configure {
+                header: Header::new(ffx::CONFIGURE_FRAMEGENERATION),
+                swap_chain: onto as *mut c_void,
+                present_callback: std::ptr::null(),
+                present_callback_context: std::ptr::null_mut(),
+                generation_callback: std::ptr::null(),
+                generation_callback_context: std::ptr::null_mut(),
+                enabled: false,
+                allow_async: false,
+                hudless: Resource::NONE,
+                flags: 0,
+                only_generated: false,
+                rect: [0; 4],
+                frame,
+            };
+            let mut handle = handle;
+            unsafe { (api.configure)(&mut handle, &off.header) }
+        });
+        self.configured_onto.store(0, Relaxed);
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
@@ -362,6 +400,12 @@ impl Context {
         if ffx::device_removed() {
             return Err("the host device is removed".to_owned());
         }
+        let onto = proxy();
+        let (picture, output) = match (onto, f.output) {
+            (true, _) => (self.size, self.size),
+            (false, Some(output)) => (dims(f.picture), dims(output)),
+            (false, None) => return Err("no output texture".to_owned()),
+        };
         let unfit = unfit_frame(
             self.size,
             self.max_render,
@@ -369,30 +413,45 @@ impl Context {
             f.render,
             dims(f.depth),
             dims(f.vectors),
-            dims(f.picture),
-            dims(f.output),
+            picture,
+            output,
         );
         if let Some(why) = unfit {
             return Err(format!("the frame is not given to the context: {why}"));
         }
         let frame = self.next.fetch_add(1, Relaxed);
-        let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
+        let rect = f.rect;
         let mut handle = self.handle;
+        let own_flags = if onto { 0 } else { NO_SWAP_CHAIN };
         let configure = Configure {
             header: Header::new(ffx::CONFIGURE_FRAMEGENERATION),
             swap_chain: f.swap_chain,
-            present_callback: std::ptr::null(),
+            present_callback: if onto {
+                crate::fsrfg_proxy::present_callback as *const c_void
+            } else {
+                std::ptr::null()
+            },
             present_callback_context: std::ptr::null_mut(),
-            generation_callback: std::ptr::null(),
-            generation_callback_context: std::ptr::null_mut(),
+            generation_callback: if onto {
+                crate::fsrfg_proxy::generation_callback as *const c_void
+            } else {
+                std::ptr::null()
+            },
+            generation_callback_context: if onto { self.handle } else { std::ptr::null_mut() },
             enabled: true,
             allow_async: false,
-            hudless: Resource::NONE,
-            flags: NO_SWAP_CHAIN,
+            hudless: f
+                .hudless
+                .filter(|_| !onto || crate::fsrfg_proxy::hudless_wanted())
+                .map_or(Resource::NONE, |t| ffx::resource(t, ffx::STATE_COMPUTE_READ)),
+            flags: own_flags,
             only_generated: false,
             rect,
             frame,
         };
+        if onto {
+            self.configured_onto.store(f.swap_chain as usize, Relaxed);
+        }
         // SAFETY: a context the runtime made and a description that lives
         // until the call returns.
         let result = unsafe { (api.configure)(&mut handle, &configure.header) };
@@ -402,7 +461,7 @@ impl Context {
         let prepare = Prepare {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2),
             frame,
-            flags: NO_SWAP_CHAIN,
+            flags: own_flags,
             list: list.as_raw(),
             render: f.render,
             jitter: f.jitter,
@@ -426,8 +485,9 @@ impl Context {
         if result != OK {
             return Err(format!("the preparation returned FidelityFX {result}"));
         }
+        let Some(output) = f.output.filter(|_| !onto) else { return Ok(()) };
         let mut outputs = [Resource::NONE; 4];
-        outputs[0] = ffx::resource(f.output, ffx::STATE_UNORDERED_ACCESS);
+        outputs[0] = ffx::resource(output, ffx::STATE_UNORDERED_ACCESS);
         let (transfer, luminance) = transfer_and_luminance(f.format);
         let generate = Generate {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION),

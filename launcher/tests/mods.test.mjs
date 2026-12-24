@@ -27,6 +27,102 @@ function fixture() {
 const options = { disableNativeMods: false, strictModSaves: false, modSaveNotifications: true }
 const inputs = html => html.match(/<input[^>]*>/g) ?? []
 
+test('GitHub actions are separate from switches and only available on managed files', () => {
+  const list = fixture()
+  const path = list.mods[0].path
+  const source = { repo: 'addons/test', version: '1.0' }
+  const checked = result => ({ checks: new Map([[path, { source, result }]]) })
+  const update = checked({ available: true, source, tag: '<v2>' })
+  list.updates = { [path]: source }
+  list.mods[0].shadowed = false
+  const html = renderMods(list, '', options, false, update)
+  assert.doesNotMatch(html, /data-action="mods-update"/)
+  assert.equal(html.match(/data-action="mods-install"/g).length, 1)
+  assert.match(html, /<aside class="side-card">[^]*data-action="mods-install"/)
+  assert.match(html, /data-action="mods-check"/)
+  assert.match(html, /addons\/test · 1.0/)
+  assert.match(html, /Update available: &lt;v2&gt;/)
+  assert.doesNotMatch(html, /<v2>/)
+  assert.equal(html.match(/data-action="mods-link"/g).length, 1)
+  assert.match(html, /data-path="mods\/&lt;x&gt;&amp;\.asi"/)
+  for (const label of html.match(/<label\b.*?<\/label>/gs)) assert.doesNotMatch(label, /data-action="mods-/)
+  const busy = renderMods(list, '', options, true, { ...update, progress: 'Checking…' })
+  assert.match(busy, /role="status">Checking…/)
+  for (const action of ['check', 'link']) {
+    assert.match(busy, new RegExp('data-action="mods-' + action + '"[^>]*disabled'))
+  }
+  const failed = renderMods(list, '', options, false, checked('<error>'))
+  assert.match(failed, /Check failed · &lt;error&gt;/)
+  assert.doesNotMatch(failed, /data-action="mods-update"/)
+  const current = renderMods(list, '', options, false, checked({ available: false }))
+  assert.match(current, /Up to date/)
+  assert.doesNotMatch(current, /data-action="mods-update"/)
+  const unknown = renderMods(list, '', options, false, checked({ available: null, tag: 'v2.0' }))
+  assert.match(unknown, /Latest release: v2.0/)
+  assert.doesNotMatch(unknown, /Update available|Up to date/)
+  list.updates[path] = { ...source, version: '2.0' }
+  assert.doesNotMatch(renderMods(list, '', options, false, update), /Update available|Up to date/)
+})
+
+test('blocked and unreachable repositories do not hide independent results in any locale', async () => {
+  globalThis.document = { documentElement: {} }
+  const list = fixture()
+  const errors = ['Unavailable for legal reasons (HTTP 451).', 'Cannot reach the repository host.']
+  const results = [...errors, { available: true, tag: 'v2' }, { available: null, tag: 'rolling' }]
+  const checks = new Map()
+  list.updates = {}
+  list.mods = results.map((result, i) => {
+    const path = 'mods/' + i + '.asi'
+    const source = { repo: 'owner/mod' + i, version: '1.0' }
+    list.updates[path] = source
+    checks.set(path, { source, result })
+    return { name: i + '.asi', path, folder: 'mods', enabled: true }
+  })
+  for (const [language] of LAUNCHER_LANGUAGES.slice(1)) {
+    await setLanguage(language)
+    const html = renderMods(list, '', options, false, { checks })
+    assert.equal(html.match(/class="mod-failure"/g).length, 2)
+    assert.match(html, /451/)
+    for (const error of errors) {
+      if (language !== 'en') assert.notEqual(t(error), error)
+      assert.ok(html.includes(t(error)))
+    }
+    assert.ok(html.includes(t('Update available: {0}', 'v2')))
+    assert.ok(html.includes(t('Latest release: {0}', 'rolling')))
+    assert.doesNotMatch(html, /class="mod-current"|data-action="mods-update"/)
+  }
+  await setLanguage('en')
+})
+
+test('manual checks isolate failures and discard late replies after refresh', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const { launcherScript, statements } = await import('./launcher-source.mjs')
+  const handler = statements.find(node => node.name?.text === 'checkUpdates' &&
+    node.getSourceFile().fileName === 'pages/mods.ts')
+  const sources = Object.fromEntries(['blocked', 'offline', 'new', 'unknown'].map(path =>
+    [path, { repo: 'owner/' + path, version: '1' }]))
+  const checks = new Map()
+  const app = {
+    mods: { updates: sources }, config: {}, checks, progress: '', modsRequest: 1, structuredClone, t,
+    async invoke(command, { path }) {
+      assert.equal(command, 'check_mod_update')
+      if (path === 'blocked') throw 'Unavailable for legal reasons (HTTP 451).'
+      if (path === 'offline') throw 'Cannot reach the repository host.'
+      return { source: sources[path], tag: 'v2', available: path === 'new' ? true : null }
+    },
+  }
+  runInNewContext(launcherScript(handler.getText()), app)
+  await app.checkUpdates()
+  assert.match(checks.get('blocked').result, /451/)
+  assert.match(checks.get('offline').result, /Cannot reach/)
+  assert.equal(checks.get('new').result.available, true)
+  assert.equal(checks.get('unknown').result.available, null)
+  const pending = app.checkUpdates()
+  ++app.modsRequest
+  await pending
+  assert.equal(checks.size, 0)
+})
+
 test('Mods safely renders every language and keeps file actions tied to their original paths', async () => {
   globalThis.document = { documentElement: {} }
   for (const [language] of LAUNCHER_LANGUAGES.slice(1)) {
@@ -66,7 +162,8 @@ test('the active headline excludes shadowed duplicates and conflicting native mo
   list.noMods = false
   list.mods.push({ name: '<x>&.asi', enabled: true, path: 'other/<x>&.asi', folder: 'other' })
   const html = renderMods(list, 'other', options, false)
-  assert.match(html, /<h1>1 of 3 mods are on<\/h1>/)
+  assert.match(html, /<h1[^>]*>Mod profiles<\/h1>/)
+  assert.match(html, /1 of 3 mods are on/)
   assert.match(html, /Duplicate name/)
 })
 
@@ -81,6 +178,23 @@ test('busy state prevents changes but leaves browsing and refresh available', ()
   assert.match(renderMods({ ...list, vise: null, mods: [] }, '', options, false), /No native mods found/)
 })
 
+test('mod profile buttons escape names, highlight one selection and respect locks', () => {
+  const profiles = { active: 'Free "Roam" <x>', saved: ['Default', 'Patrol'], pending: false }
+  const html = renderMods({ ...fixture(), profiles }, '', options, false)
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 1)
+  assert.ok(html.indexOf('>Default<') < html.indexOf('>Patrol<'))
+  assert.match(html, /data-name="Free &quot;Roam&quot; &lt;x&gt;"/)
+  assert.doesNotMatch(html, /<x>/)
+  assert.match(html, /data-action="mods-rename"/)
+  assert.match(html, /data-action="mods-delete"/)
+  const buttons = renderMods({ ...fixture(), profiles }, '', options, true)
+    .match(/<button[^>]*data-action="mods-(?:select|new|rename|delete)"[^>]*>/g)
+  assert.equal(buttons.length, 6)
+  assert.ok(buttons.every(b => b.includes('disabled')))
+  const empty = renderMods({ ...fixture(), mods: [] }, '', options, false)
+  assert.doesNotMatch(empty, /mods-delete|mods-rename/)
+})
+
 const packages = ['agility', 'sdl', 'dlss', 'dlss-int8', 'dlss-rr', 'dlss-latewarp', 'streamline', 'mfg', 'fsr', 'xess']
   .map(id => ({ id, status: 'Verified' }))
 const settings = { upscaler: 'default', generator: 'default', generation: 'off', int8: false, rr: 'off', unlocker: false, frameWarp: 'off' }
@@ -91,7 +205,7 @@ test('only recommend packages needed by the selected GPU and features', () => {
   assert.deepEqual(plan(0x8086, { upscaler: 'xess' }), ['agility', 'sdl', 'xess'])
   assert.deepEqual(plan(0x10de, { upscaler: 'off' }), ['agility', 'sdl'])
   assert.deepEqual(plan(0x10de, { rr: 'on', int8: true, frameWarp: 'on', generation: '3x', unlocker: true }, 'ada'),
-    ['agility', 'sdl', 'dlss', 'dlss-int8', 'dlss-rr', 'streamline', 'mfg'])
+    ['agility', 'sdl', 'dlss', 'dlss-int8', 'dlss-rr', 'dlss-latewarp', 'streamline', 'mfg'])
   assert.equal(vendor({ vendorId: 0x1002, gpu: 'NVIDIA' }), 'amd')
   assert.equal(vendor({ gpu: 'Intel Arc' }), 'intel')
   assert.equal(vendor(), 'unknown')
@@ -122,56 +236,38 @@ test('DLSS providers and openNR warnings track the selected generation path, inc
 })
 
 // The same table as dlss_fg_runtime in the launcher backend.
-test('a launch loads the RTX 20/30 hook while frame generation is off or FSR generates', () => {
-  const hooks = (arch, cases) => {
-    for (const [multiplier, generator, neural, expected] of cases) {
-      const label = [arch, multiplier, generator, neural].join('/')
-      assert.equal(launchHook(arch, false, multiplier, generator, neural), expected, label)
-    }
-  }
-  for (const arch of ['turing', 'rtx20', 'ampere', 'rtx30']) {
-    hooks(arch, [
-      ['off', 'default', false, 'unlocker'], ['default', 'dlss', false, 'unlocker'], ['2x', 'dlss', false, 'unlocker'],
-      ['2x', 'fsr', false, 'unlocker'], ['off', 'xess', false, 'unlocker'], ['2x', 'xess', false, 'none'],
-      // openNR keeps it out until DLSS frame generation is saved. Auto is DLSS here.
-      ['off', 'default', true, 'none'], ['off', 'dlss', true, 'none'], ['2x', 'fsr', true, 'none'],
-      ['2x', 'dlss', true, 'unlocker'], ['3x', 'default', true, 'unlocker'],
-    ])
-    for (const neural of [true, false]) {
-      for (const multiplier of ['off', '2x']) {
-        for (const generator of ['default', 'dlss', 'fsr']) {
-          assert.equal(launchHook(arch, true, multiplier, generator, neural), 'int8', 'openNR does not pause with INT8')
+test('RTX 20/30 load the unlocker only for active DLSS, while INT8 stays available', () => {
+  for (const arch of ['turing', 'rtx20', 'ampere', 'rtx30', 'ada', 'rtx40', 'blackwell', 'rtx50', 'rdna3', undefined]) {
+    const older = ['turing', 'rtx20', 'ampere', 'rtx30'].includes(arch)
+    for (const generator of ['default', 'dlss', 'fsr', 'xess']) {
+      for (const rate of ['off', 'default', '2x', '3x', '4x']) {
+        const active = !['off', 'default'].includes(rate)
+        const dlss = active && ['dlss', 'default'].includes(generator)
+        const unlock = dlss && (older || (['ada', 'rtx40'].includes(arch) && rate !== '2x'))
+        for (const int8 of [true, false]) {
+          const expected = int8 && older && !(active && generator === 'xess') ? 'int8' : unlock ? 'unlocker' : 'none'
+          assert.equal(launchHook(arch, int8, rate, generator), expected, [arch, generator, rate, int8].join('/'))
         }
       }
-      assert.equal(launchHook(arch, true, '2x', 'xess', neural), 'none')
     }
-  }
-  for (const arch of ['ada', 'rtx40']) {
-    hooks(arch, [
-      ['off', 'dlss', false, 'none'], ['2x', 'dlss', false, 'none'], ['3x', 'dlss', false, 'unlocker'],
-      ['4x', 'default', true, 'unlocker'], ['4x', 'fsr', false, 'none'],
-    ])
-  }
-  for (const arch of ['blackwell', 'rtx50', 'rdna3', undefined]) {
-    for (const multiplier of ['off', '2x', '4x']) assert.equal(launchHook(arch, false, multiplier), 'none')
   }
 })
 
-test('the plan installs what a standby hook needs for the live switch in F10', () => {
+test('only the INT8 proxy needs standby packages', () => {
   const fg = ['streamline', 'mfg', 'dlss-int8', 'xess']
   const plan = (arch, overrides, vendorId = 0x10de) => runtimePlan(packages, { vendorId, arch },
     { ...settings, upscaler: 'fsr', unlocker: true, ...overrides }).recommended.map(pkg => pkg.id).filter(id => fg.includes(id))
   for (const arch of ['turing', 'ampere']) {
     for (const generation of ['off', 'default']) {
-      assert.deepEqual(plan(arch, { generation }), ['streamline', 'mfg'], generation)
+      assert.deepEqual(plan(arch, { generation }), [], generation)
       assert.deepEqual(plan(arch, { generation, unlocker: false }), [])
-      assert.deepEqual(plan(arch, { generation, customUnlocker: true }), ['streamline'])
+      assert.deepEqual(plan(arch, { generation, customUnlocker: true }), [])
       assert.deepEqual(plan(arch, { generation, neuralRendering: true }), [])
       for (const unlocker of [true, false]) {
         assert.deepEqual(plan(arch, { generation, int8: true, neuralRendering: true, unlocker }), ['dlss-int8', 'streamline'])
       }
     }
-    assert.deepEqual(plan(arch, { generation: '2x', generator: 'fsr' }), ['streamline', 'mfg'])
+    assert.deepEqual(plan(arch, { generation: '2x', generator: 'fsr' }), [])
     assert.deepEqual(plan(arch, { generation: '2x', neuralRendering: true }), ['streamline', 'mfg'])
     // Streamline stays out of an XeSS run.
     assert.deepEqual(plan(arch, { generation: '2x', generator: 'xess' }), ['xess'])
@@ -209,4 +305,13 @@ test('DLSS frame generation alone does not install the DLSS upscaling package', 
     assert.equal(ids.includes('streamline'), true)
     assert.equal(ids.includes('dlss'), ['dlss', 'default'].includes(upscaler))
   }
+})
+
+test('interrupted switches offer recovery instead of overwriting either profile', () => {
+  const profiles = { active: 'Patrol', saved: ['Default'], pending: true }
+  const html = renderMods({ ...fixture(), profiles }, '', { ...options, disableNativeMods: true }, false)
+  assert.match(html, /data-action="mods-restore"/)
+  assert.doesNotMatch(html, /data-action="mods-(delete|select|new)"/)
+  const deleted = renderMods({ ...fixture(), profiles: { active: 'Default', saved: [] } }, '', options, false)
+  assert.doesNotMatch(deleted, /Patrol|data-action="mods-delete"/)
 })

@@ -5,7 +5,7 @@
 | Field | Example | Meaning |
 | --- | --- | --- |
 | `project.version` | `1.0.0-rc.1` | Six release candidate 1. This is the version built into both programs. |
-| `upstream.version` | `0.8.1` | Last integrated upstream VODKA base. Change it when integrating a new base. |
+| `upstream.version` | `0.9.2` | Last integrated upstream VODKA base. Change it when integrating a new base. |
 | `compatibility.game` | `1.0.2.1` | Target game build. Changing this field alone cannot add support for another build. |
 
 Use a major bump for incompatible public interface or configuration changes, a minor bump for compatible features and a patch bump for compatible fixes. Use `-beta.N` for testing and `-rc.N` for release candidates. The stable release drops the suffix. An upstream merge can land independently of the Six release number.

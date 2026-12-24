@@ -24,9 +24,11 @@
 pub mod callhook;
 mod console_insn;
 mod crash;
+mod frame_batch_take;
 mod parachute_guard;
+mod script_guard;
+mod script_report;
 mod detour;
-pub mod ps5_rumble;
 pub mod vehicle_notch;
 mod hooks;
 pub mod prepare;
@@ -43,12 +45,16 @@ mod tls_watch;
 mod windows;
 
 pub use crash::{
-    locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
-    report_unhandled_crashes, PsoContext, PsoPhase, PsoKind, PsoStage, with_pso_context,
+    card_wait_from, locate, log_crash, log_crashes_to, note_title_output, print_crash, report_crashes, report_unhandled,
+    report_unhandled_crashes, save_crash, PsoContext, PsoPhase, PsoKind, PsoStage, with_pso_context,
 };
+pub use frame_batch_take::enable_frame_batch_take;
 pub use parachute_guard::enable_parachute_guard;
+pub mod ps5_rumble;
+pub use script_guard::{enable_script_guard, script_guard_notice};
+pub use script_report::report_script_faults;
 pub use after::call_after;
-pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
+pub use detour::{DetourError, absolute_jump, call_site, call_stub, detour, jmp_site, jump_site, jump_stub, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};
@@ -57,7 +63,7 @@ pub use resolve::{ImportResolver, Provenance, Resolution};
 pub use stacks::{dump_stacks, dump_stacks_on_schedule};
 pub use threads::disable_thread_calls;
 pub use thunks::UnimplementedPolicy;
-pub use tls::{near as alloc_near, title_tls_index};
+pub use tls::{near as alloc_near, title_tls_block, title_tls_index};
 #[cfg(feature = "diagnostics")]
 pub use tls_watch::{TlsWatchCounts, tls_watch_counts};
 pub use windows::{

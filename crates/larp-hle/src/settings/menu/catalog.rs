@@ -218,6 +218,9 @@ options! {
             .when(|v| v("upscaler") > 0.0 && v("upscaler_sharpening") > 0.0),
         "ray_reconstruction" => row("Ray Reconstruction",
             "Uses DLSS to clean up noise in ray-traced reflections and shadows. Uses more VRAM."),
+        "raw_reflections" => row("Raw reflections",
+            "Sharper, fuller reflections, especially on water. Costs some FPS. If they fail, most of that stays until a restart. Needs DLSS with Ray Reconstruction, and both stay on while raw reflections run.")
+            .when(|v| v("upscaler") == 1.0 && v("ray_reconstruction") > 0.0),
     }
     SMOOTHNESS("Smoothness and response") {
         "frame_generation" => row("Frame generation",
@@ -232,11 +235,22 @@ options! {
         "frame_warp" => row("Reflex Frame Warp",
             "Experimental. Shifts each frame to your latest aim. Needs an RTX GPU and an upscaler. Works with DLSS \
              frame generation or with frame generation off."),
+        "frame_pacing" => row("Smooth frame pacing",
+            "Keeps frames evenly spaced when the game runs below the frame rate limit. May add a little input delay."),
     }
     DETAIL("Detail") {
         "texture_detail" => row("Texture quality",
             "Lower this first if you run out of VRAM. Each step down halves the resolution of streamed textures.")
             .reverse(),
+        "texture_sharpness" => row("Texture sharpness",
+            "Sharp keeps fine texture detail when upscaling. Choose Soft if metal grating or fabric shimmers. Applies \
+             after a restart.")
+            .reverse(),
+        "anisotropic_filtering" => row("16x anisotropic filtering",
+            "Keeps roads, floors and walls sharp when seen at a low angle. Off uses the game's own, lower levels. Applies \
+             after a restart, which prepares some shaders again."),
+        "full_reflections" => row("Full-detail reflections",
+            "Reflections in water and glass look sharper. Costs some FPS. Applies after a restart."),
         "draw_scale" => row("Draw distance",
             "How far away objects and grass keep their detail. Below 100%, the game also hides more small objects.")
             .slider(),
@@ -247,6 +261,8 @@ options! {
     EFFECTS("Effects") {
         "motion_blur" => row("Motion blur", "Blurs fast movement."),
         "depth_of_field" => row("Depth of field", "Blurs whatever is outside the camera's focus, mostly in cutscenes."),
+        "color_filter" => row("Colour filter",
+            "Reduces the yellow cast in the picture. 0% leaves it unchanged; 100% gives the strongest correction.").slider(),
         "vignette" => row("Vignette", "Darkens the corners of the screen."),
         "aim_vignette" => row("Aim and speed vignette", "Darkens the corners while you aim or drive fast."),
         "dark_edges" => row("Dark screen edges",
@@ -262,6 +278,30 @@ options! {
         "neural_rendering_scale" => row("Neural Rendering resolution",
             "Lower values reduce GPU work and soften fine detail. Your display resolution stays the same.")
             .slider().when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_passes" => row("Neural Rendering passes",
+            "Extra passes cost GPU time and VRAM. Cards with 8 GB or low available memory run at 1x even when you choose 2x or 3x.")
+            .when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_style" => row("Neural Rendering style",
+            "Natural keeps the game's exposure and colours. Standard and cinematic add stronger contrast and shadow darkening.")
+            .when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_strength" => row("Neural Rendering strength",
+            "Blends the neural picture with the game's own picture in linear light. Lower values keep more of the original lighting.")
+            .slider().when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_detail" => row("Neural Rendering detail",
+            "Fine surface detail and micro-contrast added by DLSS 5. Lower values reduce sharpening without lowering resolution.")
+            .slider().when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_local_tone" => row("Neural Rendering local tone",
+            "Local contrast and tone mapping strength applied by DLSS 5 (default 0%). Updates live without recreating the model.")
+            .slider().when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_skin_detail" => row("Neural Rendering skin detail",
+            "Detail strength on character skin: Auto follows the model default, or set 0% to 100% live without recreating the model.")
+            .when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_auto_mask" => row("Neural Rendering auto mask",
+            "Lets DLSS 5 automatically mask characters and foreground elements (default on). Updates live.")
+            .when(|v| v("neural_rendering") > 0.0),
+        "neural_rendering_preset" => row("Neural Rendering preset",
+            "Model variant: Auto lets the driver choose, A is the main model, and B is the lighter, faster model.")
+            .when(|v| v("neural_rendering") > 0.0),
     }
     SCREEN("Screen") {
         "display_mode" => row("Display mode", "Alt+Enter switches between them while you play."),
@@ -284,19 +324,25 @@ options! {
     }
     CAMERA("Camera") {
         "first_person" => row("First-person view",
-            "Shows your character's view on foot and in vehicles. F7 switches views while you play. \
+            "Shows your character's view on foot and in vehicles. \
              Requires game version 1.0.2.1."),
         "first_person_fov" => row("First-person field of view",
             "How wide the view is, measured horizontally at 16:9. Zoom still works.")
             .slider().when(|v| v("first_person") > 0.0),
     }
     OVERLAYS("Overlays") {
+        "menu_key" => row("Settings menu key", "Open or close settings. Reset to restore F10."),
+        "first_person_key" => row("First-person key", "Choose Off to free F7 for another action."),
+        "perf_overlay" => row("Performance overlay",
+            "Show a compact frame rate display or detailed performance statistics."),
         "panel_scale" => row("Performance overlay size",
             "Size of the F9 overlay. Large sizes shrink to fit your screen.").slider(),
         "panel_position" => row("Performance overlay position",
             "Choose which corner of the screen shows F9."),
+        "panel_key" => row("Performance overlay key",
+            "Keyboard shortcut that shows or hides the performance overlay."),
         "menu_scale" => row("Settings menu size",
-            "Resize the F10 menu and its text. The menu stays centered.").slider(),
+            "Resize the settings menu and its text. The menu stays centered.").slider(),
         "overlay_opacity" => row("Overlay opacity",
             "Lower values show more of the game behind F9, F10 and notices. Text stays solid.").slider(),
         "perf_alerts" => row("Performance alerts",
@@ -472,6 +518,15 @@ pub(super) fn words(key: &str) -> Words {
 
 pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
     Cow::Borrowed(match (key, text) {
+        ("panel_key", "pageup") => "Page Up",
+        ("panel_key", "pagedown") => "Page Down",
+        ("panel_key", "scrolllock") => "Scroll Lock",
+        ("panel_key", "printscreen") => "Print Screen",
+        ("panel_key" | "menu_key" | "first_person_key", name) => {
+            let mut label = name.to_owned();
+            label[..1].make_ascii_uppercase();
+            return label.into();
+        }
         ("panel_position", "top-left") => "Top left",
         ("panel_position", "top-right") => "Top right",
         ("panel_position", "bottom-left") => "Bottom left",
@@ -500,6 +555,7 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         (_, "off") => "Off",
         (_, "on") => "On",
         (_, "boost") => "Boost",
+        (_, "simple") => "Simple",
         (_, "full") => "Full",
         (_, "native") => "Native",
         (_, "ultra quality") => "Ultra quality",
@@ -509,6 +565,9 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         (_, "ultra performance") => "Ultra performance",
         (_, "borderless") => "Borderless",
         (_, "windowed") => "Windowed",
+        ("neural_rendering_style", "natural") => "Natural",
+        ("neural_rendering_style", "standard") => "Standard",
+        ("neural_rendering_style", "cinematic") => "Cinematic",
         (_, "linear") => "Linear",
         (_, "quadratic") => "Quadratic",
         (_, "auto") => "Auto",
@@ -531,6 +590,10 @@ pub(super) fn kind(def: &Setting) -> Kind {
 
 pub(super) fn order(def: &Setting) -> Vec<usize> {
     let mut indices: Vec<_> = (0..def.choices.len()).collect();
+    // Identifiers follow launcher order, not numeric magnitude.
+    if matches!(def.key, "neural_rendering_style" | "panel_key" | "menu_key" | "first_person_key") {
+        return indices;
+    }
     indices.sort_unstable_by(|&a, &b| def.choices[a].value.total_cmp(&def.choices[b].value));
     if entry(def.key).is_some_and(|e| e.descending) {
         indices.reverse();
@@ -592,6 +655,7 @@ mod tests {
                 assert!(labels.insert(label), "duplicate {label} in {tab:?}");
             }
         }
+        expected.retain(|item| !matches!(item, Item::Option(key) if key.starts_with("controller_")));
         assert!(expected.is_empty(), "missing rows: {expected:?}");
     }
 
@@ -660,6 +724,17 @@ mod tests {
                     value
                 });
                 assert_eq!(shown, (value > 0.0) == shown_when_on, "{key} with {parent} = {value}");
+            }
+        }
+        // Only DLSS has Ray Reconstruction, so other cards never see it.
+        for upscaler in [0.0, 1.0, 2.0, 3.0] {
+            for reconstruction in [0.0, 1.0] {
+                let shown = relevant("raw_reflections", &|key| match key {
+                    "upscaler" => upscaler,
+                    "ray_reconstruction" => reconstruction,
+                    _ => panic!("unexpected dependency {key}"),
+                });
+                assert_eq!(shown, upscaler == 1.0 && reconstruction == 1.0);
             }
         }
         for upscaler in [0.0, 1.0, 2.0, 3.0] {

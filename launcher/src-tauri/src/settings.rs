@@ -25,6 +25,7 @@ pub struct Definition {
     default_detail: Option<&'static str>,
     advanced: bool,
     launch_only: bool,
+    in_profiles: bool,
 }
 
 fn launcher_settings() -> impl Iterator<Item = &'static title::Setting> {
@@ -41,6 +42,7 @@ pub fn definitions() -> Vec<Definition> {
             default_detail: def.target.layer_default(),
             advanced: def.page == Page::Untested,
             launch_only: def.at_launch(),
+            in_profiles: def.in_profiles(),
         })
         .collect()
 }
@@ -58,16 +60,7 @@ fn parse_value(def: &title::Setting, value: &str) -> Option<&'static str> {
     if def.is_default_value(value) {
         return Some(DEFAULT);
     }
-    def.choices
-        .iter()
-        .find(|choice| choice.text.eq_ignore_ascii_case(value))
-        .or_else(|| {
-            let number = value.parse::<f64>().ok()?;
-            def.choices
-                .iter()
-                .find(|choice| (choice.value - number).abs() < 1e-4)
-        })
-        .map(|choice| choice.text)
+    def.choice_index(value).map(|i| def.choices[i].text)
 }
 
 pub(crate) fn parse(text: &str) -> Values {
@@ -245,6 +238,13 @@ fn rewrite(text: &str, changes: &Values) -> Result<String> {
         ensure!(valid_choice(def, value), "Invalid value for {}", def.label);
     }
 
+    if changes.contains_key("menu_key") || changes.contains_key("panel_key") {
+        let mut values = parse(text);
+        values.extend(changes.clone());
+        if let Some(menu) = values.get("menu_key").filter(|v| v.as_str() != DEFAULT) {
+            ensure!(values.get("panel_key") != Some(menu), "That key is already in use.");
+        }
+    }
     let source = text.trim_start_matches('\u{feff}');
     let bom = &text[..text.len() - source.len()];
     let newline = if source.contains("\r\n") || source.is_empty() {
@@ -313,7 +313,7 @@ fn rewrite(text: &str, changes: &Values) -> Result<String> {
         }
     }
 
-    for (page, section) in [(Page::Picture, "picture"), (Page::Untested, "untested")] {
+    for (page, section) in [(Page::Picture, "picture"), (Page::Controller, "controller"), (Page::Untested, "untested")] {
         let additions: Vec<_> = launcher_settings()
             .filter_map(|def| {
                 let value = changes.get(def.key)?;
@@ -353,13 +353,32 @@ fn rewrite(text: &str, changes: &Values) -> Result<String> {
     Ok(format!("{bom}{}{newline}", out.join(newline)))
 }
 
+/// Whether profiles carry the setting of this key: see `Setting::in_profiles`.
+pub(crate) fn in_profiles(key: &str) -> bool {
+    SETTINGS.iter().find(|def| def.key == key).is_none_or(|def| def.in_profiles())
+}
+
 pub(crate) fn apply_profile(text: &str, values: &Values) -> Result<String> {
     let mut changes: Values = launcher_settings()
-        .filter(|def| !def.at_launch())
+        .filter(|def| !def.at_launch() && def.in_profiles())
         .map(|def| (def.key.to_owned(), DEFAULT.to_owned()))
         .collect();
-    changes.extend(values.clone());
+    changes.extend(values.iter().filter(|(key, _)| in_profiles(key)).map(|(key, value)| (key.clone(), value.clone())));
     rewrite(text, &changes)
+}
+
+/// A manually supplied mode, including explicit default, wins over the old switch.
+pub(crate) fn migrate_overlay(data_dir: &Path) -> Result<()> {
+    let path = path(data_dir);
+    let before = read_optional(&path)?;
+    if before.trim_start_matches('\u{feff}').lines().filter_map(entry).any(|(k, _)| k == "perf_overlay") {
+        return Ok(());
+    }
+    let after = rewrite(&before, &Values::from([("perf_overlay".into(), "full".into())]))?;
+    persist_staged(stage_write(&path, after.as_bytes())?, &path, || {
+        ensure!(read_optional(&path)? == before, "Settings changed during migration");
+        Ok(())
+    })
 }
 
 pub fn save(data_dir: &Path, changes: &Values) -> Result<Values> {
@@ -402,6 +421,16 @@ fn save_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_is_told_which_settings_profiles_carry() {
+        let told = serde_json::to_value(definitions()).unwrap();
+        let of = |key: &str| told.as_array().unwrap().iter().find(|def| def["key"] == key).unwrap()["inProfiles"].clone();
+        assert_eq!((of("frame_rate"), of("controller_speaker"), of("controller_remap_cross")), (true.into(), false.into(), false.into()));
+        for def in told.as_array().unwrap() {
+            assert_eq!(def["inProfiles"], in_profiles(def["key"].as_str().unwrap()), "{}", def["key"]);
+        }
+    }
 
     #[test]
     fn reads_and_rewrites_bom_prefixed_first_ini_key() {
@@ -505,6 +534,42 @@ mod tests {
     }
 
     #[test]
+    fn shortcuts_refuse_both_collision_directions_and_an_empty_menu() {
+        for (key, value, before) in [
+            ("menu_key", "f1", "panel_key = F1"),
+            ("panel_key", "f1", "menu_key = F1"),
+            ("menu_key", "off", ""),
+        ] {
+            assert!(rewrite(before, &Values::from([(key.into(), value.into())])).is_err());
+        }
+        let values = Values::from([
+            ("menu_key".into(), "f1".into()), ("panel_key".into(), "f2".into()),
+            ("first_person_key".into(), "off".into()),
+        ]);
+        assert_eq!(parse(&rewrite("", &values).unwrap()), values);
+    }
+
+    #[test]
+    fn panel_key_shares_the_runtime_choices_and_reserves_f10() {
+        let def = definitions().into_iter().find(|d| d.key == "panel_key").unwrap();
+        assert_eq!(def.default_detail, Some("f9"));
+        assert!(!def.launch_only && !def.advanced);
+        assert_eq!(def.choices.len(), 20);
+        for choice in def.choices {
+            let changes = Values::from([("panel_key".into(), choice.into())]);
+            let saved = rewrite("", &changes).unwrap();
+            assert!(saved.contains("[picture]"));
+            assert_eq!(parse(&saved), changes);
+        }
+        assert_eq!(parse("panel_key = PgUp")["panel_key"], "pageup");
+        assert_eq!(parse("panel_key = Disabled")["panel_key"], "off");
+        for invalid in ["f10", "F10", "121"] {
+            assert!(parse(&format!("panel_key = {invalid}")).is_empty());
+            assert!(rewrite("", &Values::from([("panel_key".into(), invalid.into())])).is_err());
+        }
+    }
+
+    #[test]
     fn first_person_fov_has_a_distinct_default_and_preserves_camera_mode() {
         let key = "first_person_fov";
         let def = definitions().into_iter().find(|d| d.key == key).unwrap();
@@ -519,6 +584,26 @@ mod tests {
         }
         for invalid in ["69", "121", "90.5", "NaN"] {
             assert!(rewrite(text, &change(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn neural_tuning_choices_round_trip_without_changing_other_preferences() {
+        let defs = definitions();
+        let controls: Vec<_> = defs.iter().filter(|d| d.key.starts_with("neural_rendering_")).collect();
+        assert_eq!(controls.len(), 9);
+        let existing = "[picture]\nframe_rate = 120\n; keep\n";
+        for def in controls {
+            assert!(!def.advanced && !def.launch_only);
+            let edit = |value: &str| Values::from([(def.key.into(), value.into())]);
+            for choice in &def.choices {
+                let saved = rewrite(existing, &edit(choice)).unwrap();
+                assert_eq!(parse(&saved)[def.key], *choice);
+                let reset = rewrite(&saved, &edit(DEFAULT)).unwrap();
+                assert!(!parse(&reset).contains_key(def.key));
+                assert!(reset.contains("frame_rate = 120") && reset.contains("; keep"));
+            }
+            assert!(rewrite(existing, &edit("invalid")).is_err());
         }
     }
 
@@ -542,6 +627,24 @@ mod tests {
         for (key, invalid) in [(warp, "boost"), (scale, "20%")] {
             assert!(rewrite("", &Values::from([(key.into(), invalid.into())])).is_err());
         }
+    }
+
+    #[test]
+    fn controller_buttons_are_saved_in_their_own_section() {
+        let key = "controller_remap_cross";
+        let edge = "controller_edge_left_paddle";
+        for name in [key, edge] {
+            let def = definitions().into_iter().find(|d| d.key == name).unwrap();
+            assert!(!def.advanced && !def.launch_only, "{name}");
+        }
+        let changes = Values::from([(key.into(), "triangle / Y".into()), (edge.into(), "cross".into())]);
+        let text = rewrite("[picture]\nframe_rate = 120\n", &changes).unwrap();
+        let (picture, controller) = text.split_once("[controller]").unwrap();
+        assert!(picture.starts_with("[picture]\nframe_rate = 120\n") && !picture.contains("controller_"), "{text}");
+        assert!(controller.contains("controller_remap_cross = triangle / Y") && controller.contains("controller_edge_left_paddle = cross"));
+        assert_eq!(parse(&text)[key], "triangle / Y");
+        let reset = rewrite(&text, &Values::from([(key.into(), DEFAULT.into())])).unwrap();
+        assert!(!parse(&reset).contains_key(key) && parse(&reset)[edge] == "cross");
     }
 
     #[test]
@@ -671,19 +774,28 @@ mod tests {
     }
 
     #[test]
-    fn screen_effect_toggles_round_trip_through_settings_ini() {
+    fn screen_effects_round_trip_through_settings_ini() {
         let temp = tempfile::tempdir().unwrap();
         let edits = Values::from([
             ("depth_of_field".into(), "off".into()),
+            ("color_filter".into(), "75%".into()),
             ("vignette".into(), "off".into()),
             ("aim_vignette".into(), "off".into()),
             ("dark_edges".into(), "off".into()),
             ("heat_haze".into(), "off".into()),
         ]);
         let loaded = save(temp.path(), &edits).unwrap();
-        for key in ["depth_of_field", "vignette", "aim_vignette", "dark_edges", "heat_haze"] {
-            assert_eq!(loaded.get(key).map(String::as_str), Some("off"), "{key}");
-        }
-        assert!(rewrite("", &Values::from([("resolution".into(), "1920x1080".into())])).is_err());
+        assert_eq!(loaded, edits);
+        let filter = definitions()
+            .into_iter()
+            .find(|d| d.key == "color_filter")
+            .unwrap();
+        assert_eq!(filter.default_detail, Some("0%"));
+        assert!(
+            rewrite("", &Values::from([("color_filter".into(), "80%".into())])).is_err()
+        );
+        assert!(
+            rewrite("", &Values::from([("resolution".into(), "1920x1080".into())])).is_err()
+        );
     }
 }

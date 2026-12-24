@@ -5,7 +5,8 @@
 //! not start, the pads come from XInput (`super::host`). The keyboard is
 //! read as with XInput (`host::keys`).
 //!
-//! One thread owns SDL. It starts it, then every [`TICK`] updates the pads,
+//! One thread owns SDL. It starts it, then every [`TICK`] ([`IDLE_TICK`] while
+//! no pad is open) updates the pads,
 //! opens those that came and closes those that went, writes each slot's
 //! state into a snapshot, and applies the motor speeds the title asked for.
 //! [`Sdl::pad`] reads the snapshot and never calls SDL. Pads take the lowest
@@ -38,7 +39,8 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    TranslateMessage,
 };
 
 use super::{
@@ -50,6 +52,8 @@ use super::{
 /// a snapshot is at most this much older than SDL's state when a poll
 /// reads it.
 const TICK: Duration = Duration::from_millis(1);
+/// The period while no pad is open: only a pad coming is looked for then.
+const IDLE_TICK: Duration = Duration::from_millis(16);
 /// How long the hub's start waits for SDL to start before it gives up on it.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// SDL runs a rumble for a duration; the title, as XInput, sets a speed
@@ -105,8 +109,8 @@ const HINTS: [(&CStr, &CStr); 3] = [
 /// Hints that keep SDL away from Sony's pads (its HIDAPI drivers and its
 /// gamepad list), so the layer's own HID reader (`playstation.rs`) owns them:
 /// only that reader sends the title's adaptive-trigger effects, light bar and
-/// PS5 rumble. SDL would otherwise read them first and the HID reader would
-/// stand aside (larpcity/larp's docs: "Not with SDL3.dll").
+/// PS5 rumble. If SDL still lists a PlayStation pad, Auto and Both defer to
+/// SDL while Native prefers a reporting HID pad.
 const PS_TO_HID_HINTS: [(&CStr, &CStr); 3] = [
     (c"SDL_JOYSTICK_HIDAPI_PS4", c"0"),
     (c"SDL_JOYSTICK_HIDAPI_PS5", c"0"),
@@ -367,7 +371,9 @@ fn sdl() -> Result<(Api, String), String> {
             for (name, value) in PS_TO_HID_HINTS {
                 (api.set_hint)(name.as_ptr(), value.as_ptr());
             }
-            tracing::info!("host pads: PlayStation pads left to the HID reader (adaptive triggers, light bar, rumble). LARP_DS_SDL=1 selects SDL in Auto or Both mode only");
+            tracing::info!(
+                "host pads: asked SDL to leave PlayStation pads to the HID reader (adaptive triggers, light bar, rumble). LARP_DS_SDL=1 selects SDL in Auto or Both mode only"
+            );
         }
         if !(api.init)(SDL_INIT_GAMEPAD) {
             let why = api.error();
@@ -470,6 +476,39 @@ struct Thread<'a> {
     refused: Vec<u32>,
     /// SDL refused a rumble (said once).
     rumble_refused: bool,
+    /// Whether SDL lists any non-refused gamepad (false allows 250 ms idle backoff).
+    listed: bool,
+}
+
+    // (IDLE_TICK is defined at the top of the module.)
+const IDLE_BACKOFF_VAR: &str = "LARP_IDLE_BACKOFF";
+
+fn idle_backoff_on(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "no")
+    )
+}
+
+fn idle_backoff() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| idle_backoff_on(std::env::var(IDLE_BACKOFF_VAR).ok().as_deref()))
+}
+
+fn no_pad(listed: bool, open: bool) -> bool {
+    !listed && !open
+}
+
+fn wait_for_message(timeout: Duration) {
+    let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+    // SAFETY: waits for any queued message or timeout on the SDL thread.
+    unsafe {
+        MsgWaitForMultipleObjects(0, std::ptr::null(), 0, ms, QS_ALLINPUT);
+    }
+}
+
+fn period<T>(pads: &[Option<T>]) -> Duration {
+    if pads.iter().any(Option::is_some) { TICK } else { IDLE_TICK }
 }
 
 /// The thread that owns SDL: starts it, tells `ready` how it went, then
@@ -489,6 +528,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         changes: [0; PADS],
         refused: Vec::new(),
         rumble_refused: false,
+        listed: true,
     };
     // The first poll sees the pads there are.
     thread.tick();
@@ -496,13 +536,21 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         thread.stop();
         return;
     }
+    let backoff = idle_backoff();
     loop {
-        std::thread::sleep(TICK);
+        if backoff && thread.idle() {
+            wait_for_message(IDLE_TICK);
+        } else {
+            std::thread::sleep(period(&thread.pads));
+        }
         thread.tick();
     }
 }
 
 impl Thread<'_> {
+    fn idle(&self) -> bool {
+        no_pad(self.listed, self.pads.iter().any(Option::is_some))
+    }
     fn tick(&mut self) {
         pump();
         // SAFETY: SDL's call, on its thread.
@@ -516,6 +564,7 @@ impl Thread<'_> {
     /// Closes the pads that went, opens those that came.
     fn plug(&mut self) {
         let Some(listed) = self.api.gamepads() else {
+            self.listed = true;
             return;
         };
         for slot in 0..PADS {
@@ -533,7 +582,7 @@ impl Thread<'_> {
             lock(&self.shared.pads)[slot] = None;
         }
         self.refused.retain(|id| listed.contains(id));
-        for id in listed {
+        for &id in &listed {
             if self.refused.contains(&id) || self.pads.iter().flatten().any(|p| p.id == id) {
                 continue;
             }
@@ -591,6 +640,7 @@ impl Thread<'_> {
                 is_playstation,
             });
         }
+        self.listed = listed.iter().any(|id| !self.refused.contains(id));
         CONNECTED_ANY.store(self.pads.iter().any(Option::is_some), Ordering::Relaxed);
     }
 
@@ -704,6 +754,18 @@ mod tests {
     }
 
     #[test]
+    fn only_an_open_pad_is_polled_every_tick() {
+        let mut pads = [None; PADS];
+        assert_eq!(period(&pads), IDLE_TICK);
+        for slot in 0..PADS {
+            pads[slot] = Some(());
+            assert_eq!(period(&pads), TICK);
+            pads[slot] = None;
+        }
+        assert_eq!(period(&pads), IDLE_TICK);
+    }
+
+    #[test]
     fn touchpad_click_and_back_both_map_to_view() {
         const SDL_GAMEPAD_BUTTON_BACK: c_int = 4;
         const SDL_GAMEPAD_BUTTON_TOUCHPAD: c_int = 20;
@@ -729,5 +791,20 @@ mod tests {
         // Guide (5), Misc1 (15), Paddles (16..=19), Misc2+ (21..=25).
         assert_eq!(buttons_from(|b| matches!(b, 5 | 15..=19 | 21..=25)), 0);
         assert_eq!(buttons_from(|b| b == 0 || b == 6 || b == 20), A | MENU | VIEW);
+    }
+
+    #[test]
+    fn idle_backoff_engages_only_without_active_pads_and_respects_opt_out() {
+        assert!(no_pad(false, false));
+        assert!(!no_pad(true, false));
+        assert!(!no_pad(false, true));
+        assert!(!no_pad(true, true));
+        assert!(idle_backoff_on(None));
+        assert!(idle_backoff_on(Some("1")));
+        assert!(idle_backoff_on(Some("on")));
+        assert!(!idle_backoff_on(Some("0")));
+        assert!(!idle_backoff_on(Some("off")));
+        assert!(!idle_backoff_on(Some("FALSE")));
+        assert!(!idle_backoff_on(Some("no")));
     }
 }

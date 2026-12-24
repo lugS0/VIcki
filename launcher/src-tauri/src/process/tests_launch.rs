@@ -88,6 +88,8 @@ fn playtest_migrates_legacy_launch_settings_like_gui_without_saving() {
         cfg.paths.larp_exe = root.join("larp.exe");
         cfg.launch.rt = "off".into();
         cfg.launch.subrender_workers = workers;
+        cfg.launch.rain_fix = false;
+        cfg.rain_fix_default_v090 = false;
         let path = root.join("launcher-config.json");
         let original = serde_json::to_vec(&cfg).unwrap();
         fs::write(&path, &original).unwrap();
@@ -320,6 +322,23 @@ fn auto_resolution_overrides_only_a_different_console_default() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn only_play_gets_the_display_and_none_for_last_used() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut cfg = shader_config(root);
+    cfg.launch.prepare_mode = "balanced".into();
+    let id = r"\\?\DISPLAY#DEL41A8#uid1";
+    for (choice, expected) in [("last", None), ("no such value", None), ("primary", Some("primary")), (id, Some(id))] {
+        cfg.launch.game_display = choice.into();
+        let play = build(&LaunchContext, &cfg, root, Kind::Play, None, true, Some((1920, 1080))).unwrap();
+        assert_eq!(child_env(&play, "LARP_DISPLAY"), expected.map(std::ffi::OsStr::new), "{choice}");
+        let shaders = build(&LaunchContext, &cfg, root, Kind::Shaders, None, true, Some((1920, 1080))).unwrap();
+        assert_eq!(child_env(&shaders, "LARP_DISPLAY"), None);
+    }
+}
+
 #[test]
 fn auto_ultrawide_leaves_the_native_display_size_to_the_game() {
     let temp = tempfile::tempdir().unwrap();
@@ -333,6 +352,10 @@ fn auto_ultrawide_leaves_the_native_display_size_to_the_game() {
         ((3440, 1440), true, "default", None, None),
         ((2560, 1080), true, "default", None, None),
         ((1920, 1080), true, "default", None, None),
+        // Surround and portrait arrays exceed auto_res. Keep the INI in charge.
+        ((11520, 2160), true, "default", None, None),
+        ((3840, 6480), true, "default", None, None),
+        ((3840, 1600), true, "2560x1440", Some("2560x1440"), Some("2560x1440")),
         ((3840, 1600), true, "3440x1440", Some("3440x1440"), Some("3440x1440")),
         ((3840, 1600), false, "default", Some("2560x1440"), Some("3440x1440")),
         ((5120, 2160), false, "default", Some("2560x1440"), None),
@@ -347,7 +370,7 @@ fn auto_ultrawide_leaves_the_native_display_size_to_the_game() {
                 let cmd = build(&LaunchContext, &cfg, root, kind, None, true, Some(display)).unwrap();
                 let case = format!("{display:?} ultrawide={ultrawide} {resolution} {console}");
                 assert_eq!(child_env(&cmd, "LARP_RESOLUTION"), expected.map(std::ffi::OsStr::new), "{case}");
-                let toggle = if ultrawide { "1" } else { "0" };
+                let toggle = if ultrawide && resolution == "default" { "1" } else { "0" };
                 assert_eq!(child_env(&cmd, "LARP_ULTRAWIDE"), Some(std::ffi::OsStr::new(toggle)), "{case}");
             }
         }
@@ -433,7 +456,7 @@ fn balanced_respects_xess_and_tolerates_missing_play_only_files() {
     cfg.launch.mfg_unlocker = root.join("missing.dll");
     fs::create_dir(root.join("streamline")).unwrap();
     fs::write(root.join("streamline/sl.interposer.dll"), b"marker").unwrap();
-    // A stale path must not block Play while the unlocker is only kept ready.
+    // A stale path must not block Play when the unlocker is unused.
     for (generator, multiplier) in [("default", "off"), ("fsr", "2x")] {
         set_frame_generation(&cfg, generator, multiplier);
         let child = prepare_command(&cfg, root, Kind::Play).unwrap();
@@ -661,10 +684,9 @@ fn int8_frame_generation_is_independent_of_the_unlocker_toggle() {
     assert!(!root.join(MFG_UI_INI).exists());
 }
 
-/// F10 can turn frame generation on, and pick DLSS, while the game runs. Both
-/// launch kinds must agree, since the plugins are part of the cache identity.
+/// Both launch kinds must agree on the saved selection.
 #[test]
-fn play_and_preparation_keep_dlss_frame_generation_ready_while_it_is_off() {
+fn play_and_preparation_load_the_unlocker_only_for_active_dlss() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let mut cfg = shader_config(root);
@@ -686,10 +708,10 @@ fn play_and_preparation_keep_dlss_frame_generation_ready_while_it_is_off() {
     ];
     let unlocker = root.join("mfg").join("MFGUnlocker.dll");
     for (neural, generator, mult, ready) in [
-        ("off", "default", "off", true),
-        ("off", "dlss", "off", true),
-        ("off", "fsr", "2x", true),
-        // Auto would pick DLSS and pause openNR, so nothing is loaded ahead.
+        ("off", "default", "off", false),
+        ("off", "dlss", "off", false),
+        ("off", "fsr", "2x", false),
+        ("off", "default", "2x", true),
         ("on", "default", "off", false),
         ("on", "fsr", "2x", false),
         // The player saved DLSS frame generation and was warned about openNR.
@@ -752,8 +774,13 @@ fn an_inherited_xess_rate_keeps_every_dlss_hook_out() {
         (&[(RATE, "fast")], "xess", "4x", Some(4)),
         (&[(KIND, "XeSS"), (RATE, "4X")], "dlss", "off", Some(4)),
         (&[(KIND, "1")], "xess", "2x", None),
-        // For the generator 3 is not a number the game takes.
-        (&[(KIND, "3")], "fsr", "2x", None),
+        (&[(KIND, "3")], "fsr", "2x", Some(2)),
+        (&[(KIND, "3"), (RATE, "2x")], "dlss", "off", Some(2)),
+        (&[(KIND, "3")], "dlss", "off", None),
+        (&[(KIND, "3"), (XESS, "0")], "dlss", "2x", None),
+        // Invalid generator numbers leave the saved choice in place.
+        (&[(KIND, "4")], "xess", "2x", Some(2)),
+        (&[(KIND, "0")], "xess", "2x", Some(2)),
     ];
     for &(env, generator, multiplier, xess) in cases {
         let saved = Values::from([
@@ -779,7 +806,14 @@ fn an_inherited_xess_rate_keeps_every_dlss_hook_out() {
                 if xess.is_some() {
                     assert_eq!(runtime, DlssFg::NoPlugin, "{label} {arch} {int8}");
                 } else if arch != "ada" {
-                    assert_ne!(runtime, DlssFg::NoPlugin, "{label} {arch} {int8}");
+                    let expected = if int8 != "off" {
+                        DlssFg::Int8
+                    } else if choice.starts_dlss() {
+                        DlssFg::Unlocker
+                    } else {
+                        DlssFg::NoPlugin
+                    };
+                    assert_eq!(runtime, expected, "{label} {arch} {int8}");
                 }
             }
         }
@@ -847,8 +881,8 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
         ("ada", "4x", true),
         ("ampere", "2x", true),
         ("turing", "4x", true),
-        ("ampere", "off", true),
-        ("turing", "default", true),
+        ("ampere", "off", false),
+        ("turing", "default", false),
         ("ada", "off", false),
         ("blackwell", "off", false),
         ("unknown", "2x", false),
@@ -861,10 +895,7 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
     }
     assert_eq!(resolve(&launch, false, Some("ampere"), "dlss", "2x"), None);
     assert_eq!(resolve(&launch, true, None, "dlss", "2x"), None);
-    assert_eq!(
-        resolve(&launch, true, Some("ampere"), "fsr", "2x"),
-        Some(mfg.clone())
-    );
+    assert_eq!(resolve(&launch, true, Some("ampere"), "fsr", "2x"), None);
     assert_eq!(resolve(&launch, true, Some("ampere"), "xess", "2x"), None);
     assert_eq!(resolve(&launch, true, Some("ada"), "fsr", "4x"), None);
 
@@ -881,7 +912,13 @@ fn mfg_unlocker_auto_resolves_and_requires_streamline() {
 }
 
 /// These overrides pass through unless the user explicitly selects a mode.
-const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+const OPTIONAL_OVERRIDES: &[&str] = &[
+    "LARP_AUDIO_BUFFER_MS",
+    "LARP_AUDIO_MMCSS",
+    "LARP_D3D12_DRED",
+    "LARP_DUALSENSE",
+    "LARP_DS_SDL",
+];
 
 /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
 /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.
@@ -973,6 +1010,7 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.dlss_int8 = "m-int8".into();
     launch.ultimate_edition = true;
     launch.allow_tearing = false;
+    launch.no_letterbox = true;
     launch.ds_input = PlayStationInput::Native;
     launch.ds_triggers = false;
     launch.ds_haptics = false;
@@ -982,6 +1020,7 @@ fn every_key_prepare_command_sets_is_managed() {
     launch.kept_mips_mb = Some(1024);
     launch.dstorage_cache_gb = Some(4);
     launch.gpu_crash_diagnostics = true;
+    launch.game_display = "primary".into();
     let child = prepare_command(&config, &root, Kind::Play).unwrap();
     let set: Vec<String> = child
         .get_envs()
@@ -992,12 +1031,14 @@ fn every_key_prepare_command_sets_is_managed() {
     for key in [
         "LARP_RESOLUTION",
         "LARP_NO_TEARING",
+        "LARP_NO_LETTERBOX",
         "LARP_MIP_BIAS",
         "LARP_KEPT_MIPS_MB",
         "LARP_DSTORAGE_CACHE_GB",
         "LARP_D3D12_DRED",
         "LARP_DUALSENSE",
         "LARP_DS_SDL",
+        "LARP_DISPLAY",
     ] {
         assert!(
             set.iter().any(|k| k == key),

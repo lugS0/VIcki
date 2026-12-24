@@ -1,4 +1,5 @@
 import { icons } from '../../controls'
+import { optionAvailable, syncDropdowns } from '../../dropdown'
 import { getLanguage, t } from '../../i18n'
 import {
   el, formatSliderReadout, getFieldDimState, isIntelGpu, isNvidiaGpu,
@@ -9,6 +10,7 @@ import { esc } from '../../ui'
 import { bindingDefaults, defaultKeys } from './bindings'
 import { currentFit } from '../../vram-fit'
 import { settingCopy, type SettingCopy } from './copy'
+import { remapDefaultName } from '../remap'
 
 const radioSelector = '[role=radio], .theme-chip'
 const choices = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>(radioSelector)]
@@ -43,11 +45,11 @@ export function prepareRow(row: HTMLElement, key: string): void {
   }
   const items = choices(row)
   relabel(row, key, items)
-  // Both show every choice at once. Anything else is a switch or a stepper.
+  // These show every choice at once. Anything else is a switch or a stepper.
   if (key === 'console') {
     for (const item of items) item.innerHTML = `<span>${esc(item.textContent ?? '')}</span>`
   }
-  if (key === 'console' || key === 'theme') return
+  if (key === 'console' || key === 'theme' || key === 'preset') return
   const group = row.querySelector<HTMLElement>('.segmented')
   const toggle = row.querySelector<HTMLInputElement>('.switch input')
   if (toggle && !wordedSwitches.includes(key)) return
@@ -66,8 +68,7 @@ export function prepareRow(row: HTMLElement, key: string): void {
   picker.innerHTML = button(-1) + '<div class="choice"><span></span><div class="pips" aria-hidden="true"></div></div>' + button(1)
   const choice = picker.querySelector('.choice')!
   choice.prepend(control)
-  // The value opens the full list. Radios and worded switches keep their save
-  // handlers and follow a native list, which needs no popup of our own.
+  // Keep the original save handlers for radios and worded switches.
   if (!wrap) {
     const list = document.createElement('select')
     list.id = 'list-' + key
@@ -151,25 +152,11 @@ export function syncPicker(row: HTMLElement): void {
   const items = choices(row)
   const select = picker.querySelector('select')!
   const toggle = picker.querySelector('input')
-  if (toggle) select.selectedIndex = Number(toggle.checked)
-  else if (items.length) select.selectedIndex = items.findIndex(checked)
-  const index = select.selectedIndex
-  const custom = index < 0
-  const text = select.selectedOptions[0]?.textContent ?? t('Custom')
-  picker.querySelector<HTMLElement>('.choice > span:last-of-type')!.textContent =
-    row.dataset.rowKey === 'upscaler_mode' ? text.split(' · ')[0] : text
-  const count = select.length + Number(custom)
-  const pips = picker.querySelector<HTMLElement>('.pips')!
-  pips.classList.toggle('many', count > 7)
-  pips.innerHTML = count > 12 ? '' : Array.from({ length: count },
-    (_, i) => `<i class="${(custom ? count - 1 : index) === i ? 'on' : ''}"></i>`).join('')
-  const open = (option: HTMLOptionElement) => !option.disabled
-  const disabled = !!toggle?.disabled || select.disabled || ![...select.options].some(open)
-  select.disabled = disabled
-  const [previous, next] = picker.querySelectorAll<HTMLButtonElement>('.step')
-  previous.disabled = disabled || (!custom && ![...select.options].slice(0, index).some(open))
-  next.disabled = disabled || (!custom && ![...select.options].slice(index + 1).some(open))
-  picker.classList.toggle('locked', disabled)
+  if (toggle) {
+    select.selectedIndex = Number(toggle.checked)
+    select.disabled = toggle.disabled
+  } else if (items.length) select.selectedIndex = items.findIndex(checked)
+  if (select.isConnected) syncDropdowns(select)
 }
 
 /** Move one choice and stop at either end. A switch turns off to the left and on to the right. */
@@ -179,7 +166,7 @@ export function stepRow(row: HTMLElement, dir: number): void {
   const input = row.querySelector('input')
   if (select) {
     if (select.disabled) return
-    const options = [...select.options].filter((option) => !option.disabled)
+    const options = [...select.options].filter(optionAvailable)
     const index = options.findIndex((option) => option.selected)
     const next = options[index < 0 ? (dir > 0 ? 0 : options.length - 1) : index + dir]
     if (!next) return
@@ -214,6 +201,7 @@ function defaultText(row: HTMLElement, key: string): string {
       : undefined
   if (typeof value === 'boolean') return switchLabels(key)[Number(value)]
   if (key === 'rememberWindowState') return t('On')
+  if (key.startsWith('pad:')) return remapDefaultName(key)
   if (key === 'theme') return t('VODKA')
   if (key === 'preset') return t('Balanced')
   if (row.querySelector('[data-slider]')) return formatSliderReadout(key, 'default').text
@@ -233,6 +221,9 @@ function frameGeneratorNotes(key: string): { info: string[]; warn: string[] } {
   const warn: string[] = []
   if (key !== 'frame_generator' && key !== 'frame_generation') return { info, warn }
   const fg = settingValue('frame_generation')
+  if (selectedFrameGenProvider('2x', 'dlss') === 'unlocker') {
+    info.push(t('On RTX 20/30, switching to DLSS Frame Generation later requires a game restart to load the unlocker.'))
+  }
   if (fg === 'default' || fg === 'off') return { info, warn }
   const gen = settingValue('frame_generator')
   const nonDlss = gen === 'fsr' || gen === 'xess' || (!isNvidiaGpu() && gen === 'default')
@@ -344,14 +335,17 @@ export function showRow(row?: HTMLElement): void {
   }
   for (const extra of row.querySelectorAll('.quick-hint, .setting-desc ~ .setting-desc'))
     info.append(extra.cloneNode(true))
-  const reset = el('row-reset')
-  if (reset) info.append(reset)
+  const reset = el<HTMLButtonElement>('row-reset')
+  if (reset) {
+    reset.disabled = !!row.querySelector('.revert-btn:disabled')
+    info.append(reset)
+  }
 }
 
 export function rowShortcut(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false
   const target = event.target as HTMLElement
-  if (target.closest('input:not([type=range],[type=checkbox]), textarea, [contenteditable], :popover-open'))
+  if (target.closest('input:not([type=range],[type=checkbox]), textarea, :is([contenteditable], :popover-open)'))
     return false
   const key = event.key
   const rows = [...document.querySelectorAll<HTMLElement>('#settings-content .setting-row')].filter(
@@ -391,8 +385,12 @@ export function rowShortcut(event: KeyboardEvent): boolean {
         ?? row.querySelector<HTMLElement>('button:not(.revert-btn, [data-kb-remove], [data-clear-path]), input')
       if (list) {
         if (list.disabled) return false
-        list.focus({ preventScroll: true })
-        list.showPicker?.()
+        const trigger = row.querySelector<HTMLButtonElement>('.picker .dropdown-trigger')
+        if (trigger) trigger.click()
+        else {
+          list.focus({ preventScroll: true })
+          list.showPicker?.()
+        }
       } else if (toggle) toggle.click()
       else {
         const items = choices(row)

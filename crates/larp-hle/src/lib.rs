@@ -11,13 +11,16 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
+pub mod beer;
 pub mod contextprobe;
+pub mod crashguard;
 pub mod exitgame;
 pub mod firstperson;
 mod host;
 pub mod input_gates;
 pub mod inputnames;
 pub mod inputrules;
+pub mod joinwake;
 pub mod keymap;
 pub mod lastinput;
 pub mod mapmouse;
@@ -36,6 +39,7 @@ pub mod prompticons;
 pub mod promptroute;
 mod registry;
 pub mod rainrange;
+pub mod recguard;
 pub mod runtime;
 pub mod settings;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the
@@ -43,6 +47,11 @@ pub mod settings;
 pub mod spatial_fallback;
 pub mod uicursorprobe;
 pub mod vehicle;
+pub mod water_order;
+
+#[cfg(test)]
+#[path = "../../../scripts/tests/title_image.rs"]
+mod title_image;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

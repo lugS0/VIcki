@@ -4,13 +4,18 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { settingCopy } from '../src/pages/settings/copy.ts'
+import * as controls from '../src/controls.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 import {
-  autoPadLayoutControl, dualsenseFields, friendlyDescriptions, launchFields, pathFields, percentageKeys, percentageSlider, segmentedTitleControls, sprintModeOptions,
+  allRemapFields, autoPadLayoutControl, controllerGroups, dualsenseFields, edgeFields, flyingNote, friendlyDescriptions,
+  launchFields, padActionOf, padActions, padKey, pathFields, percentageKeys, percentageSlider, remapFieldsOf,
+  segmentedTitleControls, sprintModeOptions, swimmingNote, titleSwitchOff,
+  gasRampChoices, nearestGasRamp,
 } from '../src/controls.ts'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
 import {
-  actionContexts, bindingChanged, bindingConflicts, bindingDefaults, defaultKeys, resetBinding,
+  actionContexts, bindingChanged, bindingConflicts, bindingDefaults, bindingKeyId, defaultKeys, resetBinding, shortcutConflict,
 } from '../src/pages/settings/bindings.ts'
 registerHooks({
   resolve(specifier, context, next) {
@@ -37,6 +42,73 @@ function runHandlers(context, ...names) {
   runInNewContext(launcherScript(handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), context)
 }
 
+test('Resolution fallback matches the native catalog and prefers the live definitions', () => {
+  const native = title.split('key: "resolution"')[1].split('when: When::')[0]
+  const sizes = [...native.matchAll(/c\("(\d+x\d+)"/g)].map(m => m[1])
+  assert.equal(sizes.length, 24)
+  assert.deepEqual(controls.resolutionChoices(new Map()), sizes)
+  const definitions = new Map([['resolution', { choices: ['1920x1080'] }]])
+  assert.deepEqual(controls.resolutionChoices(definitions), ['1920x1080'])
+  const groups = controls.resolutionGroups(sizes)
+  assert.deepEqual(groups.map(group => group.aspect), controls.aspectRatios)
+  assert.deepEqual(groups.map(group => group.sizes.length), [6, 7, 4, 2, 2, 3])
+  assert.equal(controls.aspectGroup(1366, 768), '16:9')
+  assert.equal(controls.aspectGroup(1920, 1920), undefined)
+  assert.equal(controls.aspectGroup(0, 0), undefined)
+})
+
+test('Aspect edits persist only resolution, keep the toggle and update grouped choices and hints', () => {
+  const launch = { console: 'series-x', resolution: 'default', ultrawide: true }
+  const saves = []
+  const app = {
+    ...controls, config: { launch }, hardware: { displayWidth: 3440, displayHeight: 1440 },
+    definitions: new Map(), settingValue: () => 'default', isNvidiaGpu: () => true,
+    t, tx: t, esc: String, formatChoiceLabel: String, HTMLInputElement: class {},
+    saveConfig: async () => saves.push({ ...launch }), refreshSettingsViewPreservingFocus() {},
+  }
+  runHandlers(app, 'handleLaunchInput', 'setLaunchOptionValue', 'getFieldDimState', 'renderAspectRatioRow',
+    'renderResolutionSelectHtml', 'defaultResolutionLabel', 'resolutionHints', 'resolutionOptions')
+  const change = (value, key = 'aspectRatio') => app.handleLaunchInput({ reportValidity: () => true, value }, key)
+  const select = () => app.renderResolutionSelectHtml('size')
+  assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto \(21:9\)/)
+  assert.match(select(), /<optgroup label="21:9">/)
+  assert.equal(select().match(/<option /g).length, 25)
+  assert.equal(app.getFieldDimState('ultrawide').disabled, false)
+  change('16:9')
+  assert.deepEqual(saves[0], { console: 'series-x', resolution: '2560x1440', ultrawide: true })
+  assert.equal(app.getFieldDimState('ultrawide').disabled, true)
+  assert.match(app.renderAspectRatioRow(), /value="16:9" selected/)
+  assert.doesNotMatch(select(), /optgroup|3440x1440|default/)
+  assert.equal(select().match(/<option /g).length, 6)
+  change('3840x2160', 'resolution')
+  assert.match(app.resolutionHints(launch.resolution), /Black bars: 16:9 picture on a 21:9 display.*Larger than display/)
+  change('16:9')
+  assert.equal(launch.resolution, '3840x2160')
+  change('21:9')
+  assert.equal(launch.resolution, '3440x1440')
+  assert.equal(app.resolutionHints(launch.resolution), '')
+  change('1280x720', 'resolution')
+  change('32:9')
+  assert.equal(launch.resolution, '3840x1080')
+  change('default')
+  assert.equal(launch.resolution, 'default')
+  assert.equal(app.getFieldDimState('ultrawide').disabled, false)
+  assert.equal(app.resolutionHints(launch.resolution), '')
+  app.hardware = { displayWidth: 2560, displayHeight: 1080 }
+  launch.ultrawide = false
+  assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto \(16:9\)/)
+  assert.match(select(), /Auto \(1920x1080\)/)
+  assert.match(app.resolutionHints('default'), /Black bars: 16:9 picture on a 21:9 display/)
+  launch.ultrawide = true
+  assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto \(21:9\)/)
+  assert.equal(app.resolutionHints('default'), '')
+  app.hardware = undefined
+  assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto<\/option>/)
+  change('3:2')
+  assert.equal(launch.resolution, '2880x1920')
+  assert.equal(app.resolutionHints(launch.resolution), '')
+})
+
 test('Arabic VRAM ranges isolate both ends together while each value stays isolated', async () => {
   globalThis.document = { documentElement: {} }
   const key = 'About {0}-{1} GB of ~{2} GB'
@@ -60,15 +132,17 @@ test('the search box advertises all three shortcuts', () => {
 
 test('each editable launcher, title, path and binding setting has exactly one section', () => {
   const sections = settingsSections(definitions)
-  assert.equal(sections.length, 9)
+  assert.equal(sections.length, 10)
   assert.equal(raw.length, 81)
   assert.deepEqual(sections.find(s => s.id === 'experimental').keys, raw.map(m => m[1]))
   const actions = [...bindings.match(/const ACTION_KEYS:[^=]+= &(\[[^;]+\]);/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
   const expected = [
-    ...[...launchFields, ...pathFields, ...definitions].map(f => f.key),
+    // The buttons' options are set through the actions of Controller buttons.
+    ...[...launchFields, ...pathFields, ...definitions].map(f => f.key).filter(key => !key.startsWith('controller_remap_')),
+    ...padActions.map((_, at) => padKey(at)),
     ...actions, ...Object.keys(bindingDefaults),
-    'theme', 'palette', 'language', 'uiScale', 'version', 'experimental', 'keybinds', 'preset', 'driverProfile',
-    'rememberWindowState', 'desktopShortcut',
+    'theme', 'palette', 'language', 'uiScale', 'version', 'experimental', 'keybinds', 'buttons', 'preset', 'driverProfile',
+    'rememberWindowState', 'playtime', 'desktopShortcut', 'aspectRatio',
   ]
   const keys = sections.flatMap(s => s.keys)
   assert.equal(keys.length, new Set(keys).size)
@@ -76,7 +150,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
   assert.deepEqual(Object.keys(actionContexts).sort(), actions.sort())
   assert.deepEqual([...startOnly].sort(), [
     ...regular.filter(m => m[3] === 'Start').map(m => m[1]),
-    ...raw.filter(m => m[2] === 'Start').map(m => m[1]), 'prompts',
+    ...raw.filter(m => m[2] === 'Start').map(m => m[1]), 'enabled', 'prompts',
   ].sort())
 })
 
@@ -94,6 +168,62 @@ test('Graphics offers all three console profiles and F10 retains the live rain o
   assert.equal(field.label, 'Console profile')
   assert.deepEqual(field.choices.map(([id]) => id), ['series-s', 'series-x', 'ps5-pro'])
   assert.equal(regular.find(m => m[1] === 'rain_fix')[3], 'Now')
+})
+
+test('Display shows the live frame pacing switch directly below the frame rate limit', () => {
+  const { keys } = settingsSections(definitions).find(s => s.id === 'display')
+  assert.equal(keys[keys.indexOf('frame_rate') + 1], 'frame_pacing')
+  assert.equal(regular.find(m => m[1] === 'frame_pacing')[3], 'Now')
+  assert.ok(!startOnly.has('frame_pacing'))
+  // The shared picker turns this off/on pair into a switch that reads On by default.
+  assert.match(title, /Target::FramePacing => Some\("on"\)/)
+  assert.equal(segmentedTitleControls.frame_pacing, undefined)
+})
+
+test('Controller buttons groups match the runtime seats and put the Edge buttons last', () => {
+  const sections = settingsSections(definitions)
+  assert.deepEqual(sections.find(s => s.id === 'buttons').keys, controllerGroups.flatMap(g => g.keys))
+  assert.equal(sections.find(s => s.id === 'controls').keys[sections.find(s => s.id === 'controls').keys.indexOf('dsInput') - 1], 'buttons')
+  const expected = [
+    ['On foot', Array(7).fill('foot')],
+    ['Combat', Array(5).fill('foot')],
+    ['Driving', Array(10).fill('drive')],
+    ['Flying', [...Array(6).fill('fly'), 'drone', 'drone']],
+    ['Boats and swimming', [...Array(7).fill('boat'), 'foot']],
+    ['Phone and menus', Array(4).fill(null)],
+  ]
+  assert.deepEqual(controllerGroups.slice(0, -1).map(group =>
+    [group.label, group.keys.map(key => padActionOf(key).set)]), expected)
+  assert.equal(padActions.length, 42)
+  for (const { label, about, set, button } of padActions) {
+    assert.ok(label && about)
+    assert.ok(remapFieldsOf(set ?? 'foot')[button], label)
+  }
+  assert.deepEqual(controllerGroups.flatMap(g => g.note ?? []), [flyingNote, swimmingNote])
+  assert.deepEqual(controllerGroups.at(-1), { label: 'DualSense Edge', keys: edgeFields })
+  assert.equal(padActionOf('pad:14').label, 'Handbrake')
+  assert.equal(padActionOf('controller_remap_cross'), undefined)
+  assert.deepEqual(remapFieldsOf('drive').slice(0, 2), ['controller_remap_drive_cross', 'controller_remap_drive_circle'])
+  assert.deepEqual([...allRemapFields].sort(), definitions.map(d => d.key).filter(key => key.startsWith('controller_remap_')).sort())
+})
+
+test('the Controller buttons page has the note before the first group and the swimming note, not when searching', () => {
+  const s = {
+    controllerGroups, padActionOf, remapFieldsOf, hdrSliderFields: [], state: {}, definitions: { has: () => true }, tx: String,
+    renderRemapNote: () => '<remap>', renderRemapRow: key => `(${key})`, renderFieldByKey: key => `[${key}]`, settingValue: () => 'default',
+    renderSubviewLink: key => `{${key}}`,
+  }
+  runHandlers(s, 'renderSection', 'group', 'fields')
+  const page = s.renderSection({ id: 'buttons' }, false)
+  assert.match(page, /^<div class="adv-section"><h3 class="adv-section-title">On foot<\/h3><remap><div class="flat-rows">\(pad:0\).*Combat<\/h3><div class="flat-rows">\(pad:7\).*Boats and swimming<\/h3><div class="remap-note"><p class="setting-desc">Swimming uses your On foot buttons\. Changing one here changes it on foot too\.<\/p><\/div><div class="flat-rows">\(pad:30\).*DualSense Edge<\/h3><div class="flat-rows">\[controller_edge_left_paddle\]/s)
+  assert.equal(page.match(/\(pad:\d+\)/g).length, padActions.length)
+  assert.doesNotMatch(s.renderSection({ id: 'buttons' }, true), /<remap>|Swimming uses/)
+  // The page opens from the Controller group of Controls.
+  assert.match(s.renderSection({ id: 'buttons' }, false), /\(pad:41\)/)
+  assert.equal(s.fields(['buttons']), '<div class="flat-rows">{buttons}</div>')
+  // With a core that has no buttons' options, no rows.
+  s.definitions.has = () => false
+  assert.doesNotMatch(s.renderSection({ id: 'buttons' }, false), /\(pad:/)
 })
 
 const stickKeys = ['left_stick_sensitivity', 'left_stick_curve', 'right_stick_sensitivity', 'right_stick_curve']
@@ -119,9 +249,9 @@ test('both curve controls select Linear for missing and explicit linear values',
   }
 })
 
-test('percentage sliders round-trip all runtime choices, including irregular steps and 100% defaults', () => {
+test('percentage sliders round-trip runtime choices and respect custom defaults', () => {
   assert.deepEqual([...percentageKeys].sort(), [
-    'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
+    'color_filter', 'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
   ])
   for (const key of percentageKeys) {
     const name = title.split('key: "' + key + '"')[1].match(/choices: (\w+)/)[1]
@@ -139,10 +269,12 @@ test('percentage sliders round-trip all runtime choices, including irregular ste
       assert.equal(slider.isDefault, false)
       assert.equal(slider.max, choices.length - 1)
     }
-    const auto = percentageSlider(choices, 'default')
-    assert.equal(auto.text, '100%')
+    const fallback = key === 'color_filter' ? '0%' : undefined
+    const auto = percentageSlider(choices, 'default', fallback)
+    const defaultValue = fallback ?? '100%'
+    assert.equal(auto.text, defaultValue)
     assert.equal(auto.isDefault, true)
-    assert.equal(auto.index, choices.indexOf('100%'))
+    assert.equal(auto.index, choices.indexOf(defaultValue))
   }
 })
 
@@ -160,16 +292,19 @@ test('search combines translated and source hints, keys, raw settings, and safel
   await setLanguage('en', null)
 })
 
-test('both DLSS 5 spellings find neural rendering and its resolution in every language', async () => {
+test('both DLSS 5 spellings find every neural rendering control in every language', async () => {
   globalThis.document = { documentElement: {} }
   const scale = { label: 'Neural Rendering resolution' }
+  const keys = regular.map(m => m[1]).filter(key => key.startsWith('neural_rendering'))
+  assert.equal(keys.length, 10)
+  assert.deepEqual(settingsSections(definitions).find(s => s.id === 'graphics').keys.slice(-10), keys)
   try {
     for (const [language] of LAUNCHER_LANGUAGES) {
       if (language === 'auto') continue
       await setLanguage(language, null)
       assert.doesNotMatch(t('Neural Rendering'), /DLSS 5/, language)
       for (const query of ['DLSS5', 'dlss5', 'DLSS 5']) {
-        for (const key of ['neural_rendering', 'neural_rendering_scale']) {
+        for (const key of keys) {
           assert.ok(matchesTerms(searchAliases(key), searchTerms(query)), [language, key, query].join(' '))
         }
       }
@@ -183,14 +318,14 @@ test('both DLSS 5 spellings find neural rendering and its resolution in every la
   }
 })
 
-test('binding row defaults exactly match Rust, with the non-editable enabled flag left untouched', () => {
+test('binding row defaults match Rust and resetting individual keys preserves the input switch', () => {
   const defaults = bindings.split('impl Default for Bindings')[1].split('fn default_path')[0]
   const expected = Object.fromEntries([...defaults.matchAll(/\("(\w+)", &(\[[^\]]*\])\[\.\.\]\)/g)].map(m => [m[1], JSON.parse(m[2])]))
   assert.deepEqual(defaultKeys, expected)
   const props = Object.fromEntries([...defaults.matchAll(/^\s+(\w+): ("[^"]+"|true|false|[\d.]+)(?:\.to_owned\(\))?,/gm)]
     .map(m => [m[1].replace(/_(.)/g, (_, c) => c.toUpperCase()), JSON.parse(m[2])]))
-  assert.deepEqual({ enabled: true, ...bindingDefaults }, props)
-  const b = { enabled: false, ...bindingDefaults, keys: structuredClone(defaultKeys) }
+  assert.deepEqual(bindingDefaults, props)
+  const b = { ...bindingDefaults, enabled: false, keys: structuredClone(defaultKeys) }
   b.keys.A.reverse()
   b.invertY = true
   for (const key of ['A', 'invertY']) {
@@ -199,15 +334,18 @@ test('binding row defaults exactly match Rust, with the non-editable enabled fla
     assert.equal(bindingChanged(b, key), false)
   }
   assert.equal(b.enabled, false)
+  assert.equal(bindingChanged(b, 'enabled'), true)
+  resetBinding(b, 'enabled')
+  assert.equal(b.enabled, true)
   assert.notEqual(b.keys.A, defaultKeys.A)
 })
 
 test('aim sensitivity accepts its default and Controls and Keybinds both flag disabled native input', () => {
   const s = {
-    bindingsState: { ...bindingDefaults, enabled: false, keys: {} },
+    settingCopy, bindingsState: { ...bindingDefaults, enabled: false, keys: {} },
     boot: { singleKeyActions: [] }, bindingConflicts, keybindGroups: [], autoPadLayoutControl, icons: {},
     t, tx: t, esc: String, renderSubviewLink: () => '', renderBindingSwitch: () => '', renderChoices: () => '',
-    autoCenterOptions: [], promptStyleOptions: [], sprintModeOptions,
+    autoCenterOptions: [], promptStyleOptions: [], sprintModeOptions, gasRampChoices, nearestGasRamp,
   }
   runHandlers(s, 'renderKeybindsTab')
   const controls = s.renderKeybindsTab(false)
@@ -247,6 +385,48 @@ test('#278 Horn, driving, aircraft, crouch and dive respect seat-specific overri
   assert.deepEqual(bindingConflicts({ Horn: ['0x48'], Headlights: ['H'] }, singles).get('Horn'), [{ index: 0, others: ['Headlights'] }])
 })
 
+function captureKey(keys, index, token) {
+  let focused
+  const state = {
+    shortcutConflict, values: {}, bindingKeyId, boot: { singleKeyActions: singles }, bindingsState: { keys: { B: keys } },
+    capturingBind: { action: 'B', index },
+    drawSettingsTabContent() {}, el: id => ({ focus() { focused = id } }), t: String, persistBindings() {},
+  }
+  runHandlers(state, 'commitCapturedKey')
+  state.commitCapturedKey(token)
+  return { keys: [...state.bindingsState.keys.B], focused }
+}
+
+test('shortcuts share aliases and release F7 when disabled', () => {
+  const values = { menu_key: 'f1', panel_key: 'f2', first_person_key: 'off' }
+  assert.equal(shortcutConflict(values, '0x70'), true)
+  assert.equal(shortcutConflict(values, 'F2', 'menu_key'), true)
+  assert.equal(shortcutConflict(values, 'F1', 'panel_key'), true)
+  assert.equal(shortcutConflict(values, 'F7'), false)
+  assert.equal(shortcutConflict({}, '0x76'), true)
+})
+
+test('adding a key already bound by virtual key code focuses the existing slot', () => {
+  for (const [saved, captured] of [['0x70', 'F1'], ['PageUp', '0x21'], ['0x64', 'Num4'], ['0x0E', 'WheelUp'], ['0x10', 'Shift']]) {
+    assert.deepEqual(captureKey(['R', saved], null, captured), { keys: ['R', saved], focused: 'bind-B-1' })
+  }
+})
+
+test('replacing a slot with an alias keeps the other slots and focuses the surviving key', () => {
+  assert.deepEqual(captureKey(['R', '0x05', 'Backspace'], 0, 'Mouse4'), {
+    keys: ['0x05', 'Backspace'], focused: 'bind-B-0',
+  })
+  assert.deepEqual(captureKey(['0x05', 'Backspace', 'R'], 2, 'Mouse4'), {
+    keys: ['0x05', 'Backspace'], focused: 'bind-B-0',
+  })
+})
+
+test('capture keeps distinct keys even when their modifier bindings overlap', () => {
+  for (const [saved, captured] of [['LShift', 'Shift'], ['0xA2', 'Ctrl'], ['Alt', 'RAlt'], ['4', 'Num4'], ['WheelDown', 'WheelUp']]) {
+    assert.deepEqual(captureKey([saved], null, captured), { keys: [saved, captured], focused: 'bind-B-1' })
+  }
+})
+
 test('Clear removes one colliding slot and saves once, preserving unrelated keys and actions', () => {
   const handlers = statements.filter(n => ts.isFunctionDeclaration(n) && ['handleBindingClick', 'commitCapturedKey'].includes(n.name?.text))
   const saves = []
@@ -264,11 +444,12 @@ test('Clear removes one colliding slot and saves once, preserving unrelated keys
 })
 
 function resetFixture() {
-  const names = ['fields', 'changedSettings', 'resetActiveSettingsTab', 'isFieldModified', 'isTitleModified', 'isLaunchModified', 'settingValue']
+  const names = ['fields', 'changedSettings', 'resetActiveSettingsTab', 'isFieldModified', 'isTitleModified', 'isAutoDefault', 'isLaunchModified', 'settingValue']
   const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
   const calls = []
   const state = {
     tab: 'Settings', settingsTab: 'graphics', search: '', changedOnly: false, t, settingsSections,
+    segmentedTitleControls: controls.segmentedTitleControls,
     definitions: new Map(definitions.map(d => [d.key, { ...d, launchOnly: d.key === 'resolution' }])),
     config: { launch: { console: 'series-x', resolution: 'default' }, language: 'auto', paths: { gameDir: 'game', bindings: 'custom.ini' } },
     boot: { defaultLaunch: { console: 'series-s', resolution: 'default' } },
@@ -278,6 +459,7 @@ function resetFixture() {
     activeConsoleProfile: () => 'series-x', clearTrimUndo(all) { state.cleared = all },
     confirmSection: async () => false, saveConfig: () => calls.push('config'),
     flushSettingWrites: () => calls.push({ ...state.pendingSettingWrites }), drawSettingsTabContent() {},
+    remapActionMoved: () => false, stageRemapReset() {},
   }
   runInNewContext(launcherScript(handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), state)
   return { state, calls, changed: () => [...state.changedSettings(settingsSections(definitions))].sort() }
@@ -296,6 +478,28 @@ test('Changed combines live edits, optional paths, bindings and raw settings wit
   state.config.rememberWindowState = false
   assert.deepEqual(changed(), ['bvh_quality', 'console', 'draw_scale', 'language', 'rememberWindowState', 'theme', 'uiScale'])
 })
+
+for (const key of ['ray_reconstruction', 'raw_reflections', 'neural_rendering', 'frame_warp']) {
+  test(`Graphics: switching ${key} back off clears the dot and Show changed count`, () => {
+    const { state, changed } = resetFixture()
+    state.values.motion_blur = 'off' // An explicit Off differs from Auto here.
+    const initial = changed()
+    assert.ok(initial.includes('motion_blur'))
+    assert.ok(!initial.includes(key))
+
+    state.values[key] = 'on'
+    assert.equal(state.isTitleModified(key), true)
+    assert.deepEqual(changed(), [...initial, key].sort())
+
+    state.pendingSettingWrites[key] = titleSwitchOff[key]
+    assert.equal(state.isTitleModified(key), false)
+    assert.deepEqual(changed(), initial)
+    state.values[key] = state.pendingSettingWrites[key]
+    delete state.pendingSettingWrites[key]
+    assert.deepEqual(changed(), initial)
+    assert.equal(state.values[key], 'off')
+  })
+}
 
 test('Graphics reset clears Pro detail with the tier and preserves Display edits', async () => {
   const { state, calls } = resetFixture()
@@ -347,7 +551,7 @@ test('the six settings tabs link to distinct subviews and expose automatic runti
   const sections = settingsSections(definitions)
   assert.deepEqual(sections.filter(s => !parents[s.id]).map(s => s.label),
     ['Graphics', 'Display', 'Controls', 'Game', 'Launcher', 'Advanced'])
-  assert.deepEqual(parents, { keybinds: 'controls', experimental: 'advanced', version: 'launcher' })
+  assert.deepEqual(parents, { keybinds: 'controls', buttons: 'controls', experimental: 'advanced', version: 'launcher' })
   for (const [link, parent] of Object.entries(parents)) {
     assert.ok(sections.find(s => s.id === parent).keys.includes(link))
   }
@@ -371,6 +575,16 @@ test('resetting Controls saves mouse and keyboard preferences together and keeps
   assert.equal(state.bindingsState.nativeAim, bindingDefaults.nativeAim)
   assert.equal(state.bindingsState.invertY, bindingDefaults.invertY)
   assert.deepEqual(state.bindingsState.keys.Horn, ['Z'])
+})
+
+test('the overlay shortcut stays editable when the launch overlay is off', () => {
+  const { state } = resetFixture()
+  state.renderFieldByKey = key => key
+  state.hdrSliderFields = []
+  state.values.perf_overlay = 'off'
+  const html = state.fields(['panel_scale', 'panel_key'])
+  assert.match(html, /panel_key/)
+  assert.doesNotMatch(html, /panel_scale/)
 })
 
 test('the F10 rain override is hidden at default, counted when set, and cleared by Game reset', async () => {
@@ -410,6 +624,9 @@ test('picker labels reflect controller events and TAA flags, and preset help des
   assert.deepEqual(segmentedTitleControls.taa.map(({ value, label }) => [value, label]),
     [['default', 'Auto'], ['0', 'Off'], ['1', 'On'], ['2', 'On (alternate)']])
   assert.match(settingCopy.preset.description, /upscaling.*frame generation.*texture quality.*draw distance.*crowd and traffic density.*LOD.*except frame generation shows Custom/i)
+  const weather = launchFields.find(f => f.key === 'weatherFix')
+  assert.equal(weather.description, settingCopy.weatherFix.description)
+  assert.match(weather.description, /turn it off for the hurricane mission.*stop progressing/i)
   assert.equal(settingCopy.rain_fix.label, 'Rain fix override (F10)')
   assert.match(settingCopy.sync_interval.description, /limit is off/)
   assert.match(settingCopy.sprintMode.description, /controller layout/)
@@ -571,6 +788,22 @@ test('setting announcements include just the label and value while the visible d
   assert.equal(inspector.scrollTop, 0)
 })
 
+test('the light crash details are offered only where the launcher can record them', () => {
+  const s = {
+    boot: {}, config: { launch: {} }, hdrSliderFields: [], settingValue: () => 'default',
+    unlockerRelevant: () => false, renderFieldByKey: key => `[${key}]`,
+  }
+  runHandlers(s, 'fields')
+  const keys = ['gpuCrashDiagnostics', 'gpuCrashAuto']
+  for (const [platform, shown] of [[undefined, true], [{ profile: true }, true], [{ profile: false }, false]]) {
+    s.boot.platform = platform
+    for (const filtering of [false, true]) {
+      assert.equal(s.fields(keys, filtering).includes('[gpuCrashAuto]'), shown)
+      assert.ok(s.fields(keys, filtering).includes('[gpuCrashDiagnostics]'))
+    }
+  }
+})
+
 test('frame generation disclaimers render in the right inspector instead of inline in the left list', () => {
   const renderSrc = rust('../src/render.ts')
   const rowsSrc = rust('../src/pages/settings/rows.ts')
@@ -625,6 +858,11 @@ test('frame generation disclaimers render in the right inspector instead of inli
   s.selectedFrameGenProvider = () => 'int8'
   s.showRow(makeRow())
   assert.match(info.innerHTML, /INT8 note\./)
+  values.frame_generation = 'off'
+  s.selectedFrameGenProvider = (rate, gen) => rate === '2x' && gen === 'dlss' ? 'unlocker' : 'none'
+  assert.match(s.frameGeneratorNotes('frame_generation').info.join(' '), /game restart/)
+  s.selectedFrameGenProvider = () => 'native'
+  assert.deepEqual([...s.frameGeneratorNotes('frame_generation').info], [])
 })
 
 test('renderInspectorNotes shows frame generation warnings and runtime callouts on the right panel', () => {
@@ -663,7 +901,7 @@ test('settings redraw stays at the top and keeps the selected row in place once 
     document: { createDocumentFragment: () => ({ childElementCount: 1 }) },
     currentFit: () => ({}), replaceSettingsRows: () => next, syncSettingsCounts() {}, showRow() {},
     drawGraphicsTop() {}, showPreset() {}, drawVramCard() {},
-    renderInspectorNotes: () => '', focusRow() {}, updateSyncPill() {}, updateChrome() {},
+    renderInspectorNotes: () => '', focusRow() {}, updateSyncPill() {}, updateChrome() {}, watchPadLook() {},
   }
   runHandlers(s, 'drawSettingsTabContent')
   s.drawSettingsTabContent()
@@ -687,6 +925,7 @@ test('sliders keep pointer capture during input and restore focus when dependent
     let current = initial
     const host = { contains: node => node === current, replaceChildren() { current = slider() } }
     const s = {
+      closeDropdown() {}, syncDropdowns() {}, dropdownTarget: field => field,
       tab: 'Settings', changedOnly: true, CSS: { escape: String }, HTMLElement: Object,
       document: { querySelector: () => current, activeElement: initial },
       el: id => id === current.id ? current : null, settingValue: () => 'default',
@@ -713,4 +952,11 @@ test('index.html avoids inline <style> tags and Tauri CSP explicitly allows styl
   assert.doesNotMatch(html, /<style[\s>]/i)
   assert.match(html, /<link\s+rel="stylesheet"\s+href="\/boot-splash\.css"/)
   assert.match(tauriConf.app.security.csp, /style-src-attr\s+'unsafe-inline'/)
+})
+
+test('only zero keyboard gas rise displays Off', () => {
+  assert.equal(nearestGasRamp(0), '0')
+  for (const ms of [1, 100, 150, 300, 400]) assert.equal(nearestGasRamp(ms), '300')
+  assert.equal(nearestGasRamp(401), '500')
+  assert.equal(nearestGasRamp(5000), '1500')
 })

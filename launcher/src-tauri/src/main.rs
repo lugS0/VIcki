@@ -985,6 +985,31 @@ fn list_mods(state: State<'_, Launcher>, config: Config) -> mods::ModList {
 }
 
 #[tauri::command]
+fn list_mod_options(config: Config) -> mods::options::ModOptionsState {
+    mods::options::list(&config)
+}
+
+#[tauri::command]
+fn set_mod_option(
+    state: State<'_, Launcher>,
+    config: Config,
+    mod_path: PathBuf,
+    key: String,
+    value: serde_json::Value,
+) -> Reply<()> {
+    change_mod(&state, || mods::options::set_value(&config, &mod_path, &key, value))
+}
+
+#[tauri::command]
+fn reset_mod_options(
+    state: State<'_, Launcher>,
+    config: Config,
+    mod_path: PathBuf,
+) -> Reply<()> {
+    change_mod(&state, || mods::options::reset_mod(&config, &mod_path))
+}
+
+#[tauri::command]
 fn inspect_mod_index(
     index: String,
     signature: String,
@@ -1248,6 +1273,9 @@ fn main() {
             open_logs,
             open_cache,
             list_mods,
+            list_mod_options,
+            set_mod_option,
+            reset_mod_options,
             list_mod_profiles,
             edit_mod_profile,
             inspect_mod_index,

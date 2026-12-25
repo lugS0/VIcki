@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { esc } from '../ui'
 import type { ModChecks, ModSource, ModUpdate } from '../mods'
+import type { ModOptionsState } from '../mod-options'
 import { setNotice } from '../feedback'
 import { renderMods, type ModChange, type ModList } from '../mods'
 import { saveConfig } from '../persistence'
@@ -25,13 +26,15 @@ async function refreshMods(): Promise<void> {
   const root = state.config.paths.larpExe
   const extra = state.config.paths.modsDir
   try {
-    const [next, profiles] = await Promise.all([
+    const [next, profiles, modOptions] = await Promise.all([
       invoke<ModList>('list_mods', { config: state.config }),
       invoke<ModProfiles>('list_mod_profiles').catch(() => null),
+      invoke<ModOptionsState>('list_mod_options', { config: state.config }).catch(() => undefined),
     ])
     next.profiles = profiles
     if (id !== state.modsRequest || root !== state.config.paths.larpExe || extra !== state.config.paths.modsDir) return
     state.mods = next
+    state.modOptions = modOptions
     if (state.tab === 'Mods') views.renderPane()
   } catch (error) {
     if (id === state.modsRequest && state.tab === 'Mods') setNotice(error, true)
@@ -169,7 +172,13 @@ let progress = ''
 
 function renderModsPage(): string {
   return renderModPackage(modsLocked()) ??
-    renderMods(state.mods, state.config.paths.modsDir, state.config.launch, modsLocked(), { checks, progress })
+    renderMods(state.mods, state.config.paths.modsDir, state.config.launch, modsLocked(), {
+      checks,
+      progress,
+      view: state.modsView,
+      modOptions: state.modOptions,
+      optionFilters: state.modOptionFilters,
+    })
 }
 
 function repositoryDialog(path: string, source?: ModSource | null): Promise<{ repo: string | null; version: string } | undefined> {
@@ -230,8 +239,44 @@ async function checkUpdates(): Promise<void> {
   await Promise.all([worker(), worker(), worker()])
 }
 
+const optTimers = new Map<string, number>()
+
+async function setModOption(modPath: string, key: string, value: unknown, rerender = true): Promise<void> {
+  if (modsLocked()) return
+  const entry = state.modOptions?.mods.find(m => m.modPath === modPath)
+  const hadPrev = entry ? Object.hasOwn(entry.saved, key) : false
+  const prev = entry?.saved[key]
+  if (entry) entry.saved[key] = value
+  if (rerender && state.tab === 'Mods') views.renderPane()
+  try {
+    await invoke('set_mod_option', { config: state.config, modPath, key, value })
+  } catch (error) {
+    if (entry) {
+      if (hadPrev) entry.saved[key] = prev
+      else delete entry.saved[key]
+    }
+    setNotice(error, true)
+    if (state.tab === 'Mods') views.renderPane()
+  }
+}
+
+function scheduleModOption(modPath: string, key: string, value: unknown): void {
+  const timerKey = `${modPath}\0${key}`
+  const existing = optTimers.get(timerKey)
+  if (existing !== undefined) window.clearTimeout(existing)
+  optTimers.set(timerKey, window.setTimeout(() => {
+    optTimers.delete(timerKey)
+    void setModOption(modPath, key, value, false)
+  }, 220))
+}
+
 function wireModKeys(): void {
   wireModPackage(modsLocked, refreshMods)
+  if (state.modsView === 'options' && state.modOptionFocusNs) {
+    const ns = state.modOptionFocusNs
+    state.modOptionFocusNs = null
+    document.getElementById(`mod-opt-section-${ns}`)?.scrollIntoView({ block: 'start' })
+  }
   for (const row of document.querySelectorAll<HTMLElement>('.mods-page .mod-row')) {
     row.onkeydown = event => {
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Enter') {
@@ -279,6 +324,33 @@ async function runModAction(name: string, triggerBtn?: HTMLButtonElement): Promi
     case 'mods-browse':
       await changeMods(() => chooseModFolder(name === 'mods-clear'))
       break
+    case 'mods-view':
+      state.modsView = triggerBtn?.dataset.view === 'options' ? 'options' : 'installed'
+      if (state.tab === 'Mods') views.renderPane()
+      break
+    case 'mods-open-options':
+      state.modsView = 'options'
+      state.modOptionFocusNs = triggerBtn?.dataset.modNs ?? null
+      if (state.tab === 'Mods') views.renderPane()
+      break
+    case 'mod-opt-reset':
+      if (!path || modsLocked()) return
+      await changeMods(async () => {
+        await invoke('reset_mod_options', { config: state.config, modPath: path })
+      }, t('Saving…'))
+      break
+    case 'mod-opt-multi-all':
+    case 'mod-opt-multi-clear': {
+      const encoded = triggerBtn?.dataset.target
+      if (!encoded || modsLocked()) return
+      const { path: modPath, key } = JSON.parse(decodeURIComponent(encoded)) as { path: string; key: string }
+      const entry = state.modOptions?.mods.find(m => m.modPath === modPath)
+      const opt = entry?.schema.options.find(o => o.key === key)
+      if (!opt) return
+      const next = name === 'mod-opt-multi-all' ? (opt.choices ?? []).map(c => c.value) : []
+      await setModOption(modPath, key, next)
+      break
+    }
     case 'mods-restore':
     case 'mods-new':
     case 'mods-select':
@@ -289,4 +361,4 @@ async function runModAction(name: string, triggerBtn?: HTMLButtonElement): Promi
   }
 }
 
-export { changeMods, modsPage, refreshMods, runModAction, setMod }
+export { changeMods, modsPage, refreshMods, runModAction, scheduleModOption, setMod, setModOption }

@@ -69,7 +69,7 @@ For `Example.dll`, the `settings` service uses `<runtime data>/mod-plugins/plugi
 
 Call `get` with a case-sensitive key of 1–64 ASCII letters, digits, underscores or hyphens. Reading a missing key returns `UNAVAILABLE` and creates nothing. Use your default for that case. Report a damaged file separately.
 
-Call `set` with the key and one JSON scalar, including quotes for a string. Arrays and objects are rejected. The limit is 4,096 bytes per value and 64 KiB for the document. The host serializes edits within the process, preserves other settings and unknown top-level fields and replaces the file atomically. Duplicate keys, unsupported schemas, malformed documents and linked targets block writes. Avoid external edits while running and keep disk access off time-critical paths.
+Call `set` with the key and one JSON scalar (including quotes for a string) or a flat array of JSON scalars (for multi-select options). Nested arrays and objects are rejected. The limit is 4,096 bytes per value and 64 KiB for the document. The host serializes edits within the process, preserves other settings and unknown top-level fields and replaces the file atomically. Duplicate keys, unsupported schemas, malformed documents and linked targets block writes. Avoid external edits while running and keep disk access off time-critical paths.
 
 ### Lifecycle
 

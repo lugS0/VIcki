@@ -34,16 +34,21 @@ fn valid_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
-fn scalar(json: &str, error: i32) -> Result<(), i32> {
+fn setting_value(json: &str, error: i32) -> Result<(), i32> {
     if json.len() > MAX_VALUE {
         return Err(LIMIT);
     }
     // With raw_value enabled serde_json can interpret a reserved object as a scalar.
-    if json.trim_start().starts_with(['{', '[']) {
+    if json.trim_start().starts_with('{') || json.contains("$serde_json::private::RawValue") {
         return Err(error);
     }
     match serde_json::from_str::<serde_json::Value>(json) {
         Ok(value) if !value.is_array() && !value.is_object() => Ok(()),
+        Ok(serde_json::Value::Array(items))
+            if items.iter().all(|v| !v.is_array() && !v.is_object()) =>
+        {
+            Ok(())
+        }
         _ => Err(error),
     }
 }
@@ -146,7 +151,7 @@ fn load(dir: &Path) -> Result<(Fields, Fields), i32> {
         if !valid_key(key) {
             return Err(IO);
         }
-        scalar(value.get(), IO)?;
+        setting_value(value.get(), IO)?;
     }
     Ok((fields, values))
 }
@@ -218,7 +223,7 @@ impl Storage {
         if !valid_key(key) {
             return Err(INVALID);
         }
-        scalar(json, INVALID)?;
+        setting_value(json, INVALID)?;
         let value = RawValue::from_string(json.to_owned()).map_err(|_| INVALID)?;
         let _guard = ACCESS.lock().map_err(|_| IO)?;
         let dir = self.dir(true)?;
@@ -312,10 +317,12 @@ mod tests {
         for value in [
             "",
             "bad",
-            "[]",
+            "[[]]",
+            "[{}]",
             "{}",
             "1 2",
             r#" {"$serde_json::private::RawValue":"true"}"#,
+            r#"[{"$serde_json::private::RawValue":"true"}]"#,
         ] {
             assert_eq!(store.set("key", value), Err(INVALID));
         }
@@ -339,7 +346,8 @@ mod tests {
             (r#"{"schema":2,"values":{}}"#, SCHEMA),
             (r#"{"schema":1,"schema":1,"values":{}}"#, IO),
             (r#"{"schema":1,"values":{"a":0,"a":1}}"#, IO),
-            (r#"{"schema":1,"values":{"a":[]}}"#, IO),
+            (r#"{"schema":1,"values":{"a":[{}]}}"#, IO),
+            (r#"{"schema":1,"values":{"a":[[]]}}"#, IO),
             (r#"{"schema":1,"values":{}} trailing"#, IO),
             (&" ".repeat(MAX_FILE + 1), LIMIT),
         ] {
@@ -347,6 +355,22 @@ mod tests {
             assert_eq!(store.get("a"), Err(error));
             assert_eq!(store.set("a", "1"), Err(error));
             assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        }
+    }
+
+    #[test]
+    fn round_trips_flat_scalar_arrays_with_scalars() {
+        let scratch = Scratch::new();
+        let store = scratch.storage();
+        for (key, value) in [
+            ("empty", "[]"),
+            ("districts", r#"["0x56479F41","0x36F4173E"]"#),
+            ("nums", "[1,2,3]"),
+            ("flags", "[true,false]"),
+            ("enabled", "true"),
+        ] {
+            store.set(key, value).unwrap();
+            assert_eq!(scratch.storage().get(key).unwrap(), value);
         }
     }
 

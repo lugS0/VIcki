@@ -22,6 +22,20 @@ extern "C" {
 #define VICKI_EXPORT __declspec(dllexport)
 #endif
 
+/* Embed a launcher mod-options schema (UTF-8 JSON, schema v1) in the read-only
+ * `.vickopt` PE section so the launcher discovers options without loading the DLL. */
+#if defined(_MSC_VER)
+#define VICKI_MOD_OPTIONS_JSON(json_literal)                                    \
+    __pragma(section(".vickopt", read))                                         \
+    __declspec(dllexport) __declspec(allocate(".vickopt"))                      \
+    const char vicki_mod_options_v1[sizeof(json_literal) - 1] = json_literal;
+#elif defined(__GNUC__) || defined(__clang__)
+#define VICKI_MOD_OPTIONS_JSON(json_literal)                                    \
+    __attribute__((used, section(".vickopt")))                                  \
+    __declspec(dllexport)                                                       \
+    const char vicki_mod_options_v1[sizeof(json_literal) - 1] = json_literal;
+#endif
+
 /* Define VICKI_ENABLE_* before inclusion for the exports you implement.
  * Use bool, never the Windows BOOL type. */
 #ifdef VICKI_ENABLE_HOST

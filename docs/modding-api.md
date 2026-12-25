@@ -11,6 +11,7 @@ Rebuild plugins for VIcki using the exact `vicki_*` exports below. C and C++ plu
 | I want to… | Interface | Example or reference |
 | --- | --- | --- |
 | Log messages, store settings or receive startup and shutdown events | [`vicki_plugin_init_v1`](mod-host.md) | [C and C++](examples/host_plugin.c) and [Rust](examples/host_plugin.rs) |
+| Expose configurable options in the launcher's Mod options tab | [`.vickopt` or `.options.json` schema v1](mod-options.md) | `vicki_mod_api::mod_options_json!` / `VICKI_MOD_OPTIONS_JSON` |
 | Change an existing label | `vicki_text_v1` | [C example](examples/text_provider.c) and [translation rules](asset-mods.md#plain-text-labels) |
 | Register a new plain label | `vicki_labels_v1` | [Additive labels](asset-mods.md#additive-labels) |
 | Replace bytes in a texture pool | `vicki_texture_ranges_v1` | [Rust example](examples/texture_provider.rs) and [pool rules](texture-mods.md) |

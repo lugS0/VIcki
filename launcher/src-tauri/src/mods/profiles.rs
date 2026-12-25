@@ -5,7 +5,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Profiles {
     active: String,
     saved: BTreeMap<String, Selection>,
@@ -27,13 +27,15 @@ impl Default for Profiles {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Selection {
     native_off: bool,
     // A folder is a namespace. A newly installed mod belongs to the active
     // profile only. Unknown folders (e.g. a new runner) keep their own state.
     folders: BTreeMap<PathBuf, BTreeSet<String>>,
     vise: BTreeMap<PathBuf, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    options: super::options::OptionsSnapshot,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +52,7 @@ type Moves = Vec<(PathBuf, PathBuf)>;
 const FILE: &str = "mod-profiles.json";
 const LIMIT: u64 = 8 * 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Recovery {
     outgoing: Selection,
     destinations: BTreeSet<PathBuf>,
@@ -109,6 +111,7 @@ fn plan(config: &Config, target: Option<&Selection>) -> Result<(Selection, Moves
         native_off: config.launch.disable_native_mods,
         folders: BTreeMap::new(),
         vise: BTreeMap::new(),
+        options: super::options::snapshot_all(config)?,
     };
     let mut moves = Vec::new();
     if let Some(vise) = &list.vise {
@@ -241,10 +244,12 @@ pub(crate) fn edit_checked(
         config.launch.disable_native_mods = recovery.outgoing.native_off;
         // Leave the journal in place on any failure, including another interruption.
         apply(&changes, || {
+            super::options::apply_snapshot(&config, &live.options, Some(&recovery.outgoing.options))?;
             config.save(base)?;
             if let Err(error) = store(base, &previous) {
                 config.launch.disable_native_mods = before;
                 config.save(base)?;
+                let _ = super::options::apply_snapshot(&config, &recovery.outgoing.options, Some(&live.options));
                 return Err(error);
             }
             Ok(())
@@ -304,6 +309,8 @@ pub(crate) fn edit_checked(
         }
         profiles.saved.insert(previous.active.clone(), saved);
     }
+    let outgoing_options = outgoing.options.clone();
+    let incoming_options = incoming.as_ref().map(|s| s.options.clone());
     profiles.detached = incoming.and_then(|mut selected| {
         selected
             .folders
@@ -321,12 +328,23 @@ pub(crate) fn edit_checked(
     });
     store(base, &previous)?;
     let mut config_changed = false;
+    let mut options_changed = false;
     let result = apply(&moves, || {
+        super::options::apply_snapshot(&config, &outgoing_options, incoming_options.as_ref())?;
+        options_changed = true;
         config.save(base)?;
         config_changed = true;
         store(base, &profiles)
     });
     if let Err(error) = result {
+        if options_changed {
+            let empty = super::options::OptionsSnapshot::new();
+            let _ = super::options::apply_snapshot(
+                &config,
+                incoming_options.as_ref().unwrap_or(&empty),
+                Some(&outgoing_options),
+            );
+        }
         if config_changed {
             config.launch.disable_native_mods = before;
             config.save(base)?;
@@ -497,5 +515,39 @@ fn failed_config_save_preserves_previous_sidecar_and_files() -> Result<()> {
     assert!(edit(base, config, Action::Create("Other".into())).is_err());
     assert_eq!(before, fs::read(base.join(FILE))?);
     assert_eq!(fs::read(path)?, b"live");
+    Ok(())
+}
+
+#[test]
+fn mod_profiles_snapshot_and_restore_mod_options() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let base = temp.path();
+    let mods_dir = base.join("mods");
+    let data_dir = base.join("data");
+    fs::create_dir_all(&mods_dir)?;
+    fs::create_dir_all(&data_dir)?;
+    let ns_dir = data_dir.join("mod-plugins").join("plugin-vickimod_story.asi");
+    fs::create_dir_all(&ns_dir)?;
+    let settings_path = ns_dir.join("settings.json");
+    fs::write(&settings_path, br#"{"schema":1,"values":{"jason":"maximum","love":"protect"}}"#)?;
+
+    let mut config = Config::default();
+    config.paths.mods_dir = mods_dir;
+    config.paths.data_dir = data_dir;
+
+    let config = edit(base, config, Action::Create("Sandbox".into()))?;
+    let after_create: serde_json::Value = serde_json::from_slice(&fs::read(&settings_path)?)?;
+    assert_eq!(after_create["values"], serde_json::json!({}));
+
+    fs::write(&settings_path, br#"{"schema":1,"values":{"jason":"off","love":"maximum"}}"#)?;
+    let config = edit(base, config, Action::Select("Default".into()))?;
+    let back_default: serde_json::Value = serde_json::from_slice(&fs::read(&settings_path)?)?;
+    assert_eq!(back_default["values"]["jason"], "maximum");
+    assert_eq!(back_default["values"]["love"], "protect");
+
+    let _ = edit(base, config, Action::Select("Sandbox".into()))?;
+    let back_sandbox: serde_json::Value = serde_json::from_slice(&fs::read(&settings_path)?)?;
+    assert_eq!(back_sandbox["values"]["jason"], "off");
+    assert_eq!(back_sandbox["values"]["love"], "maximum");
     Ok(())
 }

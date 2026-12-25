@@ -115,6 +115,10 @@ class LauncherState {
   shaderStats = new ShaderStats()
   shaderResult: { interrupted: boolean; notice?: LauncherState['notice'] } | undefined
   mods: ModList | undefined
+  modOptions: import('./mod-options').ModOptionsState | undefined
+  modsView: 'installed' | 'options' = 'installed'
+  modOptionFilters: Record<string, string> = {}
+  modOptionFocusNs: string | null = null
   modsBusy = false
   modsRequest = 0
   setupChecks: SetupCheck[] = []

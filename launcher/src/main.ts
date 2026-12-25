@@ -29,7 +29,7 @@ import {
 } from './pages/native-keymap'
 import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pages/logs'
 import { cancelRemapCapture, resetRemapAction, startRemapCapture } from './pages/remap'
-import { changeMods, refreshMods, setMod } from './pages/mods'
+import { changeMods, refreshMods, scheduleModOption, setMod, setModOption } from './pages/mods'
 import {
   ingestLogMetrics,
   resetLiveMetrics,
@@ -191,6 +191,9 @@ function wireEvents(): void {
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
         if (button.dataset.action.startsWith('setup-') && state.firstRunPending && state.tab === 'Play') renderPane()
+      } else if (button.dataset.modOptSelect && button.dataset.value !== undefined) {
+        const { path, key } = JSON.parse(decodeURIComponent(button.dataset.modOptSelect)) as { path: string; key: string }
+        await setModOption(path, key, button.dataset.value)
       } else if (button.dataset.core) {
         await resolveCoreMismatch(button.dataset.core)
       } else if (button.dataset.pick) {
@@ -293,6 +296,35 @@ function wireEvents(): void {
       const action: ModChange = JSON.parse(decodeURIComponent(target.dataset.mod))
       const checked = target.checked
       void changeMods(() => setMod(action, checked))
+    } else if (target.dataset.modOptToggle && target instanceof HTMLInputElement) {
+      const { path, key } = JSON.parse(decodeURIComponent(target.dataset.modOptToggle)) as { path: string; key: string }
+      void setModOption(path, key, target.checked)
+    } else if (target.dataset.modOptDropdown && target instanceof HTMLSelectElement) {
+      const { path, key } = JSON.parse(decodeURIComponent(target.dataset.modOptDropdown)) as { path: string; key: string }
+      void setModOption(path, key, target.value)
+    } else if (target.dataset.modOptMulti && target instanceof HTMLInputElement) {
+      const { path, key } = JSON.parse(decodeURIComponent(target.dataset.modOptMulti)) as { path: string; key: string }
+      const entry = state.modOptions?.mods.find(m => m.modPath === path)
+      const opt = entry?.schema.options.find(o => o.key === key)
+      if (entry && opt) {
+        const current = Object.hasOwn(entry.saved, key) ? entry.saved[key] : opt.default
+        const set = new Set(Array.isArray(current) ? current.map(String) : [])
+        if (target.checked) set.add(target.value)
+        else set.delete(target.value)
+        const ordered = (opt.choices ?? []).map(c => c.value).filter(v => set.has(v))
+        void setModOption(path, key, ordered)
+      }
+    } else if (target.dataset.modOptNumber && target instanceof HTMLInputElement) {
+      const { path, key } = JSON.parse(decodeURIComponent(target.dataset.modOptNumber)) as { path: string; key: string }
+      const num = Number(target.value)
+      if (Number.isFinite(num)) {
+        const range = target.parentElement?.querySelector<HTMLInputElement>('[data-mod-opt-range]')
+        if (range) range.value = String(num)
+        void setModOption(path, key, num, false)
+      }
+    } else if (target.dataset.modOptText && target instanceof HTMLInputElement) {
+      const { path, key } = JSON.parse(decodeURIComponent(target.dataset.modOptText)) as { path: string; key: string }
+      void setModOption(path, key, target.value, false)
     } else if (target.dataset.autoscroll && target instanceof HTMLInputElement) {
       setAutoScroll(target.checked)
     } else if (target.dataset.launcher === 'rememberWindowState' && target instanceof HTMLInputElement) {
@@ -349,6 +381,26 @@ function wireEvents(): void {
     } else if (target.id === 'setting-search') {
       state.search = target.value
       redrawFilteredSettings()
+    } else if (target.dataset.modOptRange) {
+      const { path, key } = JSON.parse(decodeURIComponent(target.dataset.modOptRange)) as { path: string; key: string }
+      const num = Number(target.value)
+      if (Number.isFinite(num)) {
+        const numInput = target.parentElement?.querySelector<HTMLInputElement>('[data-mod-opt-number]')
+        if (numInput) numInput.value = String(num)
+        scheduleModOption(path, key, num)
+      }
+    } else if (target.dataset.modOptFilter) {
+      const filterKey = target.dataset.modOptFilter
+      state.modOptionFilters[filterKey] = target.value
+      const q = target.value.trim().toLowerCase()
+      const grid = target.closest('.mod-opt-multi')?.querySelector('.mod-opt-multi-grid')
+      if (grid) {
+        for (const item of grid.querySelectorAll<HTMLElement>('.mod-opt-multi-item')) {
+          const label = item.dataset.label ?? ''
+          const val = item.dataset.value ?? ''
+          item.hidden = Boolean(q && !label.includes(q) && !val.includes(q))
+        }
+      }
     } else if (target.dataset.slider) {
       const key = target.dataset.slider
       const idx = Number.parseInt(target.value, 10)

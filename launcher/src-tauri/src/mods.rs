@@ -1,6 +1,7 @@
 //! Manage the core's two native search locations and VISE's independent loader.
 //! Only rename files discovered in a fresh scan. Never load a mod into the launcher.
 
+pub(crate) mod options;
 pub(crate) mod profiles;
 
 use std::{

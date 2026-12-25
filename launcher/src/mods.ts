@@ -1,6 +1,7 @@
 import type { LaunchOptions } from './types'
 import { icons } from './controls'
 import { t } from './i18n'
+import { renderModOptions, type ModOptionsState } from './mod-options'
 import { esc, renderSwitch } from './ui'
 
 type ModFile = { name: string; path: string; enabled: boolean; conflict: boolean }
@@ -32,7 +33,13 @@ export type ModChange =
 type ModOptions = Pick<LaunchOptions, 'disableNativeMods' | 'strictModSaves' | 'modSaveNotifications'>
 
 export function renderMods(list: ModList | undefined, extra: string, launch: ModOptions, busy: boolean,
-  { checks, progress }: { checks?: ModChecks; progress?: string } = {}) {
+  { checks, progress, view = 'installed', modOptions, optionFilters }: {
+    checks?: ModChecks
+    progress?: string
+    view?: 'installed' | 'options'
+    modOptions?: ModOptionsState
+    optionFilters?: Record<string, string>
+  } = {}) {
   const refresh = `<button type="button" class="btn" id="mods-refresh" data-action="mods-refresh">${icons.refresh}${esc(t('Refresh'))}</button>`
   if (!list) return refresh
   const openButton = (kind: string, label: string, style = '') =>
@@ -52,9 +59,16 @@ export function renderMods(list: ModList | undefined, extra: string, launch: Mod
   const disabled = launch.disableNativeMods || list.noMods
   const sources = list.updates ?? {}
   const linked = Object.values(sources).some(Boolean)
+  const configurableByPath = new Map((modOptions?.mods ?? []).map(m => [m.modPath, m]))
   function entry(file: ModFile, toggle: string) {
     const path = file.path
-    if (!Object.hasOwn(sources, path)) return toggle
+    const optEntry = configurableByPath.get(path)
+    const configureBtn = optEntry
+      ? `<button type="button" class="btn sm ghost" data-action="mods-open-options" data-mod-ns="${esc(optEntry.namespace)}" ${busy ? 'disabled' : ''}>${esc(t('Configure'))}</button>`
+      : ''
+    if (!Object.hasOwn(sources, path)) {
+      return configureBtn ? `<div class="mod-entry">${toggle}<div class="mod-source">${configureBtn}</div></div>` : toggle
+    }
     const source = sources[path]
     const check = checks?.get(path)
     const result = source && check && check.source.repo === source.repo && check.source.version === source.version
@@ -70,7 +84,7 @@ export function renderMods(list: ModList | undefined, extra: string, launch: Mod
         : result.available === null
           ? `<small>${esc(t('Latest release: {0}', result.tag))}</small>`
           : `<small class="mod-current">${esc(t('Up to date'))}</small>`
-    return `<div class="mod-entry">${toggle}<div class="mod-source">${action('link', label, 'ghost')}${status}</div></div>`
+    return `<div class="mod-entry">${toggle}<div class="mod-source">${action('link', label, 'ghost')}${configureBtn}${status}</div></div>`
   }
   const paused = t('Inactive')
   const conflict = t('File conflict')
@@ -101,8 +115,26 @@ export function renderMods(list: ModList | undefined, extra: string, launch: Mod
       ${vise.scripts.length ? `<p class="mod-note">${esc(t('Scripts require vise-luau.asi.'))} ${vise.watch ? '' : esc(t('Live reload is off.'))}</p>` : ''}
     </section>` : ''
   const on = list.mods.filter(file => file.enabled && !file.conflict && !file.shadowed).length
+  const optionsCount = modOptions?.mods.length ?? 0
+  const viewTabs = `<div class="mod-view-tabs" role="tablist" aria-label="${esc(t('Mods'))}">
+    <button type="button" class="btn" role="tab" id="mods-tab-installed" aria-selected="${view !== 'options'}"
+      data-action="mods-view" data-view="installed">${esc(t('Installed mods'))}</button>
+    <button type="button" class="btn" role="tab" id="mods-tab-options" aria-selected="${view === 'options'}"
+      data-action="mods-view" data-view="options">${esc(t('Mod options'))}${optionsCount ? ` <span class="mod-view-count">${optionsCount}</span>` : ''}</button>
+  </div>`
+  if (view === 'options') {
+    return `<div class="mods-page">
+      ${profileBar(list.profiles, busy)}
+      ${viewTabs}
+      <div class="page-main mod-options-pane">
+        ${busy ? `<p class="callout" role="status">${esc(progress || t('Stop the current operation before changing mods.'))}</p>` : ''}
+        ${renderModOptions(modOptions, disabled, busy, optionFilters)}
+      </div>
+    </div>`
+  }
   return `<div class="mods-page">
     ${profileBar(list.profiles, busy)}
+    ${viewTabs}
     <div class="page-head">
       <p>${esc(!list.mods.length ? t('No native mods found.') : disabled ? t('Mods are off') : t('{0} of {1} mods are on', on, list.mods.length))}</p>
       ${row(t('Native mods'), { kind: 'native' }, !disabled, list.noMods ? 'LARP_NO_MODS=1' : '', list.noMods)}

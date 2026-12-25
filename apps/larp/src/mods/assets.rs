@@ -4,11 +4,12 @@ use larp_hle::modules::dstorage::asset_mods::Catalog;
 use std::{
     collections::BTreeMap,
     ffi::c_void,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, atomic::AtomicUsize},
 };
 mod stream;
 #[cfg(windows)]
 pub(crate) use stream::addon::{pending as native_assets_pending, tick as native_assets_tick};
+pub(crate) use stream::report_declines;
 
 #[cfg(not(windows))]
 pub(crate) fn native_assets_pending() -> bool { false }
@@ -36,6 +37,7 @@ static STREAMS: OnceLock<Streams> = OnceLock::new();
 struct Streams {
     by_key: BTreeMap<u32, (String, Resolve)>,
     by_long: BTreeMap<u64, u32>,
+    declines: BTreeMap<String, AtomicUsize>,
 }
 impl Streams {
     fn lookup(&self, key: u32, long: u64) -> Option<(u32, &str, Resolve)> {
@@ -165,6 +167,9 @@ fn collect(providers: Vec<Provider>) -> (Catalog, Streams) {
             continue;
         }
         tracing::info!(provider=%name, streams=batch.keys.len(),long_keys=aliases.len(),"mods: registered asset provider");
+        if !batch.keys.is_empty() {
+            streams.declines.entry(name.clone()).or_default();
+        }
         streams.by_long.append(&mut aliases);
         streams
             .by_key
@@ -241,5 +246,7 @@ mod tests {
         assert!(streams.lookup(18, 0x1234567812345678).is_none());
         assert_eq!(streams.by_key.len(), 1);
         assert_eq!(streams.by_key[&17].0, "first");
+        assert!(streams.declines.contains_key("first"));
+        assert!(!streams.declines.contains_key("second"));
     }
 }

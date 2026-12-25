@@ -1,6 +1,6 @@
 //! Mount-time stock resource substitution. Collection ABI cross-checked with
 //! VISE vise-vfs (leTiLav0, MIT) and this build's RegisterStreamingFile.
-use super::STREAMS;
+use super::{STREAMS, Streams};
 #[cfg(windows)]
 pub(super) mod addon;
 #[cfg(windows)]
@@ -180,6 +180,33 @@ fn checked_file(path: &str, stock: Resource) -> Option<(File, u32, u32)> {
     ))
 }
 
+impl Streams {
+    fn declined(&self, provider: &str, stock: Resource) {
+        if let Some(count) = self.declines.get(provider) {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+        tracing::debug!(
+            %provider,
+            key = stock.key,
+            kind = stock.kind,
+            sys = stock.sys,
+            gfx = stock.gfx,
+            "mods: provider declined stream"
+        );
+    }
+}
+
+pub(crate) fn report_declines() {
+    let Some(streams) = STREAMS.get() else { return };
+    for (provider, count) in &streams.declines {
+        // More than one exit path can signal closing for the same session.
+        let declined = count.swap(0, Ordering::Relaxed);
+        if declined != 0 {
+            tracing::info!(%provider, declined, "mods: stream declines this session");
+        }
+    }
+}
+
 unsafe fn replacement(handle: u32) -> Option<u32> {
     if handle >> 16 == 0 {
         return None;
@@ -273,7 +300,7 @@ unsafe fn replacement(handle: u32) -> Option<u32> {
             250,
         );
         if !(1..=250).contains(&n) {
-            tracing::info!(%provider,key,kind=stock.kind,sys=stock.sys,gfx=stock.gfx,"mods: provider declined stream");
+            streams.declined(provider, stock);
             return None;
         }
         buf[n] = 0;
@@ -355,6 +382,65 @@ unsafe fn forward(original: Register, out: *mut u32, handle: u32, loose: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_declines_log_details_only_at_debug_and_summarize_once() {
+        // Isolate the process-wide provider table and the real runtime log filter.
+        const CHILD: &str = "VICKI_TEST_STREAM_DECLINES";
+        if std::env::var_os(CHILD).is_some() {
+            larp_core::logging::init();
+            let mut streams = Streams::default();
+            for name in ["vehicles", "unused"] {
+                streams.declines.entry(name.into()).or_default();
+            }
+            let streams = STREAMS.get_or_init(|| streams);
+            crate::mods::host::ready(false);
+            let stock = Resource {
+                key: 0,
+                long: 1,
+                kind: 17,
+                sys: 544,
+                gfx: 6225926,
+            };
+            for _ in 0..362 {
+                streams.declined("vehicles", stock);
+            }
+            // Exercise the closing observer even without a tick or plugin shutdown.
+            larp_hle::modules::lifecycle::drain_saves();
+            larp_hle::modules::lifecycle::drain_saves();
+            larp_core::logging::flush();
+            return;
+        }
+        for level in ["info", "info,vicki::mods::assets::stream=debug"] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "stream_declines_log_details_only_at_debug_and_summarize_once",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("LARP_LOG", level)
+                .env("LARP_SYNC_LOG", "1")
+                .env_remove("LARP_LOG_FILE")
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{log}");
+            let mut summaries = log
+                .lines()
+                .filter(|s| s.contains("stream declines this session"));
+            let summary = summaries.next().expect("missing stream summary");
+            assert!(
+                summary.contains("INFO") && summary.contains("vehicles") && summary.contains("362")
+            );
+            assert!(summaries.next().is_none());
+            let mut details = log
+                .lines()
+                .filter(|s| s.contains("provider declined stream"));
+            let debug = cfg!(feature = "diagnostics") && level != "info";
+            assert_eq!(details.clone().count(), if debug { 362 } else { 0 });
+            assert!(details.all(|s| s.contains("DEBUG")));
+        }
+    }
 
     #[test]
     fn registration_uses_output_slot_and_forwards_opaque_return() {

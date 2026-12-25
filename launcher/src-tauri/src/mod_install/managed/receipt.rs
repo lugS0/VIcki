@@ -197,7 +197,7 @@ impl Receipt {
                         || previous.contains(NAMES) == (key.inputs.len() == 2)),
                 "Invalid vehicle input record."
             );
-            vehicles::verify_inventory(&inventory, key.inputs.len() == 2)?;
+            vehicles::verify_receipt(&inventory, &key.inputs)?;
         } else {
             ensure!(inventory.is_empty(), "Missing vehicle input record.");
         }

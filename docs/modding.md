@@ -87,7 +87,7 @@ To add another plugin from the identical signed index, keep Core and the new plu
 ### Review a combined package and optional inputs
 
 1. Choose the mod ZIP and its matching `vicki-mod.json` file. A checksum match means the ZIP matches the description. Check that you trust the publisher before proceeding.
-2. Select components and optional features. The launcher includes required components automatically. Selecting **VIckiMOD Vehicles** alone needs no external files. Select **Real Car Logos** to include its v1.7 ZIP and optionally **VEHICLES.md** to add the display names.
+2. Select components and optional features. The launcher includes required components automatically. Selecting **VIckiMOD Vehicles** alone needs no external files. Select **Real Car Logos** to include the ZIP specified by the package. Optionally choose **VEHICLES.md** to add the display names.
 3. Check each source, size and SHA-256. Use **Choose file** beside a dependency if you already have it or prefer to work offline. Keep ZIPs intact. **New downloads** excludes cached and locally selected files. Allow space for **Estimated output** plus temporary copies of the inputs.
 4. Choose **Download and verify** or **Verify files**. You can cancel an active transfer. A failed file stays out of the cache. Completed inputs remain available. **Retry** reviews the package and checks the cache again before you approve another transfer.
 
@@ -114,6 +114,8 @@ You can select VIckiMOD Vehicles in the same installation. Its optional asset im
 2. Once any selected inputs are verified, choose **Review installation**. Check the publisher or reviewed build, runtime path, and destination list. The launcher uses the runtime's default `mods/` folder. A directory ending in `/` counts as one destination.
 3. Approve the native files only if you trust them. For an import, check the selected executable and its SHA-256 before granting separate permission. The launcher uses `tools/vickimod-logos.exe` on Windows x64 and `tools/vickimod-logos` on Linux x64. It uses the original game files and verified local inputs to prepare about 3.1 GiB of assets. Like other native programs, the tool runs with your user permissions.
 4. Choose **Install**. You can cancel during preparation or validation. On success, check the refreshed **Mods** list. The launcher leaves **Native mods** and your existing settings unchanged. New plugins can load the next time you play if native loading is enabled.
+
+Moving from Real Car Logos 1.7 to 1.9 requires a new import. Choose a signed VIckiMOD release that requests [the original 1.9 ZIP](https://github.com/robin00795/gta6-real-car-logos/releases/tag/v1.9). Keep the names option selected if you used it before. The launcher can reuse the identical names list. It replaces the managed vehicle data and leaves your settings and streaming cache in place. Older packages still use 1.7.
 
 On first install, the launcher can reuse identical files but leaves ownership with you. It stops on conflicting files, disabled copies outside its record, a plugin in an extra folder that would override the selection, or an unmanaged vehicle import. Back up manual installations and use a fresh runtime if needed.
 

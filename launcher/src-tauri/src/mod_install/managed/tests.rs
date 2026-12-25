@@ -530,6 +530,8 @@ fn managed_plan_counts_only_files_that_need_preparation() -> Result<()> {
     assert_eq!(reused, [LOGOS]);
     let legacy = mod_plan::plan_for_reuse(trust::VICKIMOD_WINDOWS_LOGOS, &choices)?;
     assert_eq!(current.reuse(&legacy)?, [LOGOS]);
+    let updated = mod_plan::plan_for_reuse(&trust::logos_19()?, &choices)?;
+    assert!(current.reuse(&updated)?.is_empty());
     current.files.get_mut(&path).unwrap().sha256 = None;
     assert_eq!(current.reuse(&legacy).is_ok(), cfg!(windows));
     assert!(current.reuse(&plan)?.is_empty());
@@ -612,5 +614,59 @@ pub(in crate::mod_install) fn check_removal(
     let deleted = commands::uninstall(launcher, kept, all(true), &cancel)?;
     assert_eq!((deleted.removed, deleted.kept), (removed.kept, 0));
     assert!(state(root)?.status(root, None)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn logos_upgrade_only_retires_unchanged_owned_resources() -> Result<()> {
+    let path = format!("{VEHICLES}model_123.bin");
+    let mut old = Receipt::new(&package("0.1.0", LOGOS)?);
+    let mut next = old.clone();
+    let plan = mod_plan::plan(&trust::logos_19()?, &[LOGOS.into()])?;
+    next.assets = plan.asset_keys();
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let work = tempfile::tempdir_in(root)?;
+    let cancel = CancellationToken::new();
+    fs::create_dir_all(root.join(VEHICLES))?;
+    fs::write(root.join(&path), b"1.7")?;
+    let pin = hash(b"1.7");
+    old.files.insert(
+        path.clone(),
+        Entry {
+            sha256: pin.clone(),
+            owned: true,
+        },
+    );
+    let mut snapshot = Snapshot::default();
+    snapshot.files.insert(
+        path.clone(),
+        FileState {
+            path: path.clone(),
+            sha256: Some(pin),
+        },
+    );
+    let mut unchanged = next.clone();
+    unchanged.assets = old.assets.clone();
+    assert!(
+        snapshot
+            .retire_obsolete(&old, &unchanged, &mut vec![])
+            .is_err()
+    );
+    old.files.get_mut(&path).unwrap().owned = false;
+    assert!(snapshot.retire_obsolete(&old, &next, &mut vec![]).is_err());
+    old.files.get_mut(&path).unwrap().owned = true;
+    let mut changes = vec![];
+    snapshot.retire_obsolete(&old, &next, &mut changes)?;
+    fs::write(root.join(&path), b"edited")?;
+    assert!(transaction::reconcile(root, work.path(), &changes, &cancel).is_err());
+    assert_eq!(fs::read(root.join(&path))?, b"edited");
+    fs::write(root.join(&path), b"1.7")?;
+    transaction::reconcile(root, work.path(), &changes, &cancel)?;
+    assert!(!root.join(&path).exists());
+    snapshot.files.get_mut(&path).unwrap().sha256 = None;
+    changes.clear();
+    snapshot.retire_obsolete(&old, &next, &mut changes)?;
+    transaction::reconcile(root, work.path(), &changes, &cancel)?;
     Ok(())
 }

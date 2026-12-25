@@ -1,4 +1,4 @@
-//! Offline importer for the fixed v1.7 recipe. There is deliberately no
+//! Offline importer for the reviewed logo packs. There is deliberately no
 //! interpreter for manifest commands, options, game paths or output locations.
 use super::{active, stage};
 use crate::{
@@ -12,7 +12,52 @@ use std::{collections::BTreeMap, fs, path::Path};
 use tokio_util::sync::CancellationToken;
 use zip::ZipArchive;
 
-const CREDITS: &str = "Vrais-Logos-Voitures-1.7/CREDITS.txt";
+pub(super) const ZIP_19: &str = "c7db05d9ad3d111928397b310de7b6101ffd0bba53e35da6434eeb014bafce2b";
+pub(super) const CREDITS_19: &str = "Vrais-Logos-Voitures-1.9/CREDITS.txt";
+const ZIP_17: &str = "d86df184e6d18bbd22597e15004a0dc45fa37bb9a78a99ba6da1ff7c11080402";
+
+struct Inventory {
+    credits: &'static str,
+    count: usize,
+    bytes: u64,
+    sha256: &'static str,
+}
+
+fn spec(zip: &str, names: bool) -> Result<Inventory> {
+    let (credits, count, bytes, sha256) = match (zip, names) {
+        (ZIP_19, true) => (
+            CREDITS_19,
+            1170,
+            3_373_043_719,
+            "c38741987b46486be1ec7198ab14d9bd4b8a8d06fb26f98a97db9796e2861983",
+        ),
+        (ZIP_19, false) => (
+            CREDITS_19,
+            1169,
+            3_373_037_876,
+            "bea6954f45d4cd828aa49bbfa1025d43e6bc9f96ae30778f49ccea66eec60ccc",
+        ),
+        (ZIP_17, true) => (
+            "Vrais-Logos-Voitures-1.7/CREDITS.txt",
+            1152,
+            3_309_234_393,
+            "54503d1ca235d604c9b3d9f1c19108b2a777c036d34b8e5b723794fbe8db4a83",
+        ),
+        (ZIP_17, false) => (
+            "Vrais-Logos-Voitures-1.7/CREDITS.txt",
+            1151,
+            3_309_228_550,
+            "755ff831f7c931fc2d617889e1f9195a063a5ac34fac6c57aa242331224f8f87",
+        ),
+        _ => anyhow::bail!("Unknown Real Car Logos ZIP."),
+    };
+    Ok(Inventory {
+        credits,
+        count,
+        bytes,
+        sha256,
+    })
+}
 
 pub(super) fn check_game(game: &Path) -> Result<()> {
     for name in [
@@ -33,11 +78,10 @@ pub(super) fn check_game(game: &Path) -> Result<()> {
 // unexpected file or nested directory is allowed into the active installation.
 fn validate(
     output: &Path,
-    names: bool,
+    expected: &Inventory,
     cancel: &CancellationToken,
 ) -> Result<BTreeMap<String, String>> {
-    let (count, bytes, _) = spec(names);
-    let mut remaining = bytes;
+    let mut remaining = expected.bytes;
     let mut inventory = BTreeMap::new();
     for folder in ["", "vehicle-assets/"] {
         let dir = output.join(folder);
@@ -53,7 +97,7 @@ fn validate(
                 continue;
             }
             ensure!(
-                name.is_ascii() && inventory.len() < count,
+                name.is_ascii() && inventory.len() < expected.count,
                 "Unexpected generated assets."
             );
             let file = regular_file(&entry.path())?;
@@ -64,36 +108,27 @@ fn validate(
         }
     }
     ensure!(remaining == 0, "Unexpected total size for vehicle data.");
-    verify_inventory(&inventory, names)?;
+    verify_inventory(&inventory, expected)?;
     Ok(inventory)
 }
 
-fn spec(names: bool) -> (usize, u64, &'static str) {
-    if names {
-        (
-            1152,
-            3_309_234_393_u64,
-            "54503d1ca235d604c9b3d9f1c19108b2a777c036d34b8e5b723794fbe8db4a83",
-        )
-    } else {
-        (
-            1151,
-            3_309_228_550_u64,
-            "755ff831f7c931fc2d617889e1f9195a063a5ac34fac6c57aa242331224f8f87",
-        )
-    }
+// Bind a receipt to the original ZIP digest, even for retained imports.
+pub(super) fn verify_receipt(
+    inventory: &BTreeMap<String, String>,
+    inputs: &[String],
+) -> Result<()> {
+    let zip = inputs.first().context("Missing Real Car Logos ZIP.")?;
+    verify_inventory(inventory, &spec(zip, inputs.len() == 2)?)
 }
 
-// The same pin bounds the paths and hashes a local receipt may manage.
-pub(super) fn verify_inventory(inventory: &BTreeMap<String, String>, names: bool) -> Result<()> {
-    let (count, _, expected) = spec(names);
+fn verify_inventory(inventory: &BTreeMap<String, String>, expected: &Inventory) -> Result<()> {
     let mut hash = Sha256::new();
     for (path, sha) in inventory {
         hash.update(format!("{sha}  {path}\n"));
     }
     ensure!(
-        inventory.len() == count && format!("{:x}", hash.finalize()) == expected,
-        "The generated VIckiMOD Vehicles data did not match the verified v1.7 inventory."
+        inventory.len() == expected.count && format!("{:x}", hash.finalize()) == expected.sha256,
+        "The generated VIckiMOD Vehicles data did not match the verified pack inventory."
     );
     Ok(())
 }
@@ -142,6 +177,7 @@ pub(super) fn generate(
         (1..=2).contains(&inputs.len()),
         "Invalid VIckiMOD Vehicles inputs."
     );
+    let expected = spec(&inputs[0].sha256, inputs.len() == 2)?;
     snapshot(cache, &inputs[0], &logos, cancel)?;
     if let Some(list) = inputs.get(1) {
         snapshot(cache, list, &names, cancel)?;
@@ -163,12 +199,12 @@ pub(super) fn generate(
     let mut budget = 64 * 1024;
     stage::member(
         &mut zip,
-        CREDITS,
+        expected.credits,
         &output.join("real-car-logos-credits.txt"),
         &mut budget,
         cancel,
     )?;
-    validate(output, inputs.len() == 2, cancel)
+    validate(output, &expected, cancel)
 }
 
 #[test]
@@ -178,10 +214,13 @@ fn partial_or_unexpected_generated_data_is_rejected() -> Result<()> {
     fs::create_dir(&assets)?;
     fs::write(assets.join("catalog.json"), b"{}")?;
     let cancel = CancellationToken::new();
-    for names in [true, false] {
-        assert!(validate(dir.path(), names, &cancel).is_err());
+    assert!(spec("unknown", false).is_err());
+    for zip in [ZIP_17, ZIP_19] {
+        for names in [true, false] {
+            assert!(validate(dir.path(), &spec(zip, names)?, &cancel).is_err());
+        }
     }
     fs::create_dir(assets.join("stream"))?;
-    assert!(validate(dir.path(), false, &cancel).is_err());
+    assert!(validate(dir.path(), &spec(ZIP_19, false)?, &cancel).is_err());
     Ok(())
 }

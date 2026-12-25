@@ -8,6 +8,28 @@ pub(super) const REFERENCE: &str =
 pub(super) const VICKIMOD: &str = include_str!("../../../../docs/examples/vickimod/vicki-mod.json");
 pub(super) const VICKIMOD_WINDOWS_LOGOS: &str =
     include_str!("../../../../docs/examples/vickimod/vicki-mod-windows-logos.json");
+
+// Only publisher-signed rebuilds may change the tools to import 1.9.
+// Never pair the example's 1.7 executable hashes with new unsigned inputs.
+pub(super) fn logos_19() -> anyhow::Result<String> {
+    let mut recipe: serde_json::Value = serde_json::from_str(VICKIMOD)?;
+    let logos = &mut recipe["components"][1]["features"][0];
+    logos["dataVersion"] = "1.9.0".into();
+    logos["estimatedOutputBytes"] = 3_373_041_627_u64.into();
+    let zip = &mut logos["inputs"][0];
+    zip["version"] = "1.9".into();
+    zip["url"] = "https://github.com/robin00795/gta6-real-car-logos/releases/download/v1.9/Vrais-Logos-Voitures-1.9.zip".into();
+    zip["bytes"] = 328_522_826.into();
+    zip["sha256"] = super::vehicles::ZIP_19.into();
+    let names = &mut logos["inputs"][1];
+    names["version"] = "1.9".into();
+    names["url"] =
+        "https://raw.githubusercontent.com/robin00795/gta6-real-car-logos/v1.9/docs/VEHICLES.md"
+            .into();
+    logos["prepare"][1]["member"] = super::vehicles::CREDITS_19.into();
+    Ok(recipe.to_string())
+}
+
 const NAMESPACE: &str = "vicki-mod-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +54,9 @@ fn classify(path: &Path, raw: &str, manifest: &Manifest, publisher: &str) -> any
         if publisher::verify(publisher, NAMESPACE, raw.as_bytes(), &bytes).is_err() {
             return Ok(Trust::Unverified);
         }
+    }
+    if signed && manifest.matches_recipe(mod_plan::inspect(&logos_19()?)?, true)? {
+        return Ok(Trust::Signed);
     }
     for recipe in [VICKIMOD, VICKIMOD_WINDOWS_LOGOS, REFERENCE] {
         if manifest.matches_recipe(mod_plan::inspect(recipe)?, signed)? {
@@ -137,5 +162,45 @@ mod tests {
         let changed = raw.replace("optional/vickimod_interiors.asi", "optional/other.asi");
         sign(NAMESPACE, &changed);
         assert_eq!(check(&changed), Trust::Unverified);
+    }
+
+    #[test]
+    fn logos_19_requires_a_signed_combined_recipe_and_matching_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vicki-mod.json");
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+        let publisher = key.public_key().to_openssh().unwrap();
+        let check = |text: &str| {
+            classify(&path, text, &mod_plan::inspect(text).unwrap(), &publisher).unwrap()
+        };
+        let sign = |raw: &str| {
+            let sig = key
+                .sign(NAMESPACE, HashAlg::Sha512, raw.as_bytes())
+                .unwrap();
+            fs::write(
+                dir.path().join("vicki-mod.json.sig"),
+                sig.to_pem(LineEnding::LF).unwrap(),
+            )
+            .unwrap();
+        };
+        let updated = logos_19().unwrap();
+        let recipe = mod_plan::inspect(&updated).unwrap();
+        assert_eq!(check(&updated), Trust::Unverified);
+        assert!(super::super::current_recipe(&recipe).unwrap());
+        let plan = mod_plan::plan(&updated, &["vehicles/real-car-logos/names".into()]).unwrap();
+        assert_eq!(
+            plan.downloads.iter().map(|d| d.bytes).sum::<u64>(),
+            328_530_336
+        );
+        sign(&updated);
+        assert_eq!(check(&updated), Trust::Signed);
+        for mixed in [
+            updated.replace("1.9.0", "1.7.0"),
+            updated.replace("1.9/CREDITS", "1.7/CREDITS"),
+            updated.replace("c7db05d9", "07db05d9"),
+        ] {
+            sign(&mixed);
+            assert_eq!(check(&mixed), Trust::Unverified);
+        }
     }
 }

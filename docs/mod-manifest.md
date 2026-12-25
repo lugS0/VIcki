@@ -63,6 +63,8 @@ Omit selectors to print the validated catalog. Supply one or more selectors to g
 | `vehicles/real-car-logos` | Core, Vehicles | 318,848,170 | Import original v1.7 ZIP and preserve credits |
 | `vehicles/real-car-logos/names` | Core, Vehicles | 318,855,680 | Also pass the model list and require `vehicle-assets/models.json` |
 
+These byte counts apply to the pinned 1.7 example. Signed combined packages can request Real Car Logos 1.9 instead. That ZIP is 328,522,826 bytes, or 328,530,336 bytes with the names list.
+
 This older example and the [previous combined recipe](examples/vickimod/vicki-mod-windows-logos.json) have only a Windows importer. Linux can install the plugin alone or reuse a complete, compatible managed import. Use the current combined recipe below to prepare or repair assets on Linux. The `platform` field describes where a preparation tool runs. A valid plan cannot establish in-game compatibility.
 
 ## Try VIckiMOD Interiors
@@ -167,6 +169,8 @@ The launcher supports the [combined recipe](examples/vickimod/vicki-mod.json) an
 | `signed` | The adjacent `vicki-mod.json.sig` authenticates the exact JSON bytes with the built-in lugS0 SSH signing key in the `vicki-mod-v1` namespace. Only the release version, ZIP hash and hashes of the packaged tools may differ. Changes to the paths, commands or download inputs require an updated launcher recipe. |
 | `unverified` | All other cases, including invalid signatures. Review and cache only. |
 
+The [Real Car Logos 1.9 recipe](../launcher/src-tauri/src/mod_install/trust.rs) requires a signed combined manifest. It uses the same destinations and tool arguments as the dual-platform example, with data version `1.9.0`, format 1, updated download pins and a new credits path. The launcher checks the generated inventory for the selected ZIP and names option. Upgrading from 1.7 regenerates the data and removes only obsolete, unchanged model files owned by the previous installation.
+
 For individual packages, pass `vickimod-index.json` as `packagePath` and the current `vicki-mod.json` as `manifestPath`. Both require separate signatures. The launcher verifies the manifest size and digest against the index, matches the release metadata and combined ZIP pin, and checks the recipe against the current built-in version. The returned `manifest` is a planning copy extended with seven fixed ASI mappings. Pass it back unchanged. The launcher rebuilds it from the signed originals each time. The review's `indexSha256` must match the installation preview's `packageSha256`.
 
 Opening the index verifies metadata only. Before preparing dependencies or installing, the launcher checks Core and every selected sibling ZIP against its signed size, digest, exact inventory and internal checksums. Both platform tools must match the corresponding recipe pins. The selected archives share limits of 256 MiB compressed and 256 MiB expanded. Only approved payload files and pinned tools enter the in-memory staging archive. The combined ZIP is unnecessary.
@@ -244,7 +248,7 @@ cargo test --locked --manifest-path launcher/src-tauri/Cargo.toml live_vickimod_
 
 ## Test vehicle repair and removal
 
-On Windows or Linux x64, keep the ZIP and game folder variables above. Set `VICKI_TEST_MOD_MANIFEST` to the matching JSON file and `VICKI_TEST_LOGOS` to the original v1.7 ZIP. Optionally set `VICKI_TEST_VEHICLE_NAMES` to the matching names list. Allow space for two copies of the generated data during repair. The command enables optimized SHA-256 in this test build because each verification reads the entire import.
+On Windows or Linux x64, keep the ZIP and game folder variables above. Set `VICKI_TEST_MOD_MANIFEST` to the matching JSON file and `VICKI_TEST_LOGOS` to the original ZIP specified by that manifest (1.7 or 1.9). Optionally set `VICKI_TEST_VEHICLE_NAMES` to the matching names list. Allow space for two copies of the generated data during repair. The command enables optimized SHA-256 in this test build because each verification reads the entire import.
 
 ~~~sh
 cargo test --config profile.test.package.sha2.opt-level=3 --locked --manifest-path launcher/src-tauri/Cargo.toml offline_vickimod_vehicles_install -- --ignored --nocapture

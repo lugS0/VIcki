@@ -10,7 +10,10 @@ mod tests;
 mod vehicles;
 
 pub(crate) fn current_recipe(recipe: &mod_plan::Manifest) -> Result<bool> {
-    recipe.matches_recipe(mod_plan::inspect(trust::VICKIMOD)?, true)
+    Ok(
+        recipe.matches_recipe(mod_plan::inspect(trust::VICKIMOD)?, true)?
+            || recipe.matches_recipe(mod_plan::inspect(&trust::logos_19()?)?, true)?,
+    )
 }
 
 use crate::{Config, Launcher, Reply, begin_operation, instance, mod_dependencies, mods, reply};

@@ -52,6 +52,8 @@ The host checks the 16-byte RSC8 header, version nibbles and exact file size. Pa
 
 Look for `registered asset provider`, `stream provider ready`, `mounting loose resource` and then `loose resource registered`. The last message confirms registration only. Test distance transitions, unload and reload, graphics, physics and any relevant gameplay before enabling by default.
 
+When the title starts closing, `stream declines this session` reports the count at INFO for each provider that declined requests. A decline keeps the stock resource. Unrelated resources can share a filename stem, so the count alone does not indicate missing replacements. To see individual requests in a diagnostics build, set `LARP_LOG=info,vicki::mods::assets::stream=debug`.
+
 For a diagnostic session, set `VICKI_STREAM_TRACE` to comma-separated decimal `systemBytes/graphicsBytes` pairs. The host logs samples per resource type and candidates matching a system size so differences in graphics size are visible. This can generate a large log. Leave it unset during ordinary play.
 
 ### Decoded blocks

@@ -98,6 +98,8 @@
 
 mod prebuild;
 
+#[cfg(feature = "diagnostics")]
+use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

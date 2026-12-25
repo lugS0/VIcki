@@ -359,7 +359,7 @@ fn test_runtime(dir: &Path) -> Result<PathBuf> {
 }
 
 #[test]
-#[ignore = "Requires the reviewed VIckiMOD package, v1.7 inputs and a local game folder"]
+#[ignore = "Requires the reviewed VIckiMOD package, matching logo inputs and a local game folder"]
 fn offline_vickimod_vehicles_install() -> Result<()> {
     isolated_install(check_vickimod_vehicles)
 }

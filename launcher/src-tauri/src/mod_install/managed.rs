@@ -507,10 +507,7 @@ impl Snapshot {
             next.files.insert(path, Entry { sha256, owned });
         }
         if let Some(old) = &self.record {
-            ensure!(
-                old.files.keys().all(|p| next.files.contains_key(p)),
-                "Update would leave obsolete files. Review the installed options."
-            );
+            self.retire_obsolete(old, &next, &mut changes)?;
         }
         let installed = written.len();
         let reused = preview
@@ -527,6 +524,41 @@ impl Snapshot {
             cancel,
         )?;
         Ok(Summary { installed, reused })
+    }
+
+    // Model filenames contain hashes. Replacing a verified vehicle pack can
+    // retire some of them. Only include previously owned files from that
+    // inventory, subject to the same recheck and rollback as replacements.
+    fn retire_obsolete(
+        &self,
+        old: &Receipt,
+        next: &Receipt,
+        changes: &mut Vec<Change>,
+    ) -> Result<()> {
+        let updating_logos = matches!(
+            (old.assets.get(LOGOS), next.assets.get(LOGOS)),
+            (Some(previous), Some(current)) if previous != current
+        );
+        for (path, entry) in &old.files {
+            if next.files.contains_key(path) {
+                continue;
+            }
+            ensure!(
+                updating_logos && path.starts_with(VEHICLES) && entry.owned,
+                "Update would leave obsolete files. Review the installed options."
+            );
+            let before = &self.files[path].sha256;
+            ensure!(
+                before.as_ref().is_none_or(|pin| pin == &entry.sha256),
+                "An obsolete vehicle file has been modified at {path}."
+            );
+            changes.push(Change {
+                path: path.clone(),
+                before: before.clone(),
+                after: None,
+            });
+        }
+        Ok(())
     }
 
     fn unmanaged_plugins(&self, runtime: &Path, extra: Option<&Path>) -> Result<BTreeSet<String>> {
